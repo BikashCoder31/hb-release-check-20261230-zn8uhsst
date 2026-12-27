@@ -303,7 +303,8 @@ function addCurrentPayoutFields(form:FormData) {
     pickupAddress:'Fictional pickup, Birgunj 11, Parsa',returnAddress:'Fictional return, Birgunj 11, Parsa'}))form.set(key,value);
 }
 function currentApplicationDocuments(input:NonNullable<ReturnType<typeof parseCurrentSellerApplication>['input']>,sellerId:string) {
-  return sellerDocumentsForApplication(input).filter(doc=>doc.required).map(doc=>({id:crypto.randomUUID(),kind:doc.kind,
+  // These concurrent requests include both optional files from managedApplication(true).
+  return sellerDocumentsForApplication(input).map(doc=>({id:crypto.randomUUID(),kind:doc.kind,
     objectKey:`private/seller-documents/${sellerId}/${crypto.randomUUID()}`,originalName:'Fictional.pdf',mimeType:'application/pdf',sizeBytes:30}));
 }
 const answer = { formId: 'seller.application', version: 1, answers: [{ fieldId: field.id, label: field.label, type: field.type, value: 'Fictional answer' }] } as const;
@@ -1301,10 +1302,12 @@ void test('current managed application and requested correction both accept gove
       'managedAgreementAccepted','pickupAddress','returnAddress','formVersion','custom.workshop_note']) data.set(key, application.get(key)!);
     for (const [key,value] of Object.entries({publicName:'Fictional Studio',publicCity:'Birgunj',expectedVersion:'1',requestId:'id-only-correction'})) data.set(key,value);
     const correction = await import('../app/api/seller-applications/profile/route');
-    const missingId = await correction.POST(request('/profile', data));
+    const missingNumber = new FormData();
+    for(const [key,value] of data) if(key!=='governmentIdDescription') missingNumber.append(key,value);
+    const missingId = await correction.POST(request('/profile', missingNumber));
     assert.equal(missingId.status, 400);
-    assert.match(await missingId.text(), /identity document/i);
-    data.set('representativeIdentity',application.get('representativeIdentity')!);
+    assert.match(await missingId.text(), /number shown on your government ID/i);
+    // A correction can keep the saved document without uploading a second copy.
     const accepted = await correction.POST(request('/profile', data));
     assert.equal(accepted.status, 200, await accepted.text());
     assert.equal(sqlite.prepare("SELECT count(*) AS n FROM managed_maker_application_details WHERE seller_id=? AND personal_pan IS NULL").get(sellerId)?.n,2);
@@ -1325,7 +1328,7 @@ void test('managed correction multipart route requires private ID, current agree
       return form;
     };
     const send=(body:FormData)=>POST(new Request('http://localhost:3000/api/seller-applications/profile',{method:'POST',headers:{origin:'http://localhost:3000'},body}));
-    for(const missing of ['representativeIdentity','governmentIdDescription','managedAgreementAccepted','managedAgreementContext']){
+    for(const missing of ['governmentIdDescription','managedAgreementAccepted','managedAgreementContext']){
       const form=correction(`missing-${missing}`);form.delete(missing);
       assert.equal((await send(form)).status,400);
     }

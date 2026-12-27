@@ -134,18 +134,18 @@ export async function POST(request: Request): Promise<Response> {
       if (kind === 'bank_verification' && !onboarding) continue;
       const file=data.get(field);
       if (!(file instanceof File)||(!file.size && !file.name)) {
-        if (required) throw new Error(`Upload ${label}.`);
+        if (required && kind !== 'representative_identity') throw new Error(`Upload ${label}.`);
         continue;
       }
       const error=validateSellerDocument(file) ?? await validateSellerDocumentContent(file);
       if (error) throw new Error(error);
       files.push({file,kind});
     }
-    bucket=requireMediaBucket(bindings);
+    if (files.length) bucket=requireMediaBucket(bindings);
     const documents: SellerApplicationDocument[]=[];
     for (const {file,kind} of files) {
       const id=crypto.randomUUID(),objectKey=`private/seller-documents/${participation.sellerId}/${id}`;
-      await bucket.put(objectKey,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{sellerId:participation.sellerId,documentKind:kind,
+      await bucket!.put(objectKey,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{sellerId:participation.sellerId,documentKind:kind,
         ...(kind==='bank_verification'&&onboarding ? {submittedPayout:pendingPayoutReference(onboarding)} : {})}});
       uploaded.push(objectKey);
       documents.push({id,kind,objectKey,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size});
@@ -160,7 +160,7 @@ export async function POST(request: Request): Promise<Response> {
     mutationCompleted = true;
     for (const document of documents) {
       const saved=await database.prepare('SELECT id FROM seller_documents WHERE id=? AND seller_id=?').bind(document.id,participation.sellerId).first();
-      if (!saved) await bucket.delete(document.objectKey);
+      if (!saved) await bucket!.delete(document.objectKey);
     }
     return reply({ok:true});
   } catch(error) {

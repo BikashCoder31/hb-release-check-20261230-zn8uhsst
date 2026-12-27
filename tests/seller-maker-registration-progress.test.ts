@@ -8,7 +8,9 @@ import { passivePdfFixture } from './helpers/passive-pdf';
 import { getManagedMakerApplicationTerms } from '../lib/db/repositories/managed-maker-details';
 import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../lib/sellers/managed-identity';
 import { registrationAddressFixture, sellerRegistrationScopeFixture, registrationScopeOrigin as origin } from './helpers/seller-registration-scope-fixture';
-import { readRegistration, readRegistrationProgress } from '../lib/sellers/registration-store';
+import { readRegistration, readRegistrationProgress, saveRegistration } from '../lib/sellers/registration-store';
+import { readOptionalRegistration } from '../lib/sellers/registration-intake';
+import { validateSellerFormSubmission } from '../lib/forms/submission';
 import { verifySellerDocument } from '../lib/sellers/document-review';
 import { getSellerCenterAccess } from '../lib/db/repositories/seller-center-access';
 import { reviewSellerApplication } from '../lib/db/repositories/seller-applications';
@@ -33,19 +35,24 @@ void test('approved maker keeps current registration consent, corrects a missing
     const ownerId = 'registration-c';
     f.select(ownerId);
     const terms = await getManagedMakerApplicationTerms(db, Date.now(), MANAGED_SUPPLIER_AGREEMENT_VERSION);
-    const initial = new FormData();
+    const initial = new FormData(), requestId = crypto.randomUUID();
     for (const [key, value] of Object.entries({
-      email:globalThis.registrationScopeIdentity!.email, requestId:crypto.randomUUID(), formVersion:'1',
+      email:globalThis.registrationScopeIdentity!.email, requestId, formVersion:'1',
       hasBusinessTaxRegistration:'no', legalName:'Fictional Maker', tradingName:'Fictional Maker',
       locality:'Sample Lane', ...registrationAddressFixture, governmentIdType:'citizenship', governmentIdDescription:'SAMPLE-ID-123',
       managedAgreementAccepted:'yes', managedAgreementContext:terms.context, managedAgreementVersion:terms.version,
       applicationAcknowledgement:'yes',
     })) initial.set(key,value);
-    initial.set('representativeIdentity', new File([passivePdfFixture('Sample ID')], 'sample-id.pdf', {type:'application/pdf'}));
-    const created = await f.api.POST(new Request(origin+'/api/seller-registrations',{
-      method:'POST', headers:{origin,'X-Hastabazaar-Actor':ownerId}, body:initial,
-    }));
-    assert.equal(created.status, 201, await created.clone().text());
+    // This retained application predates the required phone on new submissions.
+    const legacySellerId = crypto.randomUUID();
+    const email = globalThis.registrationScopeIdentity!.email;
+    const identity = { id:crypto.randomUUID(), kind:'representative_identity' as const,
+      objectKey:'private/seller-documents/'+legacySellerId+'/sample-id.pdf', originalName:'sample-id.pdf',
+      mimeType:'application/pdf', sizeBytes:Buffer.byteLength(passivePdfFixture('Sample ID')) };
+    const form = await validateSellerFormSubmission(db, 'seller.application', 1, [], undefined, {}, {optionalRegistration:true});
+    await saveRegistration(db, { userId:ownerId, sellerId:legacySellerId, email, verificationEmail:email, previous:null,
+      answers:readOptionalRegistration(initial), documents:{representativeIdentity:identity}, newDocuments:[identity],
+      form, requestId, digest:'retained-phone-less-maker', now:Date.now() });
     const submitted = (await readRegistration(db, ownerId))!;
     const { sellerId, answers, documents } = submitted;
     const identityId = documents.representativeIdentity.id;
@@ -78,12 +85,19 @@ void test('approved maker keeps current registration consent, corrects a missing
     for (const [key, values] of Object.entries(answers)) {
       if (key !== 'registrationEmail') for (const value of values) data.append(key, value);
     }
-    data.set('phone', '9812345678');
+    data.set('phone', '');
     data.set('tradingName', 'Fictional Maker');
     data.set('email', viewer.email);
     data.set('revision', String(record.version));
     data.set('formVersion', '1');
     data.set('requestId', crypto.randomUUID());
+    const missingPhone = await f.api.PUT(new Request(origin+'/api/seller-registrations', {
+      method: 'PUT', headers:{origin,'X-Hastabazaar-Actor':ownerId}, body:data,
+    }));
+    assert.equal(missingPhone.status, 400);
+    assert.equal((await missingPhone.json() as {field:string}).field, 'phone');
+    assert.equal((await readRegistration(db, ownerId))?.version, record.version);
+    data.set('phone', '9812345678');
     const update = await f.api.PUT(new Request(origin+'/api/seller-registrations', {
       method: 'PUT', headers:{origin,'X-Hastabazaar-Actor':ownerId}, body:data,
     }));

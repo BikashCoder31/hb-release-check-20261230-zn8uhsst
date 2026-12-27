@@ -2,7 +2,7 @@ import { CommissionRateUnavailableError, getEffectiveBusinessSetting } from '../
 import { buildFormAnswerInsert } from '../db/repositories/form-answers';
 import { digestFormRequest, FormRequestConflictError } from '../forms/submission';
 import type { FormAnswerSnapshot } from '../forms/types';
-import { managedMakerAgreementContext, managedMakerAgreementSnapshot } from '../sellers/managed-identity';
+import { managedMakerAgreementContext, managedMakerAgreementSnapshot, MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../sellers/managed-identity';
 import { makerOwnerPredicate } from './maker-authority';
 import { currentFormVersionGuards, publishedFormVersionId } from '../forms/native-version';
 import { formAnswerSourceSql, formAnswerSnapshotMatches } from '../forms/answer-proof';
@@ -21,14 +21,21 @@ export type AcceptedManagedTerms = ManagedTermsOffer & Readonly<{
   detailId: string; sellerId: string; acceptedBy: string; acceptedAt: number; formVersionId: string | null;
 }>;
 
+// Accepting terms records consent, never approval to sell. A supplied document
+// must still belong to this maker. A missing join is not a number-only record.
+const agreementIdentity = `((d.identity_document_id IS NULL AND d.agreement_version='${MANAGED_SUPPLIER_AGREEMENT_VERSION}'
+    AND length(trim(d.government_id_description)) BETWEEN 1 AND 200)
+  OR (document.seller_id=d.seller_id AND document.kind='representative_identity' AND document.status<>'rejected'
+    AND instr(document.object_key,'private/seller-documents/'||d.seller_id||'/')=1))`;
+
 /** Native transaction guards for activation and new sales; historical snapshots never change. */
 export function acceptedManagedTermsGuards(db: D1Database, terms: AcceptedManagedTerms, now: number) {
   const id = crypto.randomUUID();
   const statements = [db.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(
     SELECT 1 FROM managed_maker_application_details d JOIN seller_profiles s ON s.id=d.seller_id
-    JOIN users u ON u.id=s.user_id JOIN seller_documents document ON document.id=d.identity_document_id
+    JOIN users u ON u.id=s.user_id LEFT JOIN seller_documents document ON document.id=d.identity_document_id
     WHERE d.id=? AND d.seller_id=? AND d.agreement_accepted_by=s.user_id AND u.status='active'
-      AND d.agreement_accepted_at<=? AND document.seller_id=s.id AND document.status<>'rejected'
+      AND d.agreement_accepted_at<=? AND ${agreementIdentity}
       AND NOT EXISTS(SELECT 1 FROM seller_restrictions r WHERE r.seller_id=s.id
         AND (r.mode='disabled' OR (r.mode='suspended' AND r.suspended_until>?)))) THEN 1 ELSE 0 END`)
     .bind(id, terms.detailId, terms.sellerId, now, now), db.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(id)];
@@ -90,10 +97,9 @@ async function findAcceptedOffer(db:D1Database,sellerId:string,offer:ManagedTerm
   const rows = await db.prepare(`SELECT d.id,d.agreement_snapshot_json AS snapshotJson,
       d.agreement_accepted_by AS acceptedBy,d.agreement_accepted_at AS acceptedAt,
       d.agreement_language AS language,d.agreement_form_version_id AS formVersionId
-    FROM managed_maker_application_details d JOIN seller_documents document ON document.id=d.identity_document_id
+    FROM managed_maker_application_details d LEFT JOIN seller_documents document ON document.id=d.identity_document_id
     JOIN seller_profiles seller ON seller.id=d.seller_id
-    WHERE d.seller_id=? AND document.seller_id=d.seller_id AND document.status<>'rejected'
-      AND instr(document.object_key,'private/seller-documents/'||d.seller_id||'/')=1
+    WHERE d.seller_id=? AND ${agreementIdentity}
       AND d.agreement_accepted_by=seller.user_id AND d.agreement_accepted_at<=?
     ORDER BY d.agreement_accepted_at DESC,d.created_at DESC,d.id DESC`).bind(sellerId, now).all<{
       id: string; snapshotJson: string; acceptedBy: string; acceptedAt: number; language: string | null; formVersionId: string | null;
@@ -158,18 +164,21 @@ export async function acceptManagedTerms(db: D1Database, input: Acceptance): Pro
   const offers = await getManagedTermsOffers(db, input.sellerId, input.now);
   const offer = [offers.current, ...offers.upcoming].find(candidate => candidate.id === input.offerId && candidate.context === input.context);
   if (!offer) throw new FormRequestConflictError('This offer changed or was cancelled. Reload and review the current terms.');
-  const evidence = await db.prepare(`SELECT d.government_id_type AS idType,d.government_id_description AS description,
+  const evidence = await db.prepare(`SELECT d.id,d.government_id_type AS idType,d.government_id_description AS description,
       d.personal_pan AS pan,d.identity_document_id AS documentId
-    FROM managed_maker_application_details d JOIN seller_documents document ON document.id=d.identity_document_id
-    WHERE d.seller_id=? AND document.seller_id=d.seller_id AND document.status<>'rejected'
+    FROM managed_maker_application_details d LEFT JOIN seller_documents document ON document.id=d.identity_document_id
+    WHERE d.seller_id=? AND ${agreementIdentity}
     ORDER BY d.created_at DESC,d.id DESC LIMIT 1`).bind(input.sellerId)
-    .first<{ idType: string; description: string; pan: string | null; documentId: string }>();
+    .first<{ id: string; idType: string; description: string; pan: string | null; documentId: string | null }>();
   if (!evidence) throw new FormRequestConflictError('Provide valid private identity evidence before accepting renewed terms.');
   const detailId = crypto.randomUUID(), guardId = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [db.prepare(`INSERT INTO operation_transaction_guards(id,valid)
-    SELECT ?,CASE WHEN ${ownerSql} AND EXISTS(SELECT 1 FROM seller_documents WHERE id=? AND seller_id=?
-      AND status<>'rejected' AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1) THEN 1 ELSE 0 END`)
-    .bind(guardId, input.sellerId, input.actorId, input.now, evidence.documentId, input.sellerId)];
+    SELECT ?,CASE WHEN ${ownerSql} AND EXISTS(SELECT 1 FROM managed_maker_application_details d
+      LEFT JOIN seller_documents document ON document.id=d.identity_document_id
+      WHERE d.id=? AND d.seller_id=? AND ${agreementIdentity} AND d.id=(
+        SELECT latest.id FROM managed_maker_application_details latest WHERE latest.seller_id=d.seller_id
+        ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)) THEN 1 ELSE 0 END`)
+    .bind(guardId, input.sellerId, input.actorId, input.now, evidence.id, input.sellerId)];
   for (const [key, versionId] of [[accountKey, offer.settingVersionIds.account], [retentionKey, offer.settingVersionIds.retention]]) {
     statements.push(db.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN
       COALESCE((SELECT id FROM business_setting_versions WHERE setting_key=? AND status='published'

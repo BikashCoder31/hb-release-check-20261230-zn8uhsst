@@ -1,3 +1,4 @@
+import { reviewedMakerNumberSql } from './managed-id-review';
 import { catalogueClock } from '../products/catalogue-clock';
 import {legacyProtectedRequestGapSql} from './legacy-protected-state';
 import { commandReceipt } from '../workflows/contracts';
@@ -31,18 +32,20 @@ function verifiedIdentityProofSql(sellerExpression:string, now:string, kind:stri
 /** Required evidence should stay visible even when another, independent payout check is incomplete. */
 export function requiredIdentityChecklistDocumentSql() {
   const idAtExpiry = verifiedIdentityProofSql('s.id', 'd.valid_until', "proof.kind='representative_identity'");
-  // Legacy accounts may use either proof. A maker must always renew the government ID.
+  // Legacy accounts may use either proof. A reviewed maker number does not require a file renewal.
   const panUntilExpiry = verifiedIdentityProofSql('s.id', '(d.valid_until-1)', "proof.kind='pan_certificate'");
   const maker = optionalMakerPanSql('s');
   return `((d.kind='business_registration' AND ${sellerNeedsBusinessRegistrationSql('s')})
     OR (d.kind='pan_certificate' AND NOT ${maker} AND (${sellerNeedsPanSql('s')} OR NOT ${idAtExpiry}))
-    OR (d.kind='representative_identity' AND NOT (${sellerNeedsPanSql('s')}) AND (${maker} OR NOT ${panUntilExpiry})))`;
+    OR (d.kind='representative_identity' AND NOT (${sellerNeedsPanSql('s')}) AND (${maker} OR NOT ${panUntilExpiry})
+      AND NOT ${reviewedMakerNumberSql('s.id','d.valid_until')}))`;
 }
 function identityEvidenceAtSql(sellerExpression:string,now:string){
   if(!/^(?:\?|[a-z_]+\.[a-z_]+)$/.test(sellerExpression))throw new Error('Invalid identity evidence lookup.');
   const proof=(kind:string)=>verifiedIdentityProofSql('identity_seller.id',now,kind);
   return `EXISTS(SELECT 1 FROM seller_profiles identity_seller WHERE identity_seller.id=${sellerExpression} AND trim(identity_seller.legal_name)<>''
-    AND ${proof(`(proof.kind='representative_identity' OR (proof.kind='pan_certificate' AND NOT ${optionalMakerPanSql('identity_seller')}))`)}
+    AND (${proof(`(proof.kind='representative_identity' OR (proof.kind='pan_certificate' AND NOT ${optionalMakerPanSql('identity_seller')}))`)}
+      OR ${reviewedMakerNumberSql('identity_seller.id',now)})
     AND (identity_seller.tax_mode='NONE' OR ${proof("proof.kind='pan_certificate'")})
     AND (identity_seller.applicant_type='individual' OR ${sellerNeedsBusinessRegistrationSql('identity_seller')} AND ${proof("proof.kind='business_registration'")}))`;
 }

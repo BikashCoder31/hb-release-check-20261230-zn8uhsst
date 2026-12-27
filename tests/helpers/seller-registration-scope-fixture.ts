@@ -42,6 +42,7 @@ export async function sellerRegistrationScopeFixture(){
       requestId, digest:'retained-a', now:Date.now()});
     continue;
    }
+   data.set('phone','9866666662');
    data.set('representativeIdentity',new File([passivePdfFixture('Sample government ID')],'synthetic-original-identity.pdf',{type:'application/pdf'}));
    const response=await api.POST(new Request(registrationScopeOrigin+'/api/seller-registrations',{method:'POST',headers:{origin:registrationScopeOrigin},body:data}));assert.equal(response.status,201,await response.text());
   }

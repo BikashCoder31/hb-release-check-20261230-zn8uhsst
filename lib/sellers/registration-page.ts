@@ -49,5 +49,5 @@ export async function readRegistrationPageEvidence(
   // A retained application can still describe the old route after a shop changes how it sells.
   const agreementHref = owner?.route === 'managed_maker' ? managedSellingTermsHref
     : initial?.editable ? '/seller/registration#registration-agreement' : '/seller#selling-fee-terms';
-  return { record, terms, documents, lockedKinds, initial, agreementHref };
+  return { record, terms, documents, lockedKinds, reviewedNumber: progress?.reviewedNumber, initial, agreementHref };
 }

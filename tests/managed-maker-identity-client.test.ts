@@ -112,7 +112,7 @@ void test('new managed application requires government ID and accepts an omitted
       await page
         .locator('[name="representativeIdentity"]')
         .getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page.locator('[name="personalPan"]').getAttribute('required'),
@@ -134,14 +134,14 @@ void test('new managed application requires government ID and accepts an omitted
     );
     await page
       .locator('[name="governmentIdType"]')
-      .selectOption('other_government_id');
+      .selectOption('voter_id');
     assert.equal(
       await page
         .locator('[name="governmentIdDescription"]')
         .getAttribute('required'),
       '',
     );
-    await page.locator('[name="governmentIdType"]').selectOption('passport');
+    await page.locator('[name="governmentIdType"]').selectOption('national_id');
     assert.equal(
       await page
         .locator('[name="governmentIdDescription"]')
@@ -172,7 +172,7 @@ void test('new managed application requires government ID and accepts an omitted
       await page
         .locator('[name="representativeIdentity"]')
         .getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page.locator('[name="managedAgreementAccepted"]').isChecked(),

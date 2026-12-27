@@ -14,7 +14,7 @@ export const registrationFields = [
   ['registrationNumber', 'Business registration number', 80], ['taxRegistrationNumber', 'Business PAN or VAT number', 9],
   ['phone', 'Contact phone', 14], ['district', 'District', 100], ['municipality', 'Municipality', 120],
   ['ward', 'Ward number', 20], ['locality', 'Locality or street', 180], ['publicCity', 'City customers will see', 120],
-  ['governmentIdDescription', 'Citizenship number', 200], ['personalPan', 'Personal PAN', 9],
+  ['governmentIdDescription', 'Government ID number', 200], ['personalPan', 'Personal PAN', 9],
   ['pickupAddress', 'Full pickup address', 500], ['returnAddress', 'Full return address', 500],
 ] as const;
 export const registrationFileKinds = {

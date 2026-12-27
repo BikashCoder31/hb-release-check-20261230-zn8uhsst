@@ -32,7 +32,7 @@ export function sellerDocumentsForApplication(input: {
       ...(!managed ? [{ field: 'businessRegistration', kind: 'business_registration' as const, label: 'Business registration certificate (including sole proprietors)', required: true }] : []),
       { field: managed ? 'personalPanCertificate' : 'panCertificate', kind: 'pan_certificate' as const, label: managed ? 'Personal PAN certificate (optional)' : 'Business PAN certificate', required: !managed },
       ...(!managed && input.taxMode !== 'PAN' ? [{ field: 'vatCertificate', kind: 'vat_certificate' as const, label: 'VAT certificate', required: true }] : []),
-      { field: 'representativeIdentity', kind: 'representative_identity' as const, label: managed ? 'Government-issued identity document' : 'Authorised representative identity document', required: true },
+      { field: 'representativeIdentity', kind: 'representative_identity' as const, label: managed ? 'Government ID document (optional)' : 'Authorised representative identity document', required: !managed },
       ...(!input.onboarding.bankDetailsDeferred ? [{ field: 'bankVerification', kind: 'bank_verification' as const, label: 'Bank evidence showing beneficiary, bank and account number', required: true }] : []),
     ];
   }
@@ -42,6 +42,7 @@ export function sellerDocumentsForApplication(input: {
       {
         field: 'representativeIdentity',
         kind: 'representative_identity' as const,
+        // Retained v1 agreements recorded a file in place of a mandatory ID number.
         label: 'Government-issued identity document',
         required: true,
       },

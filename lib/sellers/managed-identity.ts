@@ -5,13 +5,21 @@ export const MANAGED_MAKER_AGREEMENT_VERSION =
   'managed-maker-sale-linked-2026-10-13-v1';
 // Retain v1 and its exact snapshot for historical commerce. New intake uses v2.
 export const MANAGED_SUPPLIER_AGREEMENT_VERSION = 'managed-supplier-maker-2026-10-20-v2';
-export const governmentIdTypes = [
-  'citizenship',
-  'national_id',
-  'passport',
-  'driving_licence',
-  'other_government_id',
-] as const;
+export const makerIdNumberTypes = ['citizenship', 'driving_licence', 'voter_id', 'national_id'] as const;
+// Historic applications retain their original ID type when reopened.
+export const governmentIdTypes = [...makerIdNumberTypes, 'passport', 'other_government_id'] as const;
+const idLabels: Record<typeof governmentIdTypes[number], string> = {
+  citizenship: 'Citizenship number',
+  driving_licence: 'License number',
+  voter_id: 'Voter ID number',
+  national_id: 'NIN number',
+  passport: 'Passport number',
+  other_government_id: 'Government ID number and issuing authority',
+};
+export function governmentIdLabel(type: string) {
+  return Object.hasOwn(idLabels, type) ? idLabels[type as keyof typeof idLabels] : 'Government ID number';
+}
+
 export type ManagedMakerIdentity = Readonly<{
   governmentIdType: (typeof governmentIdTypes)[number];
   governmentIdDescription: string;

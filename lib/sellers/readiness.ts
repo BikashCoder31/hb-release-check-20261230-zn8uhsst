@@ -1,3 +1,4 @@
+import {readMakerNumberEvidence} from './managed-id-review';
 import type {SellerCapabilities} from '../workflows/contracts';
 import {protectedCapabilityState,verifiedIdentitySql} from './protected-change-policy';
 import {currentBankReadiness} from './bank-readiness';
@@ -17,7 +18,7 @@ import {readManagedLiveEligibility} from '../managed-commerce/live-activation';
 import {sellerPayoutFixOpenSql} from './payout-fixes';
 
 type Capability='dashboard'|'submitProducts'|'publicListings'|'newOrders'|'payouts';
-export interface SellerReadinessCheck {id:string;label:string;status:'ready'|'action_needed'|'waiting_review'|'unavailable';detail:string;nextActor:string;ownerHref:string;staffHref:string;sourceId:string;reviewedAt:number|null;reviewedBy:string|null;}
+export interface SellerReadinessCheck {numberEvidence?:boolean;id:string;label:string;status:'ready'|'action_needed'|'waiting_review'|'unavailable';detail:string;nextActor:string;ownerHref:string;staffHref:string;sourceId:string;reviewedAt:number|null;reviewedBy:string|null;}
 export interface SellerReadiness extends SellerCapabilities {sellerId:string;displayName:string;observedAt:number;route:string;stage:string;checks:SellerReadinessCheck[];publicProductCount:number;bankStatus:'missing'|'pending'|'verified'|'needs_recheck'|'legacy_review_required';simulationRecorded:boolean;}
 type Seller={ownerId:string;accountStatus:string;ownerRole:number;status:string;stage:string|null;route:string|null;model:ManagedMakerCommercialModel|null;bankReference:string|null;identityRevision:number;managedAgreementVersion:string|null;managedAcceptedAt:number|null;legalReference:string|null;invoiceReference:string|null;beneficiaryReference:string|null;displayName:string;};
 function rateUnavailable(error:unknown):null{if(error instanceof CommissionRateUnavailableError)return null;throw error;}
@@ -35,7 +36,8 @@ export async function getSellerReadiness(db:D1Database,sellerId:string,now:numbe
  JOIN seller_public_profile_states presentation ON presentation.seller_id=s.id WHERE s.id=?`).bind(sellerId).first<Seller>();
  if(!seller)throw new Error('Seller readiness is unavailable: the linked owner or required current state is missing.');
  const managed=seller.route==='managed_maker',stage=seller.stage??seller.status,staffRoot=`/admin/sellers/${encodeURIComponent(sellerId)}`;
- const [holds,restriction,identity,bankReadiness,documents,products,simulation,registeredMoney,managedMoney,fixedRows,payoutFix]=await Promise.all([
+ const [number,holds,restriction,identity,bankReadiness,documents,products,simulation,registeredMoney,managedMoney,fixedRows,payoutFix]=await Promise.all([
+  managed?readMakerNumberEvidence(db,sellerId,now):null,
   protectedCapabilityState(db,sellerId),
   db.prepare("SELECT mode FROM seller_restrictions WHERE seller_id=? AND (mode='disabled' OR mode='suspended' AND suspended_until>?)").bind(sellerId,now).first<{mode:string}>(),
   db.prepare(`SELECT ${verifiedIdentitySql('s.id',now)} AS ready FROM seller_profiles s WHERE s.id=?`).bind(sellerId).first<{ready:number}>(),
@@ -53,22 +55,23 @@ export async function getSellerReadiness(db:D1Database,sellerId:string,now:numbe
  const submissionReady=managed?Boolean(await db.prepare(`SELECT 1 WHERE ${makerOwnerPredicate}`).bind(sellerId,seller.ownerId,now).first()):accountReady&&!restriction&&seller.status==='approved'&&Boolean(await db.prepare("SELECT 1 FROM user_roles WHERE user_id=? AND role='seller'").bind(seller.ownerId).first());
  const {status:bankStatus,bank}=bankReadiness;
  const checks:SellerReadinessCheck[]=[],blockers:SellerCapabilities['blockers'][number][]=[];
- const add=(id:string,label:string,ready:boolean,detail:string,nextActor:string,ownerHref:string,staffHref:string,capabilities:Capability[],sourceId=id,reviewedAt:number|null=null,reviewedBy:string|null=null,status?:SellerReadinessCheck['status'])=>{
-  checks.push({id,label,status:ready?'ready':status??'action_needed',detail,nextActor,ownerHref,staffHref,sourceId,reviewedAt,reviewedBy});
+ const add=(id:string,label:string,ready:boolean,detail:string,nextActor:string,ownerHref:string,staffHref:string,capabilities:Capability[],sourceId=id,reviewedAt:number|null=null,reviewedBy:string|null=null,status?:SellerReadinessCheck['status'],numberEvidence=false)=>{
+  checks.push({id,label,...(numberEvidence?{numberEvidence:true}:{}),status:ready?'ready':status??'action_needed',detail,nextActor,ownerHref,staffHref,sourceId,reviewedAt,reviewedBy});
   if(!ready)for(const capability of capabilities)blockers.push({capability,sourceId,reason:detail,nextActor,href:ownerHref});
  };
  add('account','Owning account',accountReady,accountReady?'The linked active account retains Seller Studio access.':'The linked account or its owner role needs authorized account recovery.','Account owner / account support','/seller',staffRoot,['dashboard','submitProducts','publicListings','newOrders','payouts']);
  add('submission','Product preparation and submission',submissionReady,submissionReady?'Product preparation and review submission are available independently of bank and commercial activation.':'Resolve the recorded application or access restriction before submitting a new product.','Seller / Seller Operations','/seller/registration',staffRoot+'#seller-decision',['submitProducts']);
  add('restriction','Access restriction',!restriction,restriction?`A current ${restriction.mode} restriction affects public/new commercial activity; existing responsibilities and permitted dashboard access remain separate.`:'No current seller restriction is recorded.','Eligible Super Admin','/seller/requests',staffRoot+'#seller-readiness',['publicListings','newOrders','payouts']);
  add('application','Application review',managed?['approved_for_activation','active'].includes(stage):seller.status==='approved',`Recorded application stage: ${stage.replaceAll('_',' ')}. Approval is separate from order acceptance.`,'Seller Operations / eligible Super Admin','/seller/registration',staffRoot+'#seller-decision',['newOrders']);
- const identityPending=documents.results.some(document=>(managed?document.kind==='representative_identity':['representative_identity','pan_certificate','business_registration'].includes(document.kind))
+ const numberPending=number?.documentId===null&&!number.reviewed;
+ const identityPending=numberPending||documents.results.some(document=>(managed?document.kind==='representative_identity':['representative_identity','pan_certificate','business_registration'].includes(document.kind))
    && document.status==='pending'&&(document.validUntil===null||document.validUntil>now));
- add('identity',managed?'Government ID':'Current identity and applicable registration evidence',Boolean(identity?.ready),managed
-   ? identity?.ready?'Government ID verified.':identityPending?'Hastabazaar is checking the government ID.':'Add a current government ID in Documents & agreement.'
+ add('identity',managed?'Government ID number':'Current identity and applicable registration evidence',Boolean(identity?.ready),managed
+   ? number?.reviewed?'Government ID number checked.':identity?.ready?'Government ID verified.':numberPending?'Hastabazaar needs to check the government ID number.':identityPending?'Hastabazaar is checking the government ID.':'Check your government ID number in Documents & agreement.'
    :identity?.ready?'The applicable current evidence has recorded verification.'
    :identityPending?'Review the current submitted identity or registration evidence.':'Provide any missing or outdated identity and applicable registration evidence.',
-   identity?.ready||identityPending?'Eligible independent Super Admin':'Seller','/seller/registration',staffRoot+'#seller-evidence',managed?['newOrders','payouts']:['payouts'],
-   `identity:${seller.identityRevision}`,null,null,identityPending?'waiting_review':'action_needed');
+   identity?.ready||identityPending?'Eligible independent Super Admin':'Seller','/seller/registration',staffRoot+(numberPending?'#seller-decision':'#seller-evidence'),managed?['newOrders','payouts']:['payouts'],
+   `identity:${seller.identityRevision}`,null,null,identityPending?'waiting_review':'action_needed',numberPending||Boolean(number?.reviewed));
  for(const document of documents.results.filter(item=>item.kind!=='bank_verification')){
   const ready=document.status==='verified'&&document.reviewedBy!==null&&document.reviewedAt!==null&&(document.validUntil===null||document.validUntil>now);
   add(`document:${document.id}`,document.kind.replaceAll('_',' '),ready,ready?'This exact evidence version has recorded verification.':`Current evidence: ${document.status.replaceAll('_',' ')}${document.validUntil!==null&&document.validUntil<=now?' — validity has ended':''}.`,document.status==='pending'?'Eligible reviewer':'Seller / eligible reviewer','/seller/registration',staffRoot+'#seller-evidence',[],document.id,document.reviewedAt,document.reviewedBy,'waiting_review');

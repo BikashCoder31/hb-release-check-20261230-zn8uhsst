@@ -1,3 +1,5 @@
+export const sellerContactNotice = 'Hastabazaar and couriers use this number to reach you. It may also appear as your shop’s public contact.';
+
 /** Seller intake contact only; this never creates SMS verification evidence. */
 export const sellerPhoneCountries = [
   { code: 'NP', name: 'Nepal', dial: '977' },
@@ -34,4 +36,13 @@ export function parseSellerPhone(value: unknown, country: unknown = 'NP') {
     throw new Error(selected.code === 'NP' ? 'Enter exactly 10 digits for your contact phone, without the country code.'
       : `Enter ${minLength}–${maxLength} digits for your contact phone, without the country code.`);
   return { country: selected.code, phone: `+${selected.dial}${value}` };
+}
+
+export function sellerContactNumberIssue(value: string, country = 'NP'): string | undefined {
+  if (!value.trim()) return 'Enter your seller contact number.';
+  try {
+    parseSellerPhone(value, country || 'NP');
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Check your seller contact number.';
+  }
 }

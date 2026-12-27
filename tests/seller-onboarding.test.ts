@@ -69,7 +69,8 @@ void test('managed applications require government ID and addresses, with option
   assert.equal(parsed.onboarding!.bankDetailsDeferred, true);
   assert.throws(() => pendingPayoutReference(parsed.onboarding!), /Bank details must be added/);
   const required = sellerDocumentsForApplication(parsed).filter(d => d.required).map(d => d.kind);
-  assert.deepEqual(required, ['representative_identity']);
+  assert.deepEqual(required, []);
+  assert.equal(sellerDocumentsForApplication(parsed).find(d => d.field === 'representativeIdentity')?.required, false);
   assert.equal(sellerDocumentsForApplication(parsed).find(d => d.field === 'personalPanCertificate')?.required, false);
   data.delete('phone');
   const phoneIssues = parseCurrentSellerApplication(data).errors;
@@ -151,7 +152,7 @@ void test('personal-PAN managed intake at published 12% retains private evidence
       objectKey: 'private/seller-documents/new-seller/' + crypto.randomUUID(), originalName: 'fictional.pdf', mimeType: 'application/pdf', sizeBytes: 20 }));
     const options = {userId:'new-applicant',existingAccount:true,sellerId:'new-seller',applicationReference:'NEW-TEST-ONLY',input,documents,now:f.now};
     await assert.rejects(()=>createSellerApplication(f.db,{...options,input:{...input,onboarding:undefined}}),/Current onboarding/);
-    await assert.rejects(() => createSellerApplication(f.db, {...options,documents:documents.filter(d=>d.kind!=='representative_identity')}), /identity document/i);
+    await assert.rejects(() => createSellerApplication(f.db, {...options,documents:[...documents,documents.find(d=>d.kind==='representative_identity')!]}), /only one identity document/i);
     f.sqlite.exec("DELETE FROM account_phone_verifications WHERE user_id='new-applicant'");
     f.sqlite.exec("DELETE FROM account_email_verifications WHERE user_id='new-applicant'");
     await assert.rejects(() => createSellerApplication(f.db, options), /guard|CHECK/i);

@@ -52,13 +52,13 @@ const routes = [
 
 const needs = [
   { icon: FileText, title: 'Business registration and PAN', detail: 'Registered sellers only' },
-  { icon: UserRound, title: 'Government ID', detail: 'Required to sell through Hastabazaar' },
+  { icon: UserRound, title: 'Government ID number', detail: 'Required for individuals. Uploading a copy is optional.' },
   { icon: MapPin, title: 'Pickup address', detail: 'Where couriers collect parcels' },
   { icon: Building2, title: 'Bank account', detail: 'Only before your first payout' },
 ];
 
 const questions = [
-  ['Do I need everything before I apply?', 'If you sell through Hastabazaar, enter your government ID number and upload your ID when you apply. You can add your personal PAN later. Registered businesses need business registration and a business PAN.'],
+  ['Do I need everything before I apply?', 'All applicants need a contact phone number. If you sell through Hastabazaar, enter your government ID number when you apply. Uploading a copy is optional. You can add your personal PAN later. Registered businesses need business registration and a business PAN.'],
   ['When do I add my bank account?', 'Add it before your first payout. Your application can be submitted and your products can be prepared before you add it.'],
   ['Can I sell made-to-order pieces?', 'Yes. Mark the product as made to order and enter how long it takes to prepare. Customers can see the expected dates before buying.'],
   ['Who delivers my parcels?', 'A courier collects from your pickup address after you mark the parcel ready. The courier collects cash on delivery from the customer.'],

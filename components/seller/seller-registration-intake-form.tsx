@@ -20,9 +20,9 @@ import { ManagedMakerAgreementFields } from './managed-maker-identity-fields';
 import type { ManagedMakerApplicationTerms } from '@/lib/db/repositories/managed-maker-details';
 import { registrationFields } from '@/lib/sellers/registration-intake';
 import { registrationApplicantType, registrationStructure, registrationStructureLabel, registrationStructures } from '@/lib/sellers/registration-structure';
-import { sellerPhoneCountries, sellerPhoneConstraints } from '@/lib/sellers/contact-phone';
+import { sellerContactNotice, sellerContactNumberIssue, sellerPhoneCountries, sellerPhoneConstraints } from '@/lib/sellers/contact-phone';
 import { managedMakerNotice } from '@/lib/sellers/participation';
-import { governmentIdTypes } from '@/lib/sellers/managed-identity';
+import { governmentIdTypes, governmentIdLabel, makerIdNumberTypes } from '@/lib/sellers/managed-identity';
 import { maximumDocumentBytes, sellerDocumentsForApplication } from '@/lib/sellers/application';
 import { DISTRICTS_BY_PROVINCE, NEPAL_PROVINCES, districtBelongsToProvince, normalizeDistrict, normalizeProvince } from '@/lib/checkout/nepal-address';
 import { CURRENT_ONBOARDING_VERSION } from '@/lib/sellers/onboarding';
@@ -55,7 +55,7 @@ export function SellerRegistrationIntakeForm(props: Props) {
 
 function recordedIdentity(answers?: DraftAnswers): string {
   const type = answers?.governmentIdType?.[0] ?? '';
-  return governmentIdTypes.some(value => value === type) ? type : answers?.governmentIdDescription?.[0] ? '' : 'citizenship';
+  return governmentIdTypes.some(value => value === type) ? type : '';
 }
 
 function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTerms, registeredTerms, initial, onSaved, lockedFields=[],lockedDocumentKinds=[], workspace=false, wizard=false, verifiedEmails=[], isCurrent }: Props & {isCurrent: () => boolean}) {
@@ -90,6 +90,8 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
   const [identityType, setIdentityType] = useState(() => recordedIdentity(initial?.answers));
   const [accessDenied, setAccessDenied] = useState(false);
   const [phoneCountry, setPhoneCountry] = useState(initial?.answers.phoneCountry?.[0] || 'NP');
+  const [phone, setPhone] = useState(initial?.answers.phone?.[0] ?? '');
+  const phoneIssue = sellerContactNumberIssue(phone, phoneCountry);
   const [province, setProvince] = useState<string>(() => normalizeProvince(initial?.answers.province?.[0] ?? '') ?? '');
   const [district, setDistrict] = useState(initial?.answers.district?.[0] ?? '');
   const savedEmail = savedSellerRegistrationEmail(initial?.answers);
@@ -99,7 +101,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
   const verified = Boolean(normalizedEmail && (verifiedEmails.includes(normalizedEmail) || normalizedEmail === verifiedThisSession ||
     (savedEmail === normalizedEmail && normalizedEmail !== accountEmail.toLowerCase())));
   const currentProvince = normalizeProvince(province);
-  const contactReady = verified && Boolean(currentProvince);
+  const contactReady = verified && !phoneIssue && Boolean(currentProvince);
   const step = wizard && !contactReady ? Math.min(requestedStep, contactStep) : requestedStep;
   const completedSteps = wizard && !contactReady ? Math.min(visited, contactStep) : visited;
   const showLocationPickers = !wizard || step === contactStep;
@@ -140,6 +142,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
     setPickupPin(parseRegistrationMapPin(pickup));
     setReturnPin(parseRegistrationMapPin(returns));
     setPhoneCountry(values.phoneCountry);
+    setPhone(values.identityAnswers.phone?.[0] ?? initial?.answers.phone?.[0] ?? '');
     setProvince(normalizeProvince(values.identityAnswers.province?.[0] ?? initial?.answers.province?.[0] ?? '') ?? '');
     setDistrict((lockedFields.includes('district') ? initial?.answers.district?.[0]
       : values.identityAnswers.district?.[0] ?? initial?.answers.district?.[0]) ?? '');
@@ -312,9 +315,11 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
   async function advance() {
     if (step >= steps.length - 1 || (step === 0 && !routeChosen) || (wizard && step === contactStep && !contactReady) || !draft.canEdit || draft.status === 'conflict') return;
     if(step===contactStep&&!checkAddress())return;
-    if (!registered && (step === 1 || step === 3)) {
-      const field = formRef.current?.elements.namedItem(step === 1 ? 'governmentIdDescription' : 'representativeIdentity');
-      if (field instanceof HTMLInputElement && !field.reportValidity()) return;
+    if (!registered && step === 1) {
+      for (const name of ['governmentIdType', 'governmentIdDescription']) {
+        const field = formRef.current?.elements.namedItem(name);
+        if ((field instanceof HTMLSelectElement || field instanceof HTMLInputElement) && !field.reportValidity()) return;
+      }
     }
     if (wizard && (draft.draft || draft.hasUnsaved)) {
       bookmark.current = step + 1;
@@ -398,6 +403,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
   function field([name, label, maximum]: typeof registrationFields[number]) {
     const locked = lockedFields.includes(name);
     const governmentId = name === 'governmentIdDescription';
+    const typeLocked = locked || lockedFields.includes('governmentIdType');
     if (name === 'district' && !locked) {
       const options: readonly string[] = currentProvince ? DISTRICTS_BY_PROVINCE[currentProvince] : [];
       const normalized = normalizeDistrict(district);
@@ -425,9 +431,25 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
     }
     return (
       <div className="min-w-0 space-y-1" key={name}>
+      {governmentId && <div className="mb-3 grid gap-1.5 text-sm font-medium">
+        <label htmlFor={controlId + 'governmentIdType'}>Government ID type{typeLocked ? ' — verified, read-only' : ' (required)'}</label>
+        <NativeSelect id={controlId + 'governmentIdType'} className={selectStyle} name="governmentIdType"
+          value={identityType} disabled={typeLocked} required={!typeLocked}
+          onChange={event => {
+            const control = formRef.current?.elements.namedItem('governmentIdDescription');
+            if (control instanceof HTMLInputElement && event.target.value !== identityType) control.value = '';
+            setIdentityType(event.target.value);
+            draft.changed();
+          }}>
+          <NativeSelectOption value="" disabled>Choose an ID type</NativeSelectOption>
+          {makerIdNumberTypes.map(type => <NativeSelectOption key={type} value={type}>{governmentIdLabel(type)}</NativeSelectOption>)}
+          {identityType && !makerIdNumberTypes.some(type => type === identityType) &&
+            <NativeSelectOption value={identityType}>{governmentIdLabel(identityType)}</NativeSelectOption>}
+        </NativeSelect>
+        {typeLocked && <input type="hidden" name="governmentIdType" value={identityType} />}
+      </div>}
       <label key={name} className="grid min-w-0 gap-1.5 text-sm font-medium">
-        {name === 'governmentIdDescription' && identityType !== 'citizenship'
-          ? <span>Recorded {identityType ? identityType.replaceAll('_', ' ') : 'identity'} number</span> : label}
+        {governmentId ? governmentIdLabel(identityType) : label}
         {name === 'personalPan' ? ' (optional)' : governmentId && !locked ? ' (required)' : ''}
         {locked ? ' — verified, read-only' : ''}
         <Input {...(name==='municipality'||name==='district'?addressProps(name):{})}
@@ -441,7 +463,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
         {addressErrorText(name)}
       </label>
         {governmentId && <p id={addressId(name)+'-help'} className="text-sm text-muted-foreground">
-          {locked ? 'To correct your ID, request a change below.' : 'Enter the number on the government ID you upload. We use it to check who owns the shop.'}
+          {locked ? 'To correct your ID, request a change below.' : 'Use the number on the ID you chose. Changing the ID type clears this number. Uploading a copy is optional.'}
         </p>}
         {name==='personalPan' && <p id={addressId(name)+'-help'} className="text-sm text-muted-foreground">
           {locked ? 'To add or change a PAN number linked to verified details, request a change below.' : 'You can add your 9-digit personal PAN later. You can sell without it.'}
@@ -548,12 +570,14 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                   ] as const).map(([route, label, detail]) => (
                     <label key={route} aria-label={label} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border bg-white p-4 text-sm ${routeChosen && registration === route ? 'border-[#14213D] ring-1 ring-[#14213D]' : 'border-[#D7C7AD]'}`}>
                       <input type="radio" name="hasBusinessTaxRegistration" value={route}
-                        aria-describedby={route === 'no' ? controlId + 'maker-notice' : undefined}
+                        aria-describedby={controlId + 'route-notice-' + route}
                         checked={routeChosen && registration === route} onChange={() => changeRoute(route)}
                         className="mt-1 size-4 shrink-0 accent-[#14213D]" required />
                       <span>
-                        <strong className="block">{label}</strong>
-                        {route === 'no' && <span id={controlId + 'maker-notice'} className="mt-1 block font-semibold">{managedMakerNotice}</span>}
+                        <strong>{label}</strong>{' '}
+                        <span id={controlId + 'route-notice-' + route} className="font-medium">
+                          {route === 'no' ? '(' + managedMakerNotice + ')' : '( For registered Businesses.)'}
+                        </span>
                         <span className="mt-1 block text-[#465573]">{detail}</span>
                       </span>
                     </label>
@@ -607,16 +631,6 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                   </label>
                 </> : <>
                   <input type="hidden" name="applicantType" value="individual" />
-                  <input type="hidden" name="governmentIdType" value={identityType} />
-                  {identityType !== 'citizenship' ? <div className="space-y-2 text-sm">
-                    <p>Recorded identity type: {identityType ? identityType.replaceAll('_', ' ') : 'not specified in the saved record'}. Your recorded reference keeps this type.</p>
-                    {!lockedFields.includes('governmentIdType') && !lockedFields.includes('governmentIdDescription') ? <Button type="button" variant="outline" className="min-h-11" onClick={() => {
-                      const control = formRef.current?.elements.namedItem('governmentIdDescription');
-                      if (control instanceof HTMLInputElement) control.value = '';
-                      setIdentityType('citizenship');
-                      draft.changed();
-                    }}>Use citizenship number instead</Button> : null}
-                  </div> : null}
                 </>}
               </div>
             </section>
@@ -639,21 +653,26 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                     draft.changed();
                   }}>Use sign-in email</Button> : null}
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  {!changeCountry && phoneCountry==='NP' && <div className="flex flex-wrap items-center gap-3">Nepal (+977)
-                    <button type="button" className="min-h-12 underline" onClick={()=>setChangeCountry(true)}>Change country</button>
-                  </div>}
-                  <label htmlFor={controlId + 'phoneCountry'} className={!changeCountry && phoneCountry==='NP'?'hidden':'grid min-w-0 gap-1.5 text-sm font-medium'}>Phone country
-                    <NativeSelect id={controlId + 'phoneCountry'} className={selectStyle} name="phoneCountry" value={phoneCountry} onChange={event => setPhoneCountry(event.target.value)}>
-                      {sellerPhoneCountries.map(country => <NativeSelectOption key={country.code} value={country.code}>{country.name} (+{country.dial})</NativeSelectOption>)}
-                    </NativeSelect>
-                  </label>
-                  <label htmlFor={addressId('phone')} className="grid min-w-0 gap-1.5 text-sm font-medium">Contact phone
-                    <Input id={addressId('phone')} name="phone" type="tel" className={fieldStyle} defaultValue={value('phone')}
-                      maxLength={phoneConstraints.maxLength} inputMode="numeric" pattern={phoneConstraints.pattern} placeholder={phoneConstraints.guidance} />
-                    <span className="font-normal text-[#665B4D]">{wizard ? 'No phone code needed.' : 'Phone OTP verification is not required.'}</span>
-                  </label>
-                </div>
+                <fieldset className="min-w-0 space-y-2">
+                  <legend className="font-semibold">Seller contact number<span className="ml-2 text-xs text-[#A8232E]">Required</span></legend>
+                  <p id={addressId('phone-help')} className="text-sm text-[#465573]">{sellerContactNotice} No phone code needed.</p>
+                  <div className="grid items-start gap-3 sm:grid-cols-2">
+                    {!changeCountry && phoneCountry==='NP' && <div className="flex flex-wrap items-center gap-3">Nepal (+977)
+                      <button type="button" className="min-h-12 underline" onClick={()=>setChangeCountry(true)}>Change country</button>
+                    </div>}
+                    <label htmlFor={controlId + 'phoneCountry'} className={!changeCountry && phoneCountry==='NP'?'hidden':'grid min-w-0 gap-1.5 text-sm font-medium'}>Phone country
+                      <NativeSelect id={controlId + 'phoneCountry'} className={selectStyle} name="phoneCountry" value={phoneCountry} onChange={event => setPhoneCountry(event.target.value)}>
+                        {sellerPhoneCountries.map(country => <NativeSelectOption key={country.code} value={country.code}>{country.name} (+{country.dial})</NativeSelectOption>)}
+                      </NativeSelect>
+                    </label>
+                    <label htmlFor={addressId('phone')} className="grid min-w-0 gap-1.5 text-sm font-medium">Contact phone
+                      <Input id={addressId('phone')} name="phone" type="tel" className={fieldStyle} value={phone}
+                        onChange={event => setPhone(event.target.value)} autoComplete="tel-national" required
+                        aria-describedby={addressId('phone-help')} maxLength={phoneConstraints.maxLength}
+                        inputMode="numeric" pattern={phoneConstraints.pattern} placeholder={phoneConstraints.guidance} />
+                    </label>
+                  </div>
+                </fieldset>
                 <div className="grid items-start gap-4 sm:grid-cols-2">
                   <div className="grid min-w-0 gap-1.5 text-sm font-medium">
                     <label htmlFor={addressId('province')}>Province</label>
@@ -697,7 +716,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                 })}
                 <input type="hidden" name="pickupMapPin" value={pickupPin ? JSON.stringify(pickupPin) : ''} />
                 <input type="hidden" name="returnMapPin" value={(sameAddress ? pickupPin : returnPin) ? JSON.stringify(sameAddress ? pickupPin : returnPin) : ''} />
-                {wizard && !contactReady ? <p className="text-sm text-[#465573]">{verified ? 'Select your province to continue.' : 'Verify your seller updates email before continuing.'}</p> : null}
+                {wizard && !contactReady ? <p className="text-sm text-[#465573]">{!verified ? 'Verify your seller updates email before continuing.' : phoneIssue ?? 'Select your province to continue.'}</p> : null}
 
               </div>
             </section>
@@ -706,7 +725,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
             <SavedAnswers grouped={grouped} title={steps[3][2]}>
             <section id="registration-documents" tabIndex={-1} className={panel + ' scroll-mt-40'} hidden={wizard && step !== 3} data-registration-step="3">
               {panelHeading(3)}
-              <p className="mb-5 text-sm leading-relaxed text-[#465573]">{registered ? 'Add the files you have now.' : 'Upload your government ID before you submit. You can add your personal PAN certificate later.'} PDF, JPG or PNG files can be up to {maximumDocumentBytes / (1024 * 1024)} MB each. Your files stay private.</p>
+              <p className="mb-5 text-sm leading-relaxed text-[#465573]">{registered ? 'Add the files you have now.' : 'Your ID number is required. A copy of your ID and your personal PAN certificate are optional.'} PDF, JPG or PNG files can be up to {maximumDocumentBytes / (1024 * 1024)} MB each. Your files stay private.</p>
               <fieldset className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
                 <legend className="sr-only">Verification documents</legend>
                 {documentFields.map(document => {
@@ -714,8 +733,8 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                   const locked = lockedDocumentKinds.includes(document.kind);
                   return (
                     <div key={document.field} className="min-w-0 text-sm">
-                      <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 font-medium">{document.label}{!registered && document.field==='representativeIdentity' ? ' (required)' : ''}
-                        <Input name={document.field} type="file" required={!registered && document.field==='representativeIdentity' && !saved && !locked} className={fieldStyle + ' min-w-0 max-w-full py-1.5 file:h-8'} accept="application/pdf,image/jpeg,image/png" disabled={locked} />
+                      <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 font-medium">{document.label}
+                        <Input name={document.field} type="file" className={fieldStyle + ' min-w-0 max-w-full py-1.5 file:h-8'} accept="application/pdf,image/jpeg,image/png" disabled={locked} />
                       </label>
                       {saved ? <p className="mt-1.5 break-words text-[#465573]">Saved: {saved}. {locked ? 'Verified evidence is locked. Use its change request below.' : 'Choose a file to replace it.'}</p> : null}
                       {draft.draft?.files[document.field] ? <Button type="button" className="mt-1 min-h-11" variant={workspace ? 'workspace-destructive' : 'ghost'}
@@ -809,7 +828,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
         {wizard && step===steps.length-1 ? <aside className={panel + ' space-y-4 text-sm lg:col-start-2'}>
           <div>
             <h2 className="font-semibold">Before you submit</h2>
-            <p className="mt-2 leading-relaxed text-[#465573]">Choose how to sell, verify your email, complete your pickup and return addresses, and review the agreements. {!registered && 'Enter your government ID number and upload your ID. '} Map pins are optional. You can save a draft at any step.</p>
+            <p className="mt-2 leading-relaxed text-[#465573]">Choose how to sell, verify your email, complete your pickup and return addresses, and review the agreements. {!registered && 'Enter your government ID number. Uploading a copy is optional. '} Map pins are optional. You can save a draft at any step.</p>
           </div>
           <div className="border-t border-[#E4DACA] pt-4">
             <h2 className="font-semibold">After you submit</h2>

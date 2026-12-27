@@ -1,3 +1,4 @@
+import {reviewedMakerNumberSql} from '../sellers/managed-id-review';
 import {catalogueClock} from '../products/catalogue-clock';
 import {checkoutCommitClock} from '../checkout/commit-policy-guards';
 import {optionalMakerPanSql,protectedGuard,verifiedIdentityAtCommitSql,verifiedIdentitySql} from '../sellers/protected-change-policy';
@@ -24,7 +25,7 @@ function registrationEvidenceSql(db:D1Database,model:PayoutModel,clock:string) {
  const optionalPan=model==='registered'?'0=1':optionalMakerPanSql('s');
  return {
   optionalPan,
-  identity:`${currentEvidenceSql(db,'representative_identity',clock)} AND (${optionalPan} OR ${currentEvidenceSql(db,'pan_certificate',clock)})`,
+  identity:`(${currentEvidenceSql(db,'representative_identity',clock)} OR ${model==='registered'?'0=1':reviewedMakerNumberSql('s.id',clock)}) AND (${optionalPan} OR ${currentEvidenceSql(db,'pan_certificate',clock)})`,
   business:`(NOT (${registered}) OR ${currentEvidenceSql(db,'business_registration',clock)})`,
   vat:`(NOT (${registered}) OR s.tax_mode NOT IN ('VAT','BOTH') OR ${currentEvidenceSql(db,'vat_certificate',clock)})`,
  };

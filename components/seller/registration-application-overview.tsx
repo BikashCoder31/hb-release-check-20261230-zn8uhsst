@@ -112,7 +112,7 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
       'Choose whether to supply Hastabazaar or sell through your registered business.',
       'Check the name and business details on your application.',
       'Check your email and tell us where to collect and return your products.',
-      'Upload your government ID if you sell through Hastabazaar. You can add your personal PAN later.',
+      'Enter your government ID number if you sell through Hastabazaar. Uploading a copy is optional. You can add your personal PAN later.',
       'Review your answers and the agreement before you submit your application.',
     ];
     return <div className="space-y-5 text-[#14213D]">
@@ -201,6 +201,9 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
     : { participationRoute: profile.route ?? undefined, applicantType: 'individual', taxMode: profile.taxMode })
     .filter(document => document.required && document.kind !== 'bank_verification');
   const current = (kind: string) => evidence?.documents.find(item => item.kind === kind && Boolean(item.currentSubmission));
+  if (managed && current('representative_identity')) {
+    required.push({field:'representativeIdentity', kind:'representative_identity', label:'Government ID document', required:false});
+  }
   const verifiedDocuments = required.every(({ kind }) => {
     const doc = current(kind);
     return doc?.status === 'verified' && Boolean(doc.currentEvidence);
@@ -247,7 +250,12 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
         : 'Check your saved answers and submit updated details for review.',
       state: 'yours' as const, ...registrationAction,
     }] : []),
-    { name: managed ? 'Government ID' : 'Business registration & PAN certificate',
+    managed && !current('representative_identity') && !correction ? {
+      name: 'Government ID number',
+      detail: missingNumber ? 'Enter your ID number. Uploading a copy is optional.' : 'ID number provided. Uploading a copy is optional.',
+      state: missingNumber ? 'yours' : 'done',
+      ...(missingNumber ? registrationAction : {}),
+    } : { name: managed ? 'Government ID' : 'Business registration & PAN certificate',
       detail: correction ? 'Hastabazaar asked for a replacement.' : verifiedDocuments ? 'The required documents are verified.'
         : awaitingDocumentReview ? 'Your files are with Hastabazaar for verification.' : 'Add your documents so Hastabazaar can finish checking your application.',
       state: correction ? 'yours' : verifiedDocuments ? 'done' : awaitingDocumentReview ? 'review' : 'yours',

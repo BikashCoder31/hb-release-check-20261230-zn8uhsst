@@ -26,9 +26,9 @@ export async function evaluateManagedLiveEligibility(db:D1Database,sellerId:stri
  need(!restriction,'restriction','Resolve the specific active commercial restriction; existing obligations remain separate.');
  need(Boolean(identity?.ready),'identity','Check the maker’s current ID.');
  need(scope.orderStorageReady,'order_storage','The site owner needs to apply database update 0177 to enable orders before bank setup. No action is needed from the maker.','Site owner',staff);
- const required=['representative_identity'];
+ const required:string[]=scope.numberReviewed?[]:['representative_identity'];
  if(scope.currentOffer.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION&&scope.sources.documents.some(d=>d.kind==='pan_certificate'))required.push('pan_certificate');
- for(const kind of required)need(scope.sources.documents.some(document=>document.kind===kind&&document.reviewedBy!==null&&(document.reviewedBy!==scope.ownerId||scope.ownerReviewAllowed)&&document.reviewedAt!==null&&(document.validUntil===null||document.validUntil>now)),'document:'+kind,'Verify the current applicable '+kind.replaceAll('_',' ')+' source.','Seller or Super Admin','/seller/registration');
+ for(const kind of required)need(scope.sources.documents.some(document=>document.kind===kind&&document.reviewedBy!==null&&(document.reviewedBy!==scope.ownerId||scope.ownerReviewAllowed)&&document.reviewedAt!==null&&(document.validUntil===null||document.validUntil>now)),'document:'+kind,kind==='representative_identity'?'Review the maker’s government ID number or submitted ID file.':'Check the submitted PAN certificate.','Super Admin','/admin/sellers/'+encodeURIComponent(sellerId)+(kind==='representative_identity'?'#seller-decision':'#seller-evidence'));
  need(!holds.newOrdersHeld,'new_order_hold','Complete explicit disposition of every applicable new-order hold; verifying a document alone does not restore material-identity order acceptance.');
  const programSteps=[
   [Boolean(scope.settings.company.versionId),'managed_maker_company_account','Publish the company selling account.'],

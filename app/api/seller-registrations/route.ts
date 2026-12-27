@@ -13,6 +13,7 @@ import { resolvePublishedForm, FormRuntimeError } from '@/lib/forms/runtime';
 import { FormValidationError } from '@/lib/forms/validation';
 import { configuredMultipartAnswers, digestMultipartRequest, formRequestReplay, validateSellerFormSubmission, FormRequestConflictError } from '@/lib/forms/submission';
 import { readOptionalRegistration, optionalRegistrationInput, registrationFileKinds } from '@/lib/sellers/registration-intake';
+import { sellerContactNumberIssue } from '@/lib/sellers/contact-phone';
 import { readRegistration, saveRegistration, RegistrationError, readRegistrationOwnerState, readRegistrationProgress } from '@/lib/sellers/registration-store';
 import { sellerDocumentsForApplication, validateSellerDocument, type SellerApplicationDocument } from '@/lib/sellers/application';
 import { CommissionRateUnavailableError } from '@/lib/db/repositories/business-settings';
@@ -47,7 +48,7 @@ export async function GET(request?:Request) {
     const customer = await actor(request), db = requireDatabase(bindings);
     const record = await readRegistration(db, customer.userId);
     if (!record) return reply({ registration: null });
-    const [profile, { missing, lockedKinds }] = await Promise.all([
+    const [profile, { missing, lockedKinds, reviewedNumber }] = await Promise.all([
       readRegistrationOwnerState(db, record.sellerId, customer.userId),
       readRegistrationProgress(db, record, customer.email, Date.now()),
     ]);
@@ -55,7 +56,7 @@ export async function GET(request?:Request) {
     if (current.userId !== customer.userId || current.email !== customer.email || !profile) throw new RegistrationError('The signed-in account changed. Reload before reading your registration.',403);
     return reply({ registration: { version: record.version, answers: record.answers,
       editable: profile.editable, approvedCompletion: profile.approved || profile.approvedManaged,
-      lockedFields: protectedRegistrationFields(lockedKinds), lockedDocumentKinds: lockedKinds,
+      lockedFields: protectedRegistrationFields(lockedKinds, reviewedNumber), lockedDocumentKinds: lockedKinds,
       documents: Object.fromEntries(Object.entries(record.documents).map(([key, value]) => [key, { name: value.originalName }])), missing } });
   } catch (error) { return failure(error); }
 }
@@ -110,6 +111,8 @@ async function save(request: Request, update: boolean) {
     }
     const issue=registrationAddressIssue(key=>answers[key]?.[0]??'');
     if(issue)return reply({error:issue.message,field:issue.field},400);
+    const phoneIssue = sellerContactNumberIssue(answers.phone?.[0] ?? '', answers.phoneCountry?.[0]);
+    if (phoneIssue) return reply({ error: phoneIssue, field: 'phone' }, 400);
     if (input.participationRoute === 'managed_maker') {
       const identityIssue = managedGovernmentIdIssue(answers.governmentIdType?.[0], answers.governmentIdDescription?.[0]);
       if (identityIssue) return reply({ error: identityIssue.message, field: identityIssue.field }, 400);
@@ -130,11 +133,6 @@ async function save(request: Request, update: boolean) {
       const error = validateSellerDocument(file) ?? await validateSellerDocumentContent(file);
       if (error) return reply({ error: `${field}: ${error}`, field }, 400);
       uploads.push({ field, kind, file });
-    }
-    if (input.participationRoute === 'managed_maker' &&
-        documents.representativeIdentity?.kind !== 'representative_identity' &&
-        !uploads.some(upload => upload.kind === 'representative_identity')) {
-      return reply({ error: 'Upload a clear photo or PDF of your government ID.', field: 'representativeIdentity' }, 400);
     }
     for (const { field, kind, file } of uploads) {
       const id = crypto.randomUUID(), objectKey = `private/seller-documents/${sellerId}/${id}`;

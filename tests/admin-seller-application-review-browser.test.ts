@@ -11,8 +11,12 @@ import tailwind from '@tailwindcss/postcss';
 import type { BrowserType, Route } from 'playwright-core';
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
 import { managedIdentityDocument } from './helpers/managed-identity-fixture';
-import { createSellerApplication, getSellerParticipationProfile } from '../lib/db/repositories/seller-applications';
-import { optionalRegistrationInput } from '../lib/sellers/registration-intake';
+import { applyOptionalMakerId } from './helpers/optional-maker-id-fixture';
+import { readMakerNumberEvidence } from '../lib/sellers/managed-id-review';
+import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../lib/sellers/managed-identity';
+import { getManagedMakerApplicationTerms } from '../lib/db/repositories/managed-maker-details';
+import { createCurrentSellerApplication, createSellerApplication, getSellerParticipationProfile, reviewSellerApplication } from '../lib/db/repositories/seller-applications';
+import { completeRegistrationInput, optionalRegistrationInput } from '../lib/sellers/registration-intake';
 
 declare global {
   var sellerReviewFixtureDb: D1Database;
@@ -38,6 +42,29 @@ function componentProps(node: ReactNode, name: string): Record<string, unknown> 
     const nested = componentProps(child.props.children,name);
     if (nested) return nested;
   }
+}
+
+async function numberOnlyRegistration(f: Awaited<ReturnType<typeof companyStoreMakerFixture>>) {
+  applyOptionalMakerId(f.sqlite);
+  const id='maker-number',owner=id+'-owner',email=owner+'@local.hastabazaar.test';
+  f.sqlite.prepare("INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES(?,?,?,?,'active',1,1)").run(owner,owner,email,owner);
+  f.sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES(?,'customer',1)").run(owner);
+  f.sqlite.prepare("INSERT INTO account_email_verifications(user_id,email,verified_at) VALUES(?,?,1)").run(owner,email);
+  const terms = await getManagedMakerApplicationTerms(f.db,Date.now(),MANAGED_SUPPLIER_AGREEMENT_VERSION);
+  const answers = {
+    hasBusinessTaxRegistration:['no'],applicantType:['individual'],legalName:['Fictional Applicant'],tradingName:['Fictional Crafts'],
+    phone:['9800000002'],phoneCountry:['NP'],province:['Bagmati'],district:['Kathmandu'],municipality:['Kathmandu'],locality:['Workshop'],
+    pickupAddress:['Fictional workshop address'],returnAddress:['Fictional return address'],governmentIdType:['voter_id'],
+    governmentIdDescription:['FICTIONAL-ID-777'],applicationAcknowledgement:['yes'],acceptedTerms:['yes'],managedAgreementAccepted:['yes'],
+    managedAgreementVersion:[MANAGED_SUPPLIER_AGREEMENT_VERSION],managedAgreementContext:[terms.context],
+  };
+  const parsed = completeRegistrationInput(answers,email);
+  assert.ok(parsed.input,parsed.errors.join(', '));
+  await createCurrentSellerApplication(f.db,{userId:owner,existingAccount:true,sellerId:id,applicationReference:'TEST-'+id,
+    input:parsed.input,documents:[],now:Date.now(),intake:{ready:true,answersJson:JSON.stringify(answers),documentsJson:'{}'}});
+  await reviewSellerApplication(f.db,{sellerId:id,actorId:'reviewer',action:'start_review',reason:'Check the fictional registration.',
+    requestId:'maker-number-start',now:Date.now()});
+  return id;
 }
 
 void test('seller review opens with the submitted evidence and saves decisions from the real form at phone and desktop widths', async () => {
@@ -123,7 +150,7 @@ void test('seller review opens with the submitted evidence and saves decisions f
       const errors:string[]=[];
       page.on('pageerror',error=>errors.push(error.message));
       page.setDefaultTimeout(7000);
-      const received: {action:string;expectedRegistrationVersion?:number}[]=[];
+      const received: {action:string;expectedRegistrationVersion?:number;managedIdentityDetailId?:string}[]=[];
       await page.route('**/*',async (route:Route)=>{
         const request=route.request(),url=new URL(request.url());
         if(url.origin!==origin) return route.abort();
@@ -298,6 +325,40 @@ void test('seller review opens with the submitted evidence and saves decisions f
           assert.equal(f.sqlite.prepare('SELECT status FROM seller_profiles WHERE id=?').get(id)?.status,'needs_changes');
         }
       }
+      const id=await numberOnlyRegistration(f);
+      const tree=await record({params:Promise.resolve({id})});
+      const review=componentProps(tree,'SellerRecord')?.applicationReview as ReactNode;
+      assert.ok(review);
+      const html=renderToStaticMarkup(review);
+      const props=componentProps(review,'SellerReviewActions');
+      assert.ok(props?.managedIdentityDetailId);
+      await page.goto(origin+'/admin/sellers/'+id);
+      await page.addStyleTag({content:css});
+      await page.locator('main').evaluate((node,content)=>{node.innerHTML=content;},html);
+      await page.evaluate(props=>{Object.assign(window,props);},{reviewProps:props,editProps:componentProps(review,'SellerRequestedChanges')});
+      await page.addScriptTag({content:bundle.outputFiles[0].text});
+      await page.getByText('Voter ID number',{exact:true}).waitFor();
+      await page.getByText('FICTIONAL-ID-777',{exact:true}).waitFor();
+      await page.getByLabel('Review note',{exact:true}).fill('Checked the fictional voter ID number.');
+      const approve={name:'Approve for activation',exact:true};
+      await page.getByRole('button',approve).click();
+      const dialog=page.getByRole('alertdialog');
+      await dialog.getByText(/confirm the ID number/).waitFor();
+      for(const width of [390,820,1440]) {
+        await page.setViewportSize({width,height:860});
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+        assert.ok(await dialog.getByRole('button',approve).isVisible());
+        if(process.env.HB_SELLER_REVIEW_SCREENSHOTS)
+          await page.screenshot({path:resolve(process.env.HB_SELLER_REVIEW_SCREENSHOTS,'maker-number-'+width+'.png')});
+      }
+      const saved=page.waitForResponse(response=>response.request().method()==='POST');
+      await dialog.getByRole('button',approve).click();
+      const response=await saved;
+      assert.equal(response.status(),200,await response.text());
+      assert.equal(received.at(-1)?.managedIdentityDetailId,props.managedIdentityDetailId);
+      assert.doesNotMatch(JSON.stringify(received.at(-1)),/FICTIONAL-ID-777/);
+      assert.equal((await readMakerNumberEvidence(f.db,id,Date.now()))?.reviewed,1);
+      assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM seller_documents WHERE seller_id=?').get(id)?.n,0);
       assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
   } finally { f.sqlite.close(); }

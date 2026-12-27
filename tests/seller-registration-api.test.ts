@@ -6,6 +6,8 @@ import { getRegisteredSellerTerms } from '../lib/db/repositories/marketplace-set
 import { startSellerRegistration } from '../lib/db/repositories/seller-commercial-access';
 import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../lib/sellers/managed-identity';
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
+import { applyOptionalMakerId } from './helpers/optional-maker-id-fixture';
+import { getAcceptedManagedTerms } from '../lib/managed-commerce/accepted-terms';
 import { addGovernmentId } from './helpers/managed-identity-fixture';
 import { passivePdfFixture } from './helpers/passive-pdf';
 import { verifySellerDocument } from '../lib/sellers/document-review';
@@ -35,9 +37,10 @@ function completeAddress(data:FormData) {
     pickupAddress:'Sample Lane, Ward 2',returnAddress:'Sample Lane, Ward 2'}))data.set(key,value);
 }
 
-void test('managed makers must send their government ID and can finish without PAN, then upload it later', async () => {
+for (const attach of [false, true]) void test('managed maker registers with an ID number ' + (attach ? 'and a file' : 'without any file') + ' and adds PAN later', async () => {
   const f = await companyStoreMakerFixture();
   try {
+    applyOptionalMakerId(f.sqlite);
     globalThis.registrationTestUploads = [];
     globalThis.registrationTestDb = f.db;
     globalThis.registrationTestActor = { userId: 'maker-intake', authSubject: 'maker-intake', email: 'maker-intake@local.hastabazaar.test' };
@@ -56,7 +59,7 @@ void test('managed makers must send their government ID and can finish without P
     const submit = (method: 'POST' | 'PUT') => api[method](new Request('http://localhost:3018/api/seller-registrations', {
       method, headers: { origin: 'http://localhost:3018' }, body: data,
     }));
-    for (const field of ['governmentIdType', 'governmentIdDescription', 'representativeIdentity']) {
+    for (const field of ['governmentIdType', 'governmentIdDescription']) {
       addGovernmentId(data);
       data.delete(field);
       const blocked = await submit('POST');
@@ -73,19 +76,31 @@ void test('managed makers must send their government ID and can finish without P
     data.set('personalPanCertificate', new File(['not a PDF'], 'bad.pdf', {type:'application/pdf'}));
     assert.equal((await submit('POST')).status, 400);
     data.delete('personalPanCertificate');
+    data.set('governmentIdType', 'not-a-type');
+    assert.equal((await submit('POST')).status, 400);
+    data.set('governmentIdType', attach ? 'citizenship' : 'voter_id');
+    if (!attach) data.delete('representativeIdentity');
     assert.equal(globalThis.registrationTestUploads.length, 0);
     const created = await submit('POST');
     assert.equal(created.status, 201, await created.clone().text());
     assert.deepEqual((await created.json() as {missing:string[]}).missing, []);
-    assert.equal(globalThis.registrationTestUploads.length, 1);
+    assert.equal(globalThis.registrationTestUploads.length, Number(attach));
     const original = f.sqlite.prepare(`SELECT details.personal_pan,details.identity_document_id,details.seller_id,
+      details.government_id_type,details.government_id_description,seller.support_phone,details.id,
       details.agreement_accepted_at,details.agreement_snapshot_json
       FROM managed_maker_application_details details JOIN seller_profiles seller ON seller.id=details.seller_id
       WHERE seller.user_id='maker-intake'`).get()!;
     assert.equal(original.personal_pan, null);
     assert.ok(original.agreement_accepted_at);
     assert.ok(original.agreement_snapshot_json);
-    await verifySellerDocument(f.db,{sellerId:String(original.seller_id),documentId:String(original.identity_document_id),
+    assert.equal(original.support_phone,'+9779800000002');
+    assert.equal(original.government_id_type,attach ? 'citizenship' : 'voter_id');
+    assert.equal(original.government_id_description,'SAMPLE-ID-001');
+    assert.equal((await getAcceptedManagedTerms(f.db,String(original.seller_id),Date.now()))?.detailId, original.id);
+    if (!attach) {
+      assert.equal(original.identity_document_id,null);
+      assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM seller_documents WHERE seller_id=?').get(original.seller_id)?.n,0);
+    } else await verifySellerDocument(f.db,{sellerId:String(original.seller_id),documentId:String(original.identity_document_id),
       actorId:'reviewer',reason:'Check this isolated identity before the optional PAN arrives.',now:Date.now()});
     data.delete('representativeIdentity');
     const saved = await (await api.GET()).json() as {registration:{version:number}};
@@ -100,14 +115,24 @@ void test('managed makers must send their government ID and can finish without P
     const updated = await submit('PUT');
     assert.equal(updated.status, 200, await updated.clone().text());
     assert.deepEqual((await updated.json() as {missing:string[]}).missing, []);
-    assert.equal(globalThis.registrationTestUploads.length, 2);
+    assert.equal(globalThis.registrationTestUploads.length, 1 + Number(attach));
     const later = f.sqlite.prepare(`SELECT personal_pan,identity_document_id,agreement_accepted_at,agreement_snapshot_json
       FROM managed_maker_application_details WHERE seller_id=? AND personal_pan IS NOT NULL`).get(original.seller_id)!;
     assert.equal(later.personal_pan,'123456789');
     assert.equal(later.identity_document_id,original.identity_document_id);
     assert.equal(later.agreement_accepted_at, original.agreement_accepted_at);
     assert.equal(later.agreement_snapshot_json, original.agreement_snapshot_json);
-    assert.equal(f.sqlite.prepare('SELECT status FROM seller_documents WHERE id=?').get(original.identity_document_id)?.status, 'verified');
+    if (attach) assert.equal(f.sqlite.prepare('SELECT status FROM seller_documents WHERE id=?').get(original.identity_document_id)?.status, 'verified');
+    else {
+      data.delete('personalPanCertificate');
+      data.set('requestId','maker-add-optional-id');
+      data.set('revision',String(saved.registration.version + 1));
+      data.set('representativeIdentity',new File([passivePdfFixture('Optional ID')],'later.pdf',{type:'application/pdf'}));
+      const after = await submit('PUT');
+      assert.equal(after.status,200,await after.clone().text());
+      assert.equal(f.sqlite.prepare("SELECT status FROM seller_documents WHERE seller_id=? AND kind='representative_identity'").get(original.seller_id)?.status,'pending');
+      assert.equal((await getAcceptedManagedTerms(f.db,String(original.seller_id),Date.now()))?.acceptedAt, original.agreement_accepted_at);
+    }
     assert.equal(f.sqlite.prepare("SELECT status FROM seller_documents WHERE seller_id=? AND kind='pan_certificate'").get(original.seller_id)?.status, 'pending');
   } finally { f.dispose(); }
 });
@@ -123,6 +148,7 @@ void test('optional registration without editorial publication preserves core id
     const api = await import('../app/api/seller-registrations/route');
     const data = new FormData();
     data.set('requestId', 'core-registration'); data.set('formVersion', '1');
+    data.set('phone', '9812345678');
     data.set('email', globalThis.registrationTestActor.email); data.set('hasBusinessTaxRegistration', 'no');
     const request = () => new Request('http://localhost:3018/api/seller-registrations', { method: 'POST', headers: { origin: 'http://localhost:3018' }, body: data });
     assert.equal((await api.POST(request())).status, 409, 'verified account email remains required');
@@ -139,7 +165,7 @@ void test('optional registration without editorial publication preserves core id
   } finally { f.dispose(); }
 });
 
-void test('actual optional registration API accepts blanks, keeps email verification separate and supports owned dashboard edits',async()=>{
+void test('registration requires a contact phone, keeps email verification separate and supports owned dashboard edits',async()=>{
   const f=await companyStoreMakerFixture();
   try {
     globalThis.registrationTestDb=f.db; globalThis.registrationTestActor={userId:'api-user',authSubject:'api-user',email:'api@local.hastabazaar.test'};
@@ -157,6 +183,11 @@ void test('actual optional registration API accepts blanks, keeps email verifica
     await acceptManagedTerms(f.db, data);
     completeAddress(data);
     addGovernmentId(data);
+    const emptyPhone=await api.POST(request());
+    assert.equal(emptyPhone.status,400);
+    assert.equal((await emptyPhone.json() as {field:string}).field,'phone');
+    assert.deepEqual(globalThis.registrationTestUploads,[]);
+    data.set('phone','9812345678');
     const created=await api.POST(request());const first=await created.json() as {applicationReference:string;missing:string[];error?:string};assert.equal(created.status,201,first.error);assert.ok(first.missing.length);
     const retry=await api.POST(request());assert.equal(retry.status,200);assert.equal((await retry.json() as {applicationReference:string}).applicationReference,first.applicationReference);
     data.delete('representativeIdentity');
@@ -164,6 +195,9 @@ void test('actual optional registration API accepts blanks, keeps email verifica
     const saved=await (await api.GET()).json() as {registration:{version:number}};
     data.set('requestId','api-update');data.set('revision',String(saved.registration.version));data.set('phone','123');
     assert.equal((await api.PUT(request('PUT'))).status,400);
+    data.set('phone','');
+    assert.equal((await api.PUT(request('PUT'))).status,400);
+    assert.equal(f.sqlite.prepare("SELECT support_phone FROM seller_profiles WHERE user_id='api-user'").get()?.support_phone,'+9779812345678');
     data.set('phone','1234567890');data.set('phoneCountry','NP');
     const updated=await api.PUT(request('PUT'));assert.equal(updated.status,200,await updated.text());
     assert.equal(f.sqlite.prepare("SELECT support_phone FROM seller_profiles WHERE user_id='api-user'").get()?.support_phone,'+9771234567890');
@@ -235,8 +269,15 @@ for (const route of ['registered', 'managed'] as const) {
       }
       assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM seller_profiles WHERE user_id='applicant'").get()?.n,0);
       if (!registered) addGovernmentId(data);
+      const missingPhone = await submit();
+      assert.equal(missingPhone.status, 400);
+      assert.equal((await missingPhone.json() as { field: string }).field, 'phone');
+      data.set('phone', '1234');
+      assert.equal((await submit()).status, 400);
+      data.set('phone', '9812345678');
       const created = await submit();
       assert.equal(created.status, 201, await created.text());
+      assert.equal(f.sqlite.prepare("SELECT support_phone FROM seller_profiles WHERE user_id='applicant'").get()?.support_phone, '+9779812345678');
     } finally { f.dispose(); }
   });
 }

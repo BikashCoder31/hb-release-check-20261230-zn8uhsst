@@ -73,7 +73,7 @@ void test('only the verified seller email receives seller notices and the sign-i
     const form = new FormData();
     const pickupMapPin = JSON.stringify({ latitude: 27.71, longitude: 85.32 });
     for (const [key, value] of Object.entries({
-      requestId: 'verified-seller-email', formVersion: '1', email: selectedEmail,
+      requestId: 'verified-seller-email', formVersion: '1', email: selectedEmail, phone: '9812345678',
       ...registrationAddressFixture,
       hasBusinessTaxRegistration: 'no', managedAgreementAccepted: 'yes',
       managedAgreementContext: terms.context, managedAgreementVersion: terms.version,

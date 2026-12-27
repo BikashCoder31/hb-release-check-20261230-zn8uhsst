@@ -25,10 +25,14 @@ export function publicationSellerEligibility(alias = 'products', now = Date.now(
 }
 // Internal SQL fragments only: aliases must be code-owned, never request data.
 export function publicProductEligibility(alias = 'products', now = Date.now()): string {
- return balancedConjunction([...productEligibilityTerms(alias,now,true),...currentPublicContentTerms(alias),productAvailabilitySql(alias,true),`NOT EXISTS(
+ // The seller check contains the full ID review. Keep it near the root of the
+ // expression even when a caller adds row, stock and cart checks around it.
+ const [published,seller,...other]=productEligibilityTerms(alias,now,true);
+ const remaining=balancedConjunction([...other,...currentPublicContentTerms(alias),productAvailabilitySql(alias,true),`NOT EXISTS(
   SELECT 1 FROM product_publication_heads publication_head
   JOIN product_publication_decisions publication_decision ON publication_decision.id=publication_head.current_publication_id
   WHERE publication_head.product_id=${alias}.id AND publication_decision.ordering_facts_ready=0)`]);
+ return `((${published} AND ${seller}) AND ${remaining})`;
 }
 function productEligibility(alias:string,now:number,requireOrderAccess:boolean):string {
  const terms=productEligibilityTerms(alias,now,requireOrderAccess);

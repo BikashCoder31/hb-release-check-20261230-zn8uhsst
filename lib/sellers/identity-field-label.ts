@@ -1,3 +1,5 @@
+import { governmentIdLabel, governmentIdTypes } from './managed-identity';
+
 const fieldNames = new Map<string, string>([
   ['legalName', 'Legal name'],
   ['representativeName', 'Name of the person applying'],
@@ -10,8 +12,7 @@ const fieldNames = new Map<string, string>([
   ['representative_identity', 'Government ID file'],
   ['pan_certificate', 'PAN certificate'],
   ['business_registration', 'Business registration certificate'],
-  ['national_id', 'National ID'],
-  ['other_government_id', 'Other government ID'],
+  ...governmentIdTypes.map(type => [type, governmentIdLabel(type)] as const),
 ]);
 
 export function identityFieldLabel(name: string) {

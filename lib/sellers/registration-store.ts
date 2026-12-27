@@ -10,6 +10,8 @@ import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from './managed-identity';
 import { SELLER_AGREEMENT_VERSION } from '@/lib/content/legal-policies';
 import { type DraftAnswers } from './draft-contract';
 import { verifiedDocumentChangeGuards } from './document-review';
+import { catalogueClock } from '../products/catalogue-clock';
+import { readMakerNumberEvidence, reviewedMakerNumberSql } from './managed-id-review';
 import { registrationChangedEvidence } from './registration-protection';
 import { buildFormAnswerInsert } from '@/lib/db/repositories/form-answers';
 import { formRequestReplay } from '@/lib/forms/submission';
@@ -62,21 +64,23 @@ export async function readRegistrationOwnerState(db: D1Database, sellerId: strin
 }
 
 export async function readRegistrationProgress(db: D1Database, record: RegistrationRecord, email: string, now: number) {
-  const [readiness, evidence] = await Promise.all([
+  const [readiness, evidence, number] = await Promise.all([
     registrationReadiness(db, record.answers, email, record.documents, now),
     db.prepare(`SELECT id,kind,status,valid_until AS validUntil FROM seller_documents WHERE seller_id=? ORDER BY uploaded_at DESC,id DESC`)
       .bind(record.sellerId).all<{ id: string; kind: string; status: string; validUntil: number | null }>(),
+    record.answers.hasBusinessTaxRegistration?.[0] === 'no' ? readMakerNumberEvidence(db,record.sellerId,now) : null,
   ]);
   const missing = [...readiness.missing];
   for (const definition of sellerDocumentsForApplication(readiness.input)) {
-    if (!definition.required || !record.documents[definition.field]) continue;
+    if ((!definition.required && definition.kind !== 'representative_identity') || !record.documents[definition.field]) continue;
+    const label = definition.required ? definition.label : 'Government ID document';
     const document = evidence.results.find(row => row.id === record.documents[definition.field].id && row.kind === definition.kind);
-    if (!document) missing.push(`Upload ${definition.label}.`);
-    else if (document.status === 'verified' && document.validUntil !== null && document.validUntil <= now) missing.push(`${definition.label} has expired. Request a reviewed replacement.`);
+    if (!document) missing.push(`Upload ${label}.`);
+    else if (document.status === 'verified' && document.validUntil !== null && document.validUntil <= now) missing.push(`${label} has expired. Request a reviewed replacement.`);
     else if (document.status !== 'verified') missing.push(document.status === 'pending'
-      ? `${definition.label} is awaiting review.` : `${definition.label} needs attention in the document history.`);
+      ? `${label} is awaiting review.` : `${label} needs attention in the document history.`);
   }
-  return { missing, lockedKinds: [...new Set(evidence.results.filter(row => row.status === 'verified').map(row => row.kind))] };
+  return { missing, reviewedNumber: Boolean(number?.reviewed), lockedKinds: [...new Set(evidence.results.filter(row => row.status === 'verified').map(row => row.kind))] };
 }
 export async function saveRegistration(db: D1Database, options: { userId: string; email: string; sellerId: string; previous: RegistrationRecord | null;
   verificationEmail?: string;
@@ -108,7 +112,11 @@ export async function saveRegistration(db: D1Database, options: { userId: string
   if ((previous.answers.hasBusinessTaxRegistration?.[0] === 'yes') !== (answers.hasBusinessTaxRegistration?.[0] === 'yes')) throw new RegistrationError('Keep your submitted application route. Contact support if the route needs changing.');
   if (input.participationRoute !== profile.route) throw new RegistrationError('The registration route changed. Reload your registration before saving.');
   const changedEvidence = registrationChangedEvidence(previous.answers, answers, options.newDocuments.map(document => document.kind));
+  const changesIdentity = profile.route === 'managed_maker' &&
+    registrationChangedEvidence(previous.answers, answers, []).includes('representative_identity');
   async function checkProtectedChanges() {
+    if (changesIdentity && (await readMakerNumberEvidence(db,sellerId,now))?.reviewed)
+      throw new RegistrationError('Your ID number has been reviewed. Request a correction in Documents & agreement.');
     if (!changedEvidence.length) return;
     const locked = await db.prepare(`SELECT kind FROM seller_documents WHERE seller_id=? AND status='verified' AND kind IN (${changedEvidence.map(() => '?').join(',')}) LIMIT 1`)
       .bind(sellerId,...changedEvidence).first();
@@ -132,6 +140,11 @@ export async function saveRegistration(db: D1Database, options: { userId: string
   const statements: D1PreparedStatement[] = [
     db.prepare('/* seller-commission-lock */ SELECT id FROM seller_profiles WHERE user_id=? AND id=?').bind(userId, sellerId),
     ...verifiedDocumentChangeGuards(db, sellerId, changedEvidence),
+    ...(changesIdentity ? [
+      db.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN
+        ${reviewedMakerNumberSql('?', catalogueClock(now))} THEN 0 ELSE 1 END`).bind(guard + '-id', sellerId),
+      db.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(guard + '-id'),
+    ] : []),
     db.prepare(`UPDATE seller_registration_intakes SET version=version+1,answers_json=?,documents_json=?,review_ready=?,updated_at=? WHERE seller_id=? AND user_id=? AND version=?`)
       .bind(JSON.stringify(answers), JSON.stringify(documents), readiness.ready ? 1 : 0, now, sellerId, userId, previous.version),
     db.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN changes()=1 AND EXISTS(SELECT 1 FROM seller_profiles s JOIN users u ON u.id=s.user_id
@@ -177,7 +190,7 @@ export async function saveRegistration(db: D1Database, options: { userId: string
     if (previous.ready && sameTerms && (!current || current.context !== identity.managedAgreementContext || current.acceptedBy !== userId))
       throw new RegistrationError('The selling terms have changed. Review the current agreement before updating these details.');
     statements.push(...await buildManagedMakerDetailStatements(db, { sellerId, actorId: userId,
-      identityDocumentId: documents.representativeIdentity.id, identity, now, reuseAcceptance: current?.detailId }));
+      identityDocumentId: documents.representativeIdentity?.id ?? null, identity, now, reuseAcceptance: current?.detailId }));
   }
   statements.push(db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,next_json,request_id,created_at)
     VALUES (?,?,'seller.registration.updated','seller',?,'Applicant updated private registration details for Super Admin review',?,?,?)`)

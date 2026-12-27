@@ -239,7 +239,7 @@ export const additionalSupportTopics: readonly SupportTopic[] = [
     body: 'Requirements depend on the route you apply for. Read the current checklist in Sell with us and upload sensitive documents only through the application.',
     points: [
       'Registered business sellers provide applicable registration, business PAN, VAT evidence where applicable, representative ID, bank and pickup/return details. Personal PAN alone does not qualify for this route.',
-      'Makers selling through Hastabazaar must provide a government ID number and a copy of the ID. Personal PAN is optional and can be added later under Documents & agreement. Bank details are needed for payouts. This route is subject to review and required clearance; applying does not activate selling.',
+      'Individuals selling through Hastabazaar must provide a government ID number. Uploading a copy is optional. Personal PAN is optional and can be added later under Documents & agreement. Bank details are needed for payouts. This route is subject to review and required clearance; applying does not activate selling.',
       'Use the secure application for documents. Do not put ID images or bank details in this assistant.',
     ],
     keywords: [

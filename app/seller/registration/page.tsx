@@ -56,7 +56,7 @@ export default async function SellerRegistrationPage() {
       {initial?.editable || !viewer.sellerId ? (
         <SellerRegistrationIntakeForm workspace accountId={viewer.userId} accountEmail={viewer.email} initial={initial}
           verifiedEmails={accountEmailVerified ? [viewer.email.toLowerCase()] : undefined}
-          lockedFields={protectedRegistrationFields(lockedKinds)} lockedDocumentKinds={lockedKinds}
+          lockedFields={protectedRegistrationFields(lockedKinds, page.reviewedNumber)} lockedDocumentKinds={lockedKinds}
           managedTerms={terms.managed.status === 'ready' ? terms.managed.terms : undefined}
           registeredTerms={terms.registered.status === 'ready' ? terms.registered.terms : undefined} />
       ) : <p className="text-[#465573]">Use the document’s change request below to update protected evidence. For permitted shop and contact edits, use Shop &amp; profile.</p>}

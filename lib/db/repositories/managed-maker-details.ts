@@ -32,13 +32,15 @@ export async function buildManagedMakerDetailStatements(
   options: {
     sellerId: string;
     actorId: string;
-    identityDocumentId: string;
+    identityDocumentId: string | null;
     identity: ManagedMakerIdentity;
     reuseAcceptance?: string;
     now: number;
   },
 ) {
   const identity = validateManagedMakerIdentity(options.identity);
+  if (!options.identityDocumentId && (!identity.governmentIdDescription || identity.managedAgreementVersion !== MANAGED_SUPPLIER_AGREEMENT_VERSION))
+    throw new Error('A government ID number is required for a new application without an ID document.');
   if (!Number.isSafeInteger(options.now) || options.now <= 0)
     throw new Error('A valid agreement acceptance time is required.');
   const [account, retention] = await Promise.all([
@@ -124,6 +126,8 @@ export async function buildManagedMakerDetailStatements(
   ];
 }
 export type ManagedMakerPrivateDetails = {
+  detailId?: string;
+  identityDocumentId?: string | null;
   governmentIdType: string;
   governmentIdDescription: string;
   personalPan: string | null;
@@ -139,7 +143,8 @@ export async function getManagedMakerDetailsForReview(
 ) {
   await requireManagedMakerSuperAdmin(database, actorId);
   return database
-    .prepare(`SELECT government_id_type AS governmentIdType,government_id_description AS governmentIdDescription,
+    .prepare(`SELECT id AS detailId,identity_document_id AS identityDocumentId,
+    government_id_type AS governmentIdType,government_id_description AS governmentIdDescription,
     personal_pan AS personalPan,agreement_version AS agreementVersion,agreement_accepted_at AS agreementAcceptedAt,
     agreement_accepted_by AS agreementAcceptedBy,agreement_snapshot_json AS agreementSnapshotJson
     FROM managed_maker_application_details WHERE seller_id=? ORDER BY created_at DESC,id DESC LIMIT 1`)

@@ -5,6 +5,8 @@ import {
   companyPanDisplay,
 } from '@/lib/content/company-details';
 import {
+  governmentIdLabel,
+  makerIdNumberTypes,
   MANAGED_MAKER_AGREEMENT_VERSION,
   managedMakerAgreementTerms,
 } from '@/lib/sellers/managed-identity';
@@ -65,24 +67,19 @@ export function ManagedMakerIdentityFields({
           className="h-10 w-full rounded-lg border bg-background px-3"
         >
           <option value="">Choose a government-issued ID</option>
-          <option value="citizenship">Citizenship certificate</option>
-          <option value="national_id">National ID</option>
-          <option value="passport">Passport</option>
-          <option value="driving_licence">Driving licence</option>
-          <option value="other_government_id">
-            Other government-issued ID
-          </option>
+          {makerIdNumberTypes.map(value => <option key={value} value={value}>{governmentIdLabel(value)}</option>)}
         </select>
       </div>
       <div className="space-y-2">
         <Label htmlFor="governmentIdDescription">
-          {type === 'other_government_id' ? 'Government ID number and issuing authority' : 'Government ID number'} *
+          {governmentIdLabel(type)} *
         </Label>
         <Input
+          key={type}
           id="governmentIdDescription"
           name="governmentIdDescription"
           required
-          minLength={type === 'other_government_id' ? 3 : undefined}
+          pattern={'.*\\S.*'}
           maxLength={200}
         />
       </div>
@@ -103,13 +100,12 @@ export function ManagedMakerIdentityFields({
         <>
           <div className="space-y-2">
             <Label htmlFor="representativeIdentity">
-              Government-issued ID document *
+              Government ID document (optional)
             </Label>
             <Input
               type="file"
               id="representativeIdentity"
               name="representativeIdentity"
-              required
               accept="application/pdf,image/jpeg,image/png"
             />
           </div>
