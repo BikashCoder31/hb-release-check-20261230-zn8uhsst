@@ -14,6 +14,7 @@ import { getCommissionSetting } from '@/lib/db/repositories/marketplace-settings
 import { getSellerCenterAccess } from '@/lib/db/repositories/seller-center-access';
 import { sellerWorkspaceLink, type SellerWorkspaceLink } from '@/lib/sellers/workspace-link';
 import { mediaFrameClass, mediaObjectClass } from '@/lib/media/responsive-media';
+import { managedMakerNotice } from '@/lib/sellers/participation';
 import { maximumDocumentBytes } from '@/lib/sellers/application';
 
 export const dynamic = 'force-dynamic';
@@ -28,8 +29,9 @@ const button = 'inline-flex min-h-11 max-w-full items-center justify-center gap-
 
 const routes = [
   {
-    audience: 'For makers and small workshops',
+    audience: 'For individuals',
     name: 'Sell through Hastabazaar',
+    notice: managedMakerNotice,
     description: 'You make and supply the products. Hastabazaar sells them and issues the customer’s invoice.',
     disclosure: 'Supplied by Mithila Craft House · Sold and invoiced by Hasta Bazaar Private Limited',
     requirements: [
@@ -50,13 +52,13 @@ const routes = [
 
 const needs = [
   { icon: FileText, title: 'Business registration and PAN', detail: 'Registered sellers only' },
-  { icon: UserRound, title: 'Citizenship number', detail: 'Now or later' },
+  { icon: UserRound, title: 'Government ID', detail: 'Required to sell through Hastabazaar' },
   { icon: MapPin, title: 'Pickup address', detail: 'Where couriers collect parcels' },
   { icon: Building2, title: 'Bank account', detail: 'Only before your first payout' },
 ];
 
 const questions = [
-  ['Do I need everything before I apply?', 'Submit with the details you have. You can add missing identity, tax and address details from your seller dashboard and Hastabazaar reviews them there.'],
+  ['Do I need everything before I apply?', 'If you sell through Hastabazaar, enter your government ID number and upload your ID when you apply. You can add your personal PAN later. Registered businesses need business registration and a business PAN.'],
   ['When do I add my bank account?', 'Add it before your first payout. Your application can be submitted and your products can be prepared before you add it.'],
   ['Can I sell made-to-order pieces?', 'Yes. Mark the product as made to order and enter how long it takes to prepare. Customers can see the expected dates before buying.'],
   ['Who delivers my parcels?', 'A courier collects from your pickup address after you mark the parcel ready. The courier collects cash on delivery from the customer.'],
@@ -139,6 +141,7 @@ export default async function SellPage() {
             {routes.map((route, index) => <article key={route.name} className={`min-w-0 rounded-[22px] border border-[#E4DACA] p-6 md:p-7 ${index === 0 ? 'bg-white' : 'bg-[#FCF9F4]'}`}>
               <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${index === 0 ? 'bg-[#F1E3BC] text-[#765317]' : 'bg-[#E3E9F4] text-[#264880]'}`}>{route.audience}</p>
               <h3 className="mt-3 font-heading text-[clamp(1.75rem,3vw,2.25rem)] leading-tight">{route.name}</h3>
+              {route.notice && <p className="mt-2 font-semibold leading-relaxed">{route.notice}</p>}
               <p className="mt-2 leading-relaxed text-[#465573]">{route.description}</p>
               <p className="mt-4 rounded-xl bg-[#F3EEE3] p-3.5 text-sm">On your listings <strong>{route.disclosure}</strong></p>
               <ul className="mt-4 space-y-2.5 text-sm">

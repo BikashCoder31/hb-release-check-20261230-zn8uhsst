@@ -1,5 +1,7 @@
 import type { ManagedMakerProgramMode } from '@/lib/configuration/types';
 
+export const managedMakerNotice = 'This option is for individuals who do not have a registered business.';
+
 export type ParticipationRoute = 'registered_seller' | 'managed_maker';
 export type ParticipationApplicationStage =
   | 'draft'

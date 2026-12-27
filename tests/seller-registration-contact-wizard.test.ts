@@ -82,7 +82,11 @@ void test('seller registration requires the selected email and province, and res
     const heading = page.getByRole('heading', { name: 'Contact & pickup', exact: true });
     const nav = page.getByRole('navigation', { name: 'Application steps' });
     const next = page.getByRole('button', { name: 'Continue', exact: true });
-    await page.getByRole('radio', { name: 'Sell through Hastabazaar', exact: true }).check();
+    const managedRoute = page.getByRole('radio', { name: 'Sell through Hastabazaar', exact: true });
+    const notice = 'This option is for individuals who do not have a registered business.';
+    await page.getByText(notice, { exact: true }).waitFor();
+    assert.equal(await managedRoute.getAttribute('aria-describedby'), await page.getByText(notice).getAttribute('id'));
+    await managedRoute.check();
     await next.click();
     await page.getByRole('heading', { name: 'Your business', exact: true }).waitFor();
     await page.locator('[name="governmentIdDescription"]').fill('SAMPLE-TEST-ID');

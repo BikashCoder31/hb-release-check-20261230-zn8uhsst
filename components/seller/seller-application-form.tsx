@@ -6,6 +6,7 @@ import type { RegisteredSellerTerms } from '@/lib/db/repositories/marketplace-se
 import { useEffect, useRef, useState } from 'react';
 import { CompanySellingIdentity, ManagedMakerIdentityFields, ManagedMakerAgreementFields } from './managed-maker-identity-fields';
 import type { ManagedMakerApplicationTerms } from '@/lib/db/repositories/managed-maker-details';
+import { managedMakerNotice } from '@/lib/sellers/participation';
 import { sellerDocumentsForApplication } from '@/lib/sellers/application';
 import { CURRENT_ONBOARDING_VERSION } from '@/lib/sellers/onboarding';
 import { SellerOnboardingFields } from './seller-onboarding-fields';
@@ -290,7 +291,8 @@ export function SellerApplicationForm({
               <NativeSelectOption value="yes" disabled={!registeredTerms}>Registered business seller{!registeredTerms ? ' (unavailable)' : ''}</NativeSelectOption>
             </NativeSelect>
             <FieldDescription>
-              Registered businesses, including sole proprietors, must provide registration and business PAN. Personal PAN alone does not qualify.
+              {registrationAnswer === 'no' && <strong className="block">{managedMakerNotice}</strong>}
+              Registered businesses, including sole proprietors, must provide registration and business PAN. Personal PAN alone does not qualify.{' '}
               {registrationAnswer === 'yes'
                 ? 'Registered Seller: provide only the registration evidence that applies to the selected status.'
                 : 'To sell through Hastabazaar, enter your government ID number and upload your ID. You can add your personal PAN, PAN certificate and bank account later.'}

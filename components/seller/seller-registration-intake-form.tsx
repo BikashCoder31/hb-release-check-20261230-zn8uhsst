@@ -21,6 +21,7 @@ import type { ManagedMakerApplicationTerms } from '@/lib/db/repositories/managed
 import { registrationFields } from '@/lib/sellers/registration-intake';
 import { registrationApplicantType, registrationStructure, registrationStructureLabel, registrationStructures } from '@/lib/sellers/registration-structure';
 import { sellerPhoneCountries, sellerPhoneConstraints } from '@/lib/sellers/contact-phone';
+import { managedMakerNotice } from '@/lib/sellers/participation';
 import { governmentIdTypes } from '@/lib/sellers/managed-identity';
 import { maximumDocumentBytes, sellerDocumentsForApplication } from '@/lib/sellers/application';
 import { DISTRICTS_BY_PROVINCE, NEPAL_PROVINCES, districtBelongsToProvince, normalizeDistrict, normalizeProvince } from '@/lib/checkout/nepal-address';
@@ -547,9 +548,14 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                   ] as const).map(([route, label, detail]) => (
                     <label key={route} aria-label={label} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border bg-white p-4 text-sm ${routeChosen && registration === route ? 'border-[#14213D] ring-1 ring-[#14213D]' : 'border-[#D7C7AD]'}`}>
                       <input type="radio" name="hasBusinessTaxRegistration" value={route}
+                        aria-describedby={route === 'no' ? controlId + 'maker-notice' : undefined}
                         checked={routeChosen && registration === route} onChange={() => changeRoute(route)}
                         className="mt-1 size-4 shrink-0 accent-[#14213D]" required />
-                      <span><strong className="block">{label}</strong><span className="mt-1 block text-[#465573]">{detail}</span></span>
+                      <span>
+                        <strong className="block">{label}</strong>
+                        {route === 'no' && <span id={controlId + 'maker-notice'} className="mt-1 block font-semibold">{managedMakerNotice}</span>}
+                        <span className="mt-1 block text-[#465573]">{detail}</span>
+                      </span>
                     </label>
                   ))}
                 </fieldset>
@@ -561,6 +567,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                     <NativeSelectOption value="no">Sell through Hastabazaar</NativeSelectOption>
                     <NativeSelectOption value="yes">Registered business seller</NativeSelectOption>
                   </NativeSelect>
+                  {registration === 'no' && <span className="font-semibold">{managedMakerNotice}</span>}
                   {initial ? <input type="hidden" name="hasBusinessTaxRegistration" value={registration} /> : null}
                 </label>
               )}
