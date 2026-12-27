@@ -20,7 +20,7 @@ export function usesGuidedProductEditor(workspace: { legacy: unknown; publicatio
 }
 
 const aboutFields = new Set([...promiseFields, 'nameEn', 'nameNe', 'descriptionEn', 'descriptionNe', 'category', 'categoryId', 'returnEligible', 'occasionIds']);
-const offerFields = new Set(['price', 'compareAtPrice', 'inventoryQuantity', 'sellerSku', 'offers', 'packQuantity']);
+const offerFields = new Set(['price', 'compareAtPrice', 'inventoryQuantity', 'sellerSku', 'offers', 'packQuantity', 'offerPhoto']);
 
 export function stepForProductField(field: string) {
   if (field === 'coverImage') return 0;

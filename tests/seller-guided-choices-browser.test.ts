@@ -99,9 +99,8 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.equal(await name.inputValue(),'Blue cup');
       assert.equal(new URL(page.url()).searchParams.get('draftId'),id);
       assert.equal(new URL(page.url()).searchParams.get('saveId'),null);
+      await page.getByLabel('What can buyers choose?',{exact:true}).selectOption('size');
       await step(3);
-      await page.getByRole('button',{name:/Yes, buyers choose/}).click();
-      await page.getByRole('button',{name:'Add Size',exact:true}).click();
       for (const label of ['Small','Large']) {
         await page.getByRole('textbox',{name:'Size name',exact:true}).fill(label);
         await page.getByRole('button',{name:'Add size',exact:true}).last().click();
@@ -125,7 +124,18 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.equal(await second.getByLabel(stock,{exact:true}).inputValue(),'3');
       await second.getByLabel(stock,{exact:true}).fill('2');
       assert.equal(await second.getByLabel('Selling price (NPR)',{exact:true}).inputValue(),'1750');
+      await page.locator('#offers-exchangeEligible').selectOption('yes');
+      await page.getByRole('region',{name:'Price and stock',exact:true}).getByText('Eligible sizes · Small and Large',{exact:true}).waitFor();
+      assert.equal(await page.locator('#offers-exchangeColours').count(),0);
+      await step(2);
+      await page.getByRole('region',{name:'About it',exact:true}).getByText('Eligible sizes · Small and Large',{exact:true}).waitFor();
+      assert.equal(await page.locator('#studio-exchangeEligible').inputValue(),'yes');
+      await page.locator('#studio-productMode').selectOption('fixed');
+      await page.getByText(/Your prices and stock are unchanged/).waitFor();
+      assert.equal(await page.locator('#studio-productMode').inputValue(),'size');
       await step(4);
+      await page.getByText('One colour for every buyer.').waitFor();
+      await page.getByText('Buyers choose from the sizes in Step 3.').waitFor();
       const shared = page.locator('#intake-packedWeightGrams');
       const unit = page.getByRole('combobox',{name:'Unit for Shared packed weight'});
       await shared.fill('0.45');
@@ -146,6 +156,8 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       const work = await read(id);
       assert.deepEqual(work.offers.offers.map(row=>row.stockIntent),['3','2']);
+      assert.equal(work.answers.exchangeSizes,'all');
+      assert.equal(work.answers.exchangeColours,undefined);
       assert.equal(work.packedWeightGrams,450);
       assert.deepEqual(work.offers.offers.map(row=>row.packedWeightGrams),[undefined,625]);
       const { product } = sellerProductPreview(work,{id,sellerId,categoryName:'Cups',tradingName:'Fictional shop',launchPricing:false,uploads:[]});

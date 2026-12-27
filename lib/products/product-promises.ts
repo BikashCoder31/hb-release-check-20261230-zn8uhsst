@@ -74,13 +74,15 @@ export function exchangeMatches(terms: ProductDetailAnswers, from: Selection, to
 
 export function exchangeOfferIssues(answers: ProductDetailAnswers, matrix: OfferMatrix): ReadinessIssue[] {
   if (answers.exchangeEligible !== 'yes' || promiseIssues(answers).some(issue => issue.field.startsWith('exchange'))) return [];
+  if (!matrix.axes.length) return [{ field:'exchangeEligible', code:'invalid',
+    reason:'Choose “One fixed product” in Step 2 or add the choices buyers can pick.' }];
   for (const field of exchangeFields) {
     const allowed = answers[field];
     if (!allowed) continue;
     const values = exchangeValues(matrix, field);
     if (values.length < 2 || Array.isArray(allowed) && (allowed.length < 2 || allowed.some(value => !values.includes(value))))
-      return [{field:'offers', code:'invalid', reason:'Add at least two eligible ' + promiseLabels[field].toLowerCase() +
-        ' in Price & stock, or change your exchange choices in Step 2.'}];
+      return [{field, code:'invalid', reason:'Choose at least two eligible ' + promiseLabels[field].toLowerCase() +
+        ' or turn off exchanges in Step 2.'}];
   }
   const choices = matrix.offers.filter(row => row.included && !row.browseOnly).map(row => ({
     row, selection: matrix.axes.map(axis => ({name:axis.label, value:axis.values.find(v => v.id === row.selection[axis.id])?.label ?? ''})),
@@ -88,7 +90,7 @@ export function exchangeOfferIssues(answers: ProductDetailAnswers, matrix: Offer
   const possible = choices.some(({row,selection}) => choices.some(other =>
     Number(row.price) === Number(other.row.price) && row.baseUnit === other.row.baseUnit &&
     Number(row.unitsPerOffer) === Number(other.row.unitsPerOffer) && exchangeMatches(answers, selection, other.selection)));
-  return possible ? [] : [{field:'offers', code:'invalid', reason:'Add two matching choices at the same price and pack size, or turn off exchanges in Step 2.'}];
+  return possible ? [] : [{field:'exchangeEligible', code:'invalid', reason:'Add two matching choices at the same price and pack size, or turn off exchanges in Step 2.'}];
 }
 
 // Keep hidden answers in the private draft only. Never revive an old promise when the seller selects No.
