@@ -17,6 +17,11 @@ export function verifiedIdentitySql(sellerExpression:string,now:number) {
 export function verifiedIdentityAtCommitSql(db:D1Database,sellerExpression:string){return identityEvidenceAtSql(sellerExpression,checkoutCommitClock(db));}
 export function sellerNeedsBusinessRegistrationSql(alias:string) { return `${alias}.applicant_type='company'`; }
 export function sellerNeedsPanSql(alias:string) { return `${alias}.tax_mode<>'NONE'`; }
+/** Only a current maker without business tax registration can omit personal PAN. */
+export function optionalMakerPanSql(alias:string) {
+  return `(${alias}.tax_mode='NONE' AND EXISTS(SELECT 1 FROM seller_participation_profiles maker_route
+    WHERE maker_route.seller_id=${alias}.id AND maker_route.participation_route='managed_maker'))`;
+}
 function verifiedIdentityProofSql(sellerExpression:string, now:string, kind:string) {
   return `EXISTS(SELECT 1 FROM seller_documents proof WHERE proof.seller_id=${sellerExpression} AND ${kind}
     AND proof.status='verified' AND proof.reviewed_by IS NOT NULL AND proof.reviewed_at IS NOT NULL AND (proof.valid_until IS NULL OR proof.valid_until>${now})
@@ -26,17 +31,18 @@ function verifiedIdentityProofSql(sellerExpression:string, now:string, kind:stri
 /** Required evidence should stay visible even when another, independent payout check is incomplete. */
 export function requiredIdentityChecklistDocumentSql() {
   const idAtExpiry = verifiedIdentityProofSql('s.id', 'd.valid_until', "proof.kind='representative_identity'");
-  // If both acceptable proofs expire together, ask for PAN once.
+  // Legacy accounts may use either proof. A maker must always renew the government ID.
   const panUntilExpiry = verifiedIdentityProofSql('s.id', '(d.valid_until-1)', "proof.kind='pan_certificate'");
+  const maker = optionalMakerPanSql('s');
   return `((d.kind='business_registration' AND ${sellerNeedsBusinessRegistrationSql('s')})
-    OR (d.kind='pan_certificate' AND (${sellerNeedsPanSql('s')} OR NOT ${idAtExpiry}))
-    OR (d.kind='representative_identity' AND NOT (${sellerNeedsPanSql('s')}) AND NOT ${panUntilExpiry}))`;
+    OR (d.kind='pan_certificate' AND NOT ${maker} AND (${sellerNeedsPanSql('s')} OR NOT ${idAtExpiry}))
+    OR (d.kind='representative_identity' AND NOT (${sellerNeedsPanSql('s')}) AND (${maker} OR NOT ${panUntilExpiry})))`;
 }
 function identityEvidenceAtSql(sellerExpression:string,now:string){
   if(!/^(?:\?|[a-z_]+\.[a-z_]+)$/.test(sellerExpression))throw new Error('Invalid identity evidence lookup.');
   const proof=(kind:string)=>verifiedIdentityProofSql('identity_seller.id',now,kind);
   return `EXISTS(SELECT 1 FROM seller_profiles identity_seller WHERE identity_seller.id=${sellerExpression} AND trim(identity_seller.legal_name)<>''
-    AND ${proof("proof.kind IN ('representative_identity','pan_certificate')")}
+    AND ${proof(`(proof.kind='representative_identity' OR (proof.kind='pan_certificate' AND NOT ${optionalMakerPanSql('identity_seller')}))`)}
     AND (identity_seller.tax_mode='NONE' OR ${proof("proof.kind='pan_certificate'")})
     AND (identity_seller.applicant_type='individual' OR ${sellerNeedsBusinessRegistrationSql('identity_seller')} AND ${proof("proof.kind='business_registration'")}))`;
 }

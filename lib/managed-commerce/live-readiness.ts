@@ -1,4 +1,5 @@
 import {managedMakerModelIsLiveSelectable} from '../configuration/capabilities';
+import { acceptedRegistrationTerms, showRegistrationConsent } from '../sellers/registration-consent';
 import {verifiedIdentitySql,protectedCapabilityState} from '../sellers/protected-change-policy';
 import {MANAGED_SUPPLIER_AGREEMENT_VERSION,managedSellingTermsHref} from '../sellers/managed-identity';
 import {makerOwnerPredicate} from './maker-authority';
@@ -25,7 +26,8 @@ export async function evaluateManagedLiveEligibility(db:D1Database,sellerId:stri
  need(!restriction,'restriction','Resolve the specific active commercial restriction; existing obligations remain separate.');
  need(Boolean(identity?.ready),'identity','Check the maker’s current ID.');
  need(scope.orderStorageReady,'order_storage','The site owner needs to apply database update 0177 to enable orders before bank setup. No action is needed from the maker.','Site owner',staff);
- const required=scope.currentOffer.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION?['representative_identity','pan_certificate']:['representative_identity'];
+ const required=['representative_identity'];
+ if(scope.currentOffer.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION&&scope.sources.documents.some(d=>d.kind==='pan_certificate'))required.push('pan_certificate');
  for(const kind of required)need(scope.sources.documents.some(document=>document.kind===kind&&document.reviewedBy!==null&&(document.reviewedBy!==scope.ownerId||scope.ownerReviewAllowed)&&document.reviewedAt!==null&&(document.validUntil===null||document.validUntil>now)),'document:'+kind,'Verify the current applicable '+kind.replaceAll('_',' ')+' source.','Seller or Super Admin','/seller/registration');
  need(!holds.newOrdersHeld,'new_order_hold','Complete explicit disposition of every applicable new-order hold; verifying a document alone does not restore material-identity order acceptance.');
  const programSteps=[
@@ -37,7 +39,17 @@ export async function evaluateManagedLiveEligibility(db:D1Database,sellerId:stri
  if(nextStep)need(false,'program',nextStep[2],'Super Admin','/admin/programs?setting='+nextStep[1]+'#program-settings');
  need(scope.seller.storedModel===null||scope.seller.storedModel===MANAGED_LIVE_MODEL,'existing_model','Do not silently change an existing commercial model; fixed supplier live ordering remains unavailable.');
  need(managedMakerModelIsLiveSelectable(MANAGED_LIVE_MODEL),'live_implementation','The real sale-linked invoice, order, refund and settlement implementation must be verified before live activation.');
- need(Boolean(scope.acceptedTerms),'current_terms','The shop owner needs to sign in to Seller Studio, open Documents & agreement and accept the current company and fee terms.','Seller',managedSellingTermsHref);
+ // A saved checkbox is enough to avoid asking twice, never enough to authorise orders.
+ if (!scope.acceptedTerms) {
+  const receipt = scope.seller.stage === 'approved_for_activation' ? await db.prepare(`SELECT r.answers_json AS answers, r.review_ready AS ready,
+    EXISTS(SELECT 1 FROM managed_maker_application_details d WHERE d.seller_id=r.seller_id) AS hasDetails
+    FROM seller_registration_intakes r WHERE r.seller_id=? AND r.user_id=?`)
+    .bind(sellerId,scope.ownerId).first<{answers:string;ready:number;hasDetails:number}>() : null;
+  const saved = receipt && showRegistrationConsent(scope.seller.stage,Boolean(receipt.ready),Boolean(receipt.hasDetails)) &&
+    acceptedRegistrationTerms(JSON.parse(receipt.answers), { version: scope.currentOffer.agreementVersion, context: scope.currentOffer.context });
+  if (saved) need(false,'registration_details','The agreement is saved. Finish the registration details and send them for review.','Seller','/seller/registration#seller-registration-details');
+  else need(false,'current_terms','The shop owner needs to sign in to Seller Studio, open Documents & agreement and accept the current company and fee terms.','Seller',managedSellingTermsHref);
+ }
  need(Boolean(products),'reviewed_product','Review at least one product. Activation does not publish drafts or create stock.','Seller / product reviewer','/seller/products');
  need(Boolean(clearance),'external_clearance','Check the legal and accounting documents for the maker’s identity, registration, taxes and invoice issuer. Save the reviewed clearance.','Eligible Super Admin / Hastabazaar operations','/admin/sellers/'+encodeURIComponent(sellerId)+'#seller-live-trading');
  // No setup form is needed locally. Only a saved series can enable orders.

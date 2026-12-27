@@ -1,6 +1,6 @@
 import {catalogueClock} from '../products/catalogue-clock';
 import {checkoutCommitClock} from '../checkout/commit-policy-guards';
-import {protectedGuard,verifiedIdentityAtCommitSql,verifiedIdentitySql} from '../sellers/protected-change-policy';
+import {optionalMakerPanSql,protectedGuard,verifiedIdentityAtCommitSql,verifiedIdentitySql} from '../sellers/protected-change-policy';
 import {sellerPayoutFixOpenSql} from '../sellers/payout-fixes';
 import {bankVerificationReviewerSql} from '../sellers/bank-verification-reviewer';
 import {sellerDocumentVerificationReviewerSql} from '../sellers/document-verification-reviewer';
@@ -21,8 +21,10 @@ function currentEvidenceSql(db:D1Database,kind:string,clock:string) {
 function registrationEvidenceSql(db:D1Database,model:PayoutModel,clock:string) {
  const registered=model==='registered'?'1=1':`EXISTS(SELECT 1 FROM seller_participation_profiles route
   WHERE route.seller_id=s.id AND route.participation_route='registered_seller')`;
+ const optionalPan=model==='registered'?'0=1':optionalMakerPanSql('s');
  return {
-  identity:`${currentEvidenceSql(db,'representative_identity',clock)} AND ${currentEvidenceSql(db,'pan_certificate',clock)}`,
+  optionalPan,
+  identity:`${currentEvidenceSql(db,'representative_identity',clock)} AND (${optionalPan} OR ${currentEvidenceSql(db,'pan_certificate',clock)})`,
   business:`(NOT (${registered}) OR ${currentEvidenceSql(db,'business_registration',clock)})`,
   vat:`(NOT (${registered}) OR s.tax_mode NOT IN ('VAT','BOTH') OR ${currentEvidenceSql(db,'vat_certificate',clock)})`,
  };
@@ -46,7 +48,9 @@ export async function payoutRegistrationBlocker(db:D1Database,sellerId:string,mo
   WHEN NOT (${modernIntakeSql}) THEN NULL
   WHEN NOT (${completeIntakeSql}) THEN 'Complete the remaining seller registration details before payouts.'
   ${model==='registered'?`WHEN NOT (${settlementTermsSql}) THEN 'Record the accepted settlement terms before payouts.'`:''}
-  WHEN NOT (${evidence.identity}) THEN 'Review the current identity and PAN evidence before payouts.'
+  WHEN NOT (${evidence.identity}) THEN CASE WHEN ${evidence.optionalPan}
+    THEN 'Review the current government ID before payouts.'
+    ELSE 'Review the current identity and PAN evidence before payouts.' END
   WHEN NOT (${evidence.business}) THEN 'Review the current business registration evidence before payouts.'
   WHEN NOT (${evidence.vat}) THEN 'Review the current VAT evidence before payouts.'
   WHEN NOT COALESCE((${currentBeneficiarySql(db,model,verifiedIdentitySql('s.id',now),catalogueClock(now),destination===undefined?'1=1':'s.payout_account_reference=?')}),0)
