@@ -36,6 +36,16 @@ export async function defaultSignInDestination(
   if (await hasApprovedSellerAccess()) return '/seller';
   return '/account';
 }
+/** Navigation only. The security workspace checks the signed-in actor independently. */
+export const securityWorkspaceRolesSql = "role IN ('seller','admin','super_admin')";
+
+export async function hasSecurityWorkspaceRole(database: D1Database, userId: string) {
+  return Boolean(await database
+    .prepare(`SELECT 1 FROM user_roles WHERE user_id=? AND ${securityWorkspaceRolesSql} LIMIT 1`)
+    .bind(userId)
+    .first());
+}
+
 /** A completed mailbox sign-in still needs the account's enrolled second factor. */
 export async function securitySignInDestination(
   database: D1Database,
@@ -44,12 +54,7 @@ export async function securitySignInDestination(
 ): Promise<string> {
   const returnTo = safeSignInReturnPath(destination);
   if (returnTo === '/auth/continue') return returnTo;
-  const protectedAccount = await database
-    .prepare(
-      "SELECT 1 FROM user_roles WHERE user_id=? AND role IN ('seller','admin','super_admin') LIMIT 1",
-    )
-    .bind(userId)
-    .first();
+  const protectedAccount = await hasSecurityWorkspaceRole(database, userId);
   return protectedAccount
     ? `/auth/continue?return_to=${encodeURIComponent(returnTo)}`
     : returnTo;

@@ -19,6 +19,42 @@ registerHooks({resolve(specifier,context,next){
  return next(specifier,context);
 }});
 
+void test('both Seller Studio menus and the shopping account show security options for the current login roles', async t => {
+  const f = await completeVersionFixture();
+  t.after(() => f.dispose());
+  globalThis.sellerPageDb = f.db;
+  globalThis.sellerPageUserId = 'maker-security-subject';
+  f.sqlite.prepare('UPDATE users SET auth_subject=? WHERE id=?').run(globalThis.sellerPageUserId, f.roles.maker);
+  f.sqlite.exec("UPDATE seller_participation_profiles SET application_stage='approved_for_activation' WHERE seller_id='maker'");
+  const { default: SellerLayout } = await import('../app/seller/layout');
+  const { default: AccountSecurity } = await import('../app/account/security/page');
+  const { securitySignInDestination } = await import('../lib/auth/sign-in-destination');
+  const originalRoles = f.sqlite.prepare('SELECT role FROM user_roles WHERE user_id=?');
+  const before = originalRoles.all(f.roles.maker);
+  assert.deepEqual(before.map(row => row.role), ['customer']);
+  const checkLinks = async (privileged: boolean) => {
+    assert.equal(await securitySignInDestination(f.db, f.roles.maker, '/seller'),
+      privileged ? '/auth/continue?return_to=%2Fseller' : '/seller', 'mailbox sign-in still checks the second factor');
+    const studio = renderToStaticMarkup(await SellerLayout({ children: null }));
+    const links = [...studio.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(?:(?!<\/a>)[\s\S])*?Account security<\/a>/g)];
+    const expected = privileged ? '/security?return_to=%2Fseller' : '/account/security';
+    assert.deepEqual(links.map(link => link[1]), [expected, expected], 'desktop and mobile security destinations');
+    const settings = renderToStaticMarkup(await AccountSecurity());
+    assert.match(settings, /Reset password/);
+    assert.match(settings, /Verify email/);
+    assert.equal(settings.includes('href="/security"'), privileged);
+    assert.equal(settings.includes('Open security'), privileged);
+  };
+  await checkLinks(false);
+  assert.deepEqual(originalRoles.all(f.roles.maker), before, 'viewing security must not grant a seller role');
+  for (const role of ['seller', 'admin', 'super_admin']) {
+    f.sqlite.prepare('INSERT INTO user_roles(user_id,role,assigned_at) VALUES(?,?,?)').run(f.roles.maker, role, f.now);
+    await checkLinks(true);
+    f.sqlite.prepare('DELETE FROM user_roles WHERE user_id=? AND role=?').run(f.roles.maker, role);
+  }
+  await checkLinks(false);
+});
+
 async function liveSellerPageFixture() {
  const f=await productPublicationFixture('',Date.now()-60_000,true);
  try {
