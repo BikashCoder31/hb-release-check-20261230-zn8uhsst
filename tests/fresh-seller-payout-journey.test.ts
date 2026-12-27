@@ -472,10 +472,14 @@ async function registerShop(
   assert.equal(review.applicationConfirmed, true);
   assert.equal(review.pickupAddress, registrationAddressFixture.pickupAddress);
   assert.equal(review.returnAddress, registrationAddressFixture.returnAddress);
-  assert.equal(review.missing.length, 2);
-  for (const message of review.missing)
-    assert.match(message, /awaiting review/i);
-  assert.equal(Object.keys(saved.documents).length, 2);
+  // The optional PAN stays on file without blocking a maker's application.
+  assert.equal(review.personalPan, applicant.pan);
+  assert.equal(review.governmentId, 'TEST-CLAY-SAMPLE');
+  assert.deepEqual(review.missing, ['Government ID document is awaiting review.']);
+  assert.deepEqual(Object.keys(saved.documents).sort(), [
+    'personalPanCertificate',
+    'representativeIdentity',
+  ]);
   const reviewShop = (action: 'start_review' | 'approve_for_activation') =>
     reviewSellerApplication(db, {
       sellerId,

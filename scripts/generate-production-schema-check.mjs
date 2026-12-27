@@ -90,6 +90,11 @@ if (replacement && (!replacementGuard || replacementKey !== 'permit_id,attempt')
 // An old guard never satisfies the new step. Exact digests keep the report small.
 const reviewGuards = manifest.ownerAppliedMigrations?.find(step =>
   step.d1.path === 'drizzle/0181_single_super_admin_reviews.sql')?.requiredExactTriggerDefinitions ?? {};
+const optionalPanGuard = manifest.ownerAppliedMigrations?.find(step =>
+  step.d1.path === 'drizzle/0182_optional_maker_pan.sql')?.requiredExactTriggerDefinitions?.managed_live_activation_document_pan_certificate;
+const makerId = manifest.ownerAppliedMigrations?.find(step =>
+  step.d1.path === 'drizzle/0183_optional_maker_id_document.sql');
+const makerIdGuards = makerId?.requiredExactTriggerDefinitions ?? {};
 const actionDigest = definition => createHash('sha256').update(definition.replaceAll('\r\n', '\n')).digest('hex');
 
 function addTriggers(requirements, shapes, exact, migration) {
@@ -101,13 +106,20 @@ function addTriggers(requirements, shapes, exact, migration) {
       : undefined);
     const details = { migration, event, timing };
     if (definition) {
-      if (migration === '0179' || migration === '0180' || migration === '0181') {
+      if (migration === '0179' || migration === '0180' || migration === '0181' || migration === '0182' || migration === '0183') {
         const successor = migration === '0179' && name === 'company_sale_line_source' && replacementGuard
-          ? actionDigest(replacementGuard) : null;
+          ? actionDigest(replacementGuard)
+          : migration === '0181' && name === 'managed_live_activation_document_pan_certificate' && optionalPanGuard
+            ? actionDigest(optionalPanGuard)
+            : migration === '0181' && makerIdGuards[name] ? actionDigest(makerIdGuards[name]) : null;
         add('trigger-exact', table, name, actionDigest(definition), { ...details, successor });
       } else {
         add('trigger-exact', table, name, definitionPattern(definition), {
-          ...details, successor: ['0174', '0177'].includes(migration) && reviewGuards[name]
+          ...details,
+          // The same clearance guard was replaced twice. Either approved successor
+          // satisfies the historical step. Only the final one satisfies 0183.
+          finalSuccessor: migration === '0177' && makerIdGuards[name] ? actionDigest(makerIdGuards[name]) : null,
+          successor: ['0174', '0177'].includes(migration) && reviewGuards[name]
             ? actionDigest(reviewGuards[name]) : companyGuards[name] ? actionDigest(companyGuards[name]) : null,
         });
       }
@@ -139,6 +151,10 @@ function addChecks(requirements, exact, migration) {
         // MariaDB may drop the first pair of parentheses around IS NULL.
         const normalized = definition.replace(/^\(([a-z_]+ IS NULL)\)( = \([a-z_]+ IS NULL\))$/i, '$1$2');
         pattern = '(?:' + pattern + '|' + definitionPattern(normalized) + ')';
+      }
+      if (!migration && key === 'managed_maker_application_details.hb_ck_managed_maker_application_details_dcaaedcde8'
+        && makerId?.requiredChecks?.[key]) {
+        pattern = '(?:' + pattern + '|' + definitionPattern(makerId.requiredChecks[key]) + ')';
       }
       add('check-exact', table, name, pattern, { migration });
     } else {
@@ -178,6 +194,7 @@ for (const companion of manifest.ownerAppliedMigrations ?? []) {
   if (!migration) throw new Error('Missing migration number: ' + companion.d1.path);
   const priorLength = requirements.length;
   addTables(companion.requiredTables, migration);
+  for (const key of companion.requiredNullableColumns ?? []) add('nullable-column', ...objectKey(key), '', { migration });
   addTriggers({}, companion.requiredTriggerShapes ?? {}, companion.requiredExactTriggerDefinitions ?? {}, migration);
   addChecks({}, companion.requiredChecks ?? {}, migration);
   addUniqueIndexes(companion.requiredUniqueIndexes, migration);
@@ -191,7 +208,7 @@ for (const companion of manifest.ownerAppliedMigrations ?? []) {
 // mode and client encoding. The manifest remains the readable inventory.
 const fields = ['migration', 'kind', 'tableName', 'name', 'expected', 'event', 'timing',
   'columnCount', 'referencedTable', 'referencedColumns', 'successor'];
-const rows = requirements.map((row) => fields.map((field) => row[field]));
+const rows = requirements.map(row => [...fields.map(field => row[field]), ...(row.finalSuccessor ? [row.finalSuccessor] : [])]);
 const chunks = Buffer.from(JSON.stringify(rows), 'utf8').toString('hex').match(/.{1,4096}/g);
 const inventory = '      ' + chunks.map((chunk) => '0x' + chunk).join(',\n      ');
 const withInventory = values['metadata-with-inventory-stdout'];
@@ -231,7 +248,8 @@ ${inventory}
       columnCount INTEGER PATH '$[7]',
       referencedTable VARCHAR(64) PATH '$[8]',
       referencedColumns TEXT PATH '$[9]',
-      successor VARCHAR(64) PATH '$[10]'
+      successor VARCHAR(64) PATH '$[10]',
+      finalSuccessor VARCHAR(64) PATH '$[11]'
     )
   ) AS requirements
 ),
@@ -268,6 +286,9 @@ observed AS (
   SELECT 'column', TABLE_NAME, COLUMN_NAME, GENERATION_EXPRESSION, COLLATION_NAME, '', '', '', 0, '', ''
   FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
   UNION ALL
+  SELECT 'nullable-column', TABLE_NAME, COLUMN_NAME, '', '', '', '', '', 0, '', ''
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND IS_NULLABLE='YES'
+  UNION ALL
   SELECT 'view', '', TABLE_NAME, VIEW_DEFINITION, '', '', '', '', 0, '', ''
   FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE()
   UNION ALL
@@ -295,10 +316,11 @@ matches AS (
       AND (e.event = '' OR o.event = e.event)
       AND (e.timing = '' OR o.timing = e.timing)
       AND IF(e.kind = 'trigger-exact',
-             IF(e.migration IN ('0179','0180','0181'),
+             IF(e.migration IN ('0179','0180','0181','0182','0183'),
                 SHA2(REPLACE(o.objectValue,CONCAT(CHAR(13),CHAR(10)),CHAR(10)),256)=e.expected,
                 o.objectValue REGEXP e.expected) OR (e.successor IS NOT NULL AND
-                  SHA2(REPLACE(o.objectValue,CONCAT(CHAR(13),CHAR(10)),CHAR(10)),256)=e.successor),
+                  SHA2(REPLACE(o.objectValue,CONCAT(CHAR(13),CHAR(10)),CHAR(10)),256)=e.successor) OR (e.finalSuccessor IS NOT NULL AND
+                  SHA2(REPLACE(o.objectValue,CONCAT(CHAR(13),CHAR(10)),CHAR(10)),256)=e.finalSuccessor),
              LOCATE(e.expected, REPLACE(LOWER(o.objectValue), CHAR(96), '')) > 0)
     WHEN e.kind = 'check-exact' THEN o.objectValue REGEXP e.expected
     WHEN e.kind = 'check' THEN LOCATE(e.expected, REPLACE(LOWER(o.objectValue), CHAR(96), '')) > 0

@@ -73,6 +73,7 @@ void test('the actual retained read projects verified identity locks without con
   const prior=(await(await f.api.GET(ownRequest())).json() as RegistrationScopeResponse).registration,data=new FormData();
   const {registrationEmail,...answers}=prior.answers;
   for(const[k,values]of Object.entries(answers))for(const value of values)data.append(k,value);
+  data.set('phone','9866666661');
   data.set('email',registrationEmail?.[0]??'registration-a@local.hastabazaar.test');data.set('requestId',crypto.randomUUID());data.set('revision',String(prior.version));data.set('formVersion','1');data.set('representativeIdentity',new File([originalPdf],'synthetic-identity.pdf',{type:'application/pdf'}));
   const upload=await f.api.PUT(new Request(registrationScopeOrigin+'/api/seller-registrations',{method:'PUT',headers:{origin:registrationScopeOrigin,'X-Hastabazaar-Actor':'registration-a'},body:data}));assert.equal(upload.status,200,await upload.text());
   const document=f.sqlite.prepare("SELECT d.id,d.seller_id AS sellerId,d.object_key AS objectKey FROM seller_documents d JOIN seller_profiles p ON p.id=d.seller_id WHERE p.user_id='registration-a' AND d.kind='representative_identity'").get()!;

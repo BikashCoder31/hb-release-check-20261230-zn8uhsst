@@ -1,3 +1,5 @@
+import { securityWorkspaceRolesSql } from '../../auth/sign-in-destination';
+
 export interface SellerCenterAccess {
   userId: string;
   authSubject: string;
@@ -9,6 +11,8 @@ export interface SellerCenterAccess {
   sellerAgreementVersion: string | null;
   sellerAgreementAcceptedAt: number | null;
   approvedSeller: boolean;
+  /** Only for choosing the account menu destination, never authorization. */
+  hasSecurityWorkspaceRole?: boolean;
   /** For the workspace link only. Managed makers do not acquire a registered seller role. */
   approvedManagedMaker?: boolean;
 }
@@ -23,15 +27,17 @@ export async function getSellerCenterAccess(db: D1Database, authSubject: string,
     s.id AS sellerId,COALESCE(NULLIF(s.trading_name,''),u.display_name) AS tradingName,s.status,
     s.seller_agreement_version AS sellerAgreementVersion,s.seller_agreement_accepted_at AS sellerAgreementAcceptedAt,
     CASE WHEN s.status='approved' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role='seller') THEN 1 ELSE 0 END AS approvedSeller,
+    EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND ${securityWorkspaceRolesSql}) AS hasSecurityWorkspaceRole,
     ${makerLabel} AS approvedManagedMaker
     FROM users u LEFT JOIN seller_profiles s ON s.user_id=u.id
     WHERE u.auth_subject=? AND u.status='active'
       AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller'))
       AND (s.id IS NOT NULL OR EXISTS(SELECT 1 FROM audit_logs WHERE actor_id=u.id AND subject_type='user'
         AND subject_id=u.id AND action='seller.registration.started')) LIMIT 1`)
-    .bind(authSubject).first<Omit<SellerCenterAccess, 'approvedSeller' | 'approvedManagedMaker'> & {
-      approvedSeller: number; approvedManagedMaker: number;
+    .bind(authSubject).first<Omit<SellerCenterAccess, 'approvedSeller' | 'approvedManagedMaker' | 'hasSecurityWorkspaceRole'> & {
+      approvedSeller: number; approvedManagedMaker: number; hasSecurityWorkspaceRole: number;
     }>();
   return row ? { ...row, approvedSeller: Number(row.approvedSeller) === 1,
+    hasSecurityWorkspaceRole: Number(row.hasSecurityWorkspaceRole) === 1,
     approvedManagedMaker: Number(row.approvedManagedMaker) === 1 } : null;
 }

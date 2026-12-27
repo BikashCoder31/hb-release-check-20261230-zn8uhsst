@@ -144,7 +144,7 @@ export async function getSellerChecklist(db: D1Database, sellerId: string, conte
     sellerId, ownerId, stage: readiness?.stage ?? null, readiness,
     viewer: context.audience === 'seller' ? { kind: 'seller' } : { kind: 'admin', actorId: context.actorId },
   });
-  let registrationAccepted=false;
+  let registrationAccepted = Boolean(readiness?.checks.some(check => check.sourceId === 'registration_details'));
   if(readiness?.route==='managed_maker'&&['submitted','under_review','changes_requested'].includes(readiness.stage??'')){
     const record=await db.prepare('SELECT answers_json AS answers FROM seller_registration_intakes WHERE seller_id=? AND user_id=?')
       .bind(sellerId,ownerId).first<{answers:string}>();
@@ -202,8 +202,8 @@ function assembleChecklist({ registrationAccepted=false,sellerId, now, readiness
     box({ id: 'account', label: 'Seller account', status: checks.get('account')?.status === 'ready' || !profile ? 'ok' : 'waiting',
       turn: checks.get('account')?.status === 'ready' || !profile ? null : 'staff', detail: 'Hastabazaar checks account access.',
       staffAction: { label: 'Check account', href: '#seller-readiness' } }),
-    registrationAccepted&&!approved?box({id:'agreement',label:'Agreement accepted',status:'ok',turn:null,
-      detail:'The current agreement was accepted during registration. Commercial activation is reviewed separately.'}):box({ id: 'agreement', label: 'Agreement and selling terms', status: checks.get('terms')?.status === 'ready' ? 'ok' :
+    registrationAccepted?box({id:'agreement',label:'Agreement accepted',status:'ok',turn:null,
+      detail:'You accepted the current agreement when you applied. We check your shop separately.'}):box({ id: 'agreement', label: 'Agreement and selling terms', status: checks.get('terms')?.status === 'ready' ? 'ok' :
       checks.get('terms')?.status === 'unavailable' ? 'waiting' : 'missing',
       turn: checks.get('terms')?.status === 'ready' ? null : checks.get('terms')?.status === 'unavailable' ? 'staff' : 'seller',
       detail: 'Accept the current selling terms.', sellerAction: { label: 'Open agreement', href: approved && readiness?.route !== 'managed_maker'
@@ -244,10 +244,26 @@ function assembleChecklist({ registrationAccepted=false,sellerId, now, readiness
   }
   const expiredOrCurrent = (kind: SellerDocumentKind) => docsByKind.get(kind)?.find(doc => doc.reviewedAt !== null);
   const pan = expiredOrCurrent('pan_certificate');
-  const needsIdentityFile = !profile?.needsPan && (!pan || (pan.validUntil !== null && pan.validUntil <= now));
+  const managedMaker = readiness?.route === 'managed_maker';
+  const identity = checks.get('identity');
+  const makerNumber = managedMaker && identity && (identity.numberEvidence || !docsByKind.has('representative_identity'));
+  const needsIdentityFile = managedMaker || !profile?.needsPan && (!pan || (pan.validUntil !== null && pan.validUntil <= now));
   const payoutKinds = new Set<SellerDocumentKind>(['representative_identity', 'pan_certificate', 'business_registration']);
   for (const fix of fixes) payoutKinds.add(fix.kind);
   const payouts = [...payoutKinds].flatMap(kind => {
+    // Optional personal PAN uploads stay in the document history, outside payout requirements.
+    if (managedMaker && kind === 'pan_certificate' && !fixes.some(fix => fix.kind === kind)) return [];
+    if (makerNumber && kind === 'representative_identity' && !fixes.some(fix => fix.kind === kind)) {
+      const ready = identity.status === 'ready';
+      const waiting = identity.status === 'waiting_review';
+      return [box({
+        id: kind, label: 'Government ID number', status: ready ? 'ok' : waiting ? 'waiting' : 'missing',
+        turn: ready ? null : waiting ? 'staff' : 'seller', detail: identity.detail,
+        sellerAction: ready || waiting ? null : { label: 'Add ID number', href: registration + '#registration-governmentIdDescription' },
+        staffAction: { label: 'Review ID number', href: '#seller-decision' },
+        ask: 'Please add the number shown on your government ID.', sources: [identity.sourceId],
+      })];
+    }
     const versions = docsByKind.get(kind) ?? [];
     const latest = versions.find(doc => doc.currentSubmission);
     const verified = expiredOrCurrent(kind);

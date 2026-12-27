@@ -9,6 +9,23 @@ import { inspectReadiness } from '../lib/operations/readiness';
 import manifest from '../deployment/babal/release-manifest.json';
 import nativeFeeMetadata from './helpers/mariadb-fee-readiness-metadata.json';
 
+void test('the base MariaDB check also recognises the exact reviewed voter ID update', async () => {
+  const tableName = 'managed_maker_application_details';
+  const name = 'hb_ck_managed_maker_application_details_dcaaedcde8';
+  const key = 'managed_maker_application_details.hb_ck_managed_maker_application_details_dcaaedcde8';
+  const current = manifest.ownerAppliedMigrations.find(step => step.d1.path.startsWith('drizzle/0183_'))!.requiredChecks[key]!;
+  const before = current.replace("'766F7465725F6964',", '');
+  assert.notEqual(current, before);
+  const selected = { ...manifest, requiredTables: {}, requiredGeneratedColumns: {}, requiredColumnCollations: {},
+    requiredUniqueIndexes: {}, requiredForeignKeys: {}, requiredChecks: { [key]: [before] },
+    requiredExactChecks: { [key]: before }, requiredTriggers: {}, requiredTriggerShapes: {} };
+  const inspect = (definition: string) => inspectReadiness({ prepare(sql: string) { return { async all() {
+    return { results: sql.includes('information_schema.CHECK_CONSTRAINTS') ? [{ tableName, name, definition }] : [] };
+  } }; } } as unknown as D1Database, 'mariadb', selected as unknown as typeof manifest);
+  for (const definition of [before, current]) assert.equal((await inspect(definition)).ready, true);
+  assert.deepEqual((await inspect(current.replace('766F7465725F6964', '766F7465725F6965'))).missing, ['check-version:' + key]);
+});
+
 void test('native readiness verifies the actual reserved predicate and parent ID collation',async()=>{
   const inspect=async(expression:string,collation='utf8mb4_unicode_ci')=>inspectReadiness({dialect:'mariadb',prepare(sql:string){return{async all(){
     if(sql.includes('information_schema.COLUMNS'))return{results:Object.entries(manifest.requiredTables).flatMap(([tableName,names])=>names.map(columnName=>({tableName,columnName,generationExpression:expression,collation:tableName==='managed_payout_allocations'?collation:manifest.requiredColumnCollations[`${tableName}.${columnName}` as keyof typeof manifest.requiredColumnCollations]??'utf8mb4_unicode_ci'})))};

@@ -2,7 +2,7 @@ import { validateSellerDocumentContent } from '@/lib/documents/document-content'
 import { parseManagedMakerIdentity, MANAGED_SUPPLIER_AGREEMENT_VERSION } from '@/lib/sellers/managed-identity';
 import { managedAgreementVersionForSeller } from '@/lib/db/repositories/managed-maker-details';
 import { parseSellerOnboardingForm, pendingPayoutReference } from '@/lib/sellers/onboarding';
-import { maximumApplicationBytes, validateSellerDocument,  type SellerApplicationDocument } from '@/lib/sellers/application';
+import { maximumApplicationBytes, sellerDocumentsForApplication, validateSellerDocument, type SellerApplicationDocument } from '@/lib/sellers/application';
 import { ManagedMakerTermsChangedError } from '@/lib/db/repositories/managed-maker-details';
 import { resolvePublishedForm } from '@/lib/forms/runtime';
 import { configuredMultipartAnswers, digestMultipartRequest, formRequestReplay } from '@/lib/forms/submission';
@@ -118,30 +118,34 @@ export async function POST(request: Request): Promise<Response> {
       action:'seller.participation_profile.updated',subjectId:participation.sellerId,digest})) return reply({ok:true});
     if (participation.applicationStage !== 'changes_requested') return reply({error:'Evidence corrections require a changes-requested application.'},409);
     const identity = parseManagedMakerIdentity(data);
+    // A new correction also needs the number when the original v1 form did not ask for it.
+    if (!identity.governmentIdDescription) throw new Error('Enter the number shown on your government ID.');
     const contractVersion = await managedAgreementVersionForSeller(database,participation.sellerId);
-    if (contractVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION && (identity.managedAgreementVersion!==contractVersion || !/^\d{9}$/.test(identity.personalPan)))
-      throw new Error('Keep the current supplier agreement and required personal PAN when correcting this application.');
+    if (contractVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION && identity.managedAgreementVersion!==contractVersion)
+      throw new Error('Keep the current supplier agreement when correcting this application.');
     const onboarding = contractVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION ? parseSellerOnboardingForm(data, await hasDeferredBankDetails(database, participation.sellerId)) : undefined;
     const config = await resolvePublishedForm(database,'seller.maker-profile');
     const submitted = configuredMultipartAnswers(data,config);
     const form = await validateSellerFormSubmission(database,'seller.maker-profile',submitted.version,submitted.customAnswers,requestId,
       {publicName:text('publicName'),publicCity:text('publicCity')});
     const files: Array<{file: File;kind: SellerApplicationDocument['kind']}> = [];
-    for (const [field,kind] of [['representativeIdentity','representative_identity'],['personalPanCertificate','pan_certificate'],...(onboarding && !onboarding.bankDetailsDeferred ? [['bankVerification','bank_verification']] as const : [])] as const) {
+    const definitions = sellerDocumentsForApplication({ applicantType: 'individual', participationRoute: 'managed_maker', taxMode: 'NONE', onboarding });
+    for (const {field,kind,required,label} of definitions) {
+      if (kind === 'bank_verification' && !onboarding) continue;
       const file=data.get(field);
-      if (!(file instanceof File)||file.size===0) {
-        if (field==='representativeIdentity'||contractVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION) throw new Error('Government ID and the required personal PAN certificate must be supplied.');
+      if (!(file instanceof File)||(!file.size && !file.name)) {
+        if (required && kind !== 'representative_identity') throw new Error(`Upload ${label}.`);
         continue;
       }
       const error=validateSellerDocument(file) ?? await validateSellerDocumentContent(file);
       if (error) throw new Error(error);
       files.push({file,kind});
     }
-    bucket=requireMediaBucket(bindings);
+    if (files.length) bucket=requireMediaBucket(bindings);
     const documents: SellerApplicationDocument[]=[];
     for (const {file,kind} of files) {
       const id=crypto.randomUUID(),objectKey=`private/seller-documents/${participation.sellerId}/${id}`;
-      await bucket.put(objectKey,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{sellerId:participation.sellerId,documentKind:kind,
+      await bucket!.put(objectKey,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{sellerId:participation.sellerId,documentKind:kind,
         ...(kind==='bank_verification'&&onboarding ? {submittedPayout:pendingPayoutReference(onboarding)} : {})}});
       uploaded.push(objectKey);
       documents.push({id,kind,objectKey,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size});
@@ -156,7 +160,7 @@ export async function POST(request: Request): Promise<Response> {
     mutationCompleted = true;
     for (const document of documents) {
       const saved=await database.prepare('SELECT id FROM seller_documents WHERE id=? AND seller_id=?').bind(document.id,participation.sellerId).first();
-      if (!saved) await bucket.delete(document.objectKey);
+      if (!saved) await bucket!.delete(document.objectKey);
     }
     return reply({ok:true});
   } catch(error) {

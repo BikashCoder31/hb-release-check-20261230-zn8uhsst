@@ -24,6 +24,7 @@ const allowedActions: readonly SellerReviewAction[] = [
   'start_review',
   'request_changes',
   'approve_for_activation',
+  'review_maker_number',
   'approve',
   'approve_fix_before_payout',
   'reject',
@@ -58,6 +59,7 @@ export async function POST(
       customAnswers?: unknown;
       expectedProblemReviews?: unknown;
       expectedRegistrationVersion?: unknown;
+      managedIdentityDetailId?: unknown;
     };
     const action = body.action;
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
@@ -70,6 +72,11 @@ export async function POST(
     }
     if (action === 'approve_fix_before_payout' && staff.role !== 'super_admin'&&!staff.permissions?.includes('job.shops')) {
       return json({ error: 'Super Admin approval is required.' }, 403);
+    }
+    const managedIdentityDetailId = body.managedIdentityDetailId;
+    if (managedIdentityDetailId !== undefined && (typeof managedIdentityDetailId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,191}$/.test(managedIdentityDetailId))) {
+      return json({ error: 'Reload the maker’s private ID details before continuing.' }, 400);
     }
     const registrationVersion = body.expectedRegistrationVersion;
     if (registrationVersion !== undefined && (typeof registrationVersion !== 'number' ||
@@ -107,6 +114,7 @@ export async function POST(
       actorId: staff.id,
       expectedProblemReviews: reviews as string[] | undefined,
       expectedRegistrationVersion: registrationVersion,
+      managedIdentityDetailId,
       action: action as SellerReviewAction,
       reason: reason || 'Review started.',
       requestId: body.requestId,

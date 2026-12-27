@@ -68,10 +68,15 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
     await page.goto(origin+'/registration-fixture');
     await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
     const submit = page.getByRole('button',{name:'Submit updated details for review',exact:true});
+    // This retained application has no contact number. Submission should open the right group.
+    await submit.click();
+    const phone = page.locator('input[name="phone"]:focus');
+    await phone.waitFor();
+    await phone.fill('9866666661');
     const identity = page.locator('input[name="representativeIdentity"]');
     await identity.setInputFiles({name:'broken-test.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nInvalid fixture')});
     await submit.click();
-    await page.getByRole('alert').filter({hasText:'Government-issued identity document: Use a valid, unencrypted PDF'}).waitFor();
+    await page.getByRole('alert').filter({hasText:'Government ID document (optional): Use a valid, unencrypted PDF'}).waitFor();
     assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM seller_documents WHERE seller_id=?').get(sellerId)?.n,0);
 
     const sample = async (name: string, text: string) => {
@@ -145,7 +150,7 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
    // must replay the same update instead of creating another revision.
    const historical=new FormData();historical.set('payload',JSON.stringify({revision:null,changeId:crypto.randomUUID(),attemptId:'registration_v1_'+crypto.randomUUID(),formVersion:1,answers:{...b.answers,governmentIdType:['passport'],governmentIdDescription:['PRIVATE-LEGACY-DRAFT-PASSPORT-B']},files:{}}));
    const legacy=await drafts.PUT(new Request(origin+'/api/seller-applications/draft',{method:'PUT',headers:{origin,'X-Draft-Account':'registration-b'},body:historical}));assert.equal(legacy.status,200,await legacy.text());
-   await page.reload();await page.getByText(/Saved progress restored/).waitFor();assert.equal(await page.locator('[name="governmentIdType"]').inputValue(),'passport');assert.equal(await reference().inputValue(),'PRIVATE-LEGACY-DRAFT-PASSPORT-B');await openSavedIdentity();await page.getByText('Recorded passport number',{exact:true}).waitFor();
+   await page.reload();await page.getByText(/Saved progress restored/).waitFor();assert.equal(await page.locator('[name="governmentIdType"]').inputValue(),'passport');assert.equal(await reference().inputValue(),'PRIVATE-LEGACY-DRAFT-PASSPORT-B');await openSavedIdentity();await page.getByLabel(/Passport number/).waitFor();
    loseBUpdate=true;await page.getByRole('button',{name:'Submit updated details for review',exact:true}).click();await page.getByRole('alert').filter({hasText:/fetch|confirm|retry/i}).waitFor();
    const readB=async()=>{const response=await f.api.GET(new Request(origin+'/api/seller-registrations',{headers:{'X-Hastabazaar-Actor':'registration-b'}}));assert.equal(response.status,200);return(await response.json() as RegistrationScopeResponse).registration;};
    const committed=await readB();assert.equal(committed.version,2);assert.equal(committed.answers.governmentIdType[0],'passport');assert.equal(committed.answers.governmentIdDescription[0],'PRIVATE-LEGACY-DRAFT-PASSPORT-B');
@@ -158,13 +163,15 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
    const draftAnswers=Object.fromEntries(Object.entries(committed.answers).filter(([key])=>draftFieldNames.has(key)));
    const unspecified=new FormData();unspecified.set('payload',JSON.stringify({revision:null,changeId:crypto.randomUUID(),attemptId:'registration_v2_'+crypto.randomUUID(),formVersion:1,answers:{...draftAnswers,governmentIdType:[''],governmentIdDescription:['PRIVATE-UNSPECIFIED-HISTORICAL-REFERENCE-B']},files:{}}));
    const unspecifiedSaved=await drafts.PUT(new Request(origin+'/api/seller-applications/draft',{method:'PUT',headers:{origin,'X-Draft-Account':'registration-b'},body:unspecified}));assert.equal(unspecifiedSaved.status,200,await unspecifiedSaved.clone().text());const unknownReceipt=await readSellerDraft(f.db,'registration-b');assert.ok(unknownReceipt);
-   await page.reload();await page.getByText(/Saved progress restored/).waitFor();assert.equal(await page.locator('[name="governmentIdType"]').inputValue(),'');assert.equal(await reference().inputValue(),'PRIVATE-UNSPECIFIED-HISTORICAL-REFERENCE-B');await openSavedIdentity();await page.getByText('Recorded identity number',{exact:true}).waitFor();
-   await page.getByRole('button',{name:'Use citizenship number instead',exact:true}).click();assert.equal(await reference().inputValue(),'');assert.equal(await page.locator('[name="governmentIdType"]').inputValue(),'citizenship');
+   await page.reload();await page.getByText(/Saved progress restored/).waitFor();assert.equal(await page.locator('[name="governmentIdType"]').inputValue(),'');assert.equal(await reference().inputValue(),'PRIVATE-UNSPECIFIED-HISTORICAL-REFERENCE-B');await openSavedIdentity();await page.getByLabel(/Government ID number/).waitFor();
+   await page.locator('select[name="governmentIdType"]').selectOption('citizenship');assert.equal(await reference().inputValue(),'');assert.equal(await page.locator('[name="governmentIdType"]').inputValue(),'citizenship');
    f.select('registration-c');mode='new';await page.evaluate(()=> (window as unknown as {refreshOwner:()=>void}).refreshOwner());await page.getByTestId('owner').getByText('registration-c',{exact:true}).waitFor();await reference().waitFor();
-   if(await page.locator('select[name="governmentIdType"]').count())failures.push('new intake still asks a generic government identity type');
-   const type=await page.locator('[name="governmentIdType"]').inputValue();if(type!=='citizenship')failures.push('new citizenship intake does not retain explicit citizenship type');
-   // Even before new props arrive, the native first-write guard rejects the old account.
    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+   const types=page.locator('select[name="governmentIdType"]');
+   assert.equal(await types.inputValue(),'');
+   await types.selectOption('driving_licence');
+   assert.equal(await types.inputValue(),'driving_licence');
+   // Even before new props arrive, the native first-write guard rejects the old account.
    await reference().fill('PRIVATE-UNSAVED-C');f.select('registration-b');await page.getByRole('button',{name:'Save progress now',exact:true}).click();await page.getByRole('alert').filter({hasText:/account access changed/i}).waitFor();assert.equal(await reference().count(),0);assert.equal(await readSellerDraft(f.db,'registration-c'),null);assert.equal((await readSellerDraft(f.db,'registration-b'))?.revision,unknownReceipt.revision,'denied C write cannot alter B retained draft');
    await mkdir('.test-artifacts/t31',{recursive:true});await page.screenshot({path:'.test-artifacts/t31/seller-registration-current-scope.png',fullPage:true});assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
   }finally{release();await browser.close();}

@@ -161,7 +161,10 @@ export function SellerGettingStarted({ model, bankStatus, missingProfile = [], t
 
   return <div className="work-screen min-w-0 space-y-6 text-[#14213D]">
     <header>
-      <h1 className="wrap-anywhere font-heading text-[1.75rem] leading-none font-semibold md:text-4xl">Welcome, {tradingName}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="wrap-anywhere font-heading text-[1.75rem] leading-none font-semibold md:text-4xl">Welcome, {tradingName}</h1>
+        <Link className="section-link min-h-11" href="/seller/registration#seller-registration-details">Edit my details</Link>
+      </div>
       <p className="mt-2 text-sm leading-relaxed text-[#465573] sm:text-base">{date} · <strong className="text-[#14213D]">Your shop isn&apos;t live yet</strong> · {progress}</p>
     </header>
 

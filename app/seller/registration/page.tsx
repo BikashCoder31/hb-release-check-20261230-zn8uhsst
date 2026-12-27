@@ -45,13 +45,18 @@ export default async function SellerRegistrationPage() {
     {!viewer.sellerId ? <RegistrationGuide /> : null}
     <section className="space-y-4" aria-labelledby="seller-registration-details">
       {applicant ? <header>
-        <h2 id="seller-registration-details" className="font-heading text-3xl">Registration &amp; documents</h2>
+        <h2 id="seller-registration-details" className="scroll-mt-40 font-heading text-3xl">Registration &amp; documents</h2>
         <p className="mt-2 text-[#465573]">Add missing details and send your documents to Hastabazaar.</p>
-      </header> : <h2 id="seller-registration-details" className="sr-only">Registration details</h2>}
+      </header> : <h2 id="seller-registration-details" className="scroll-mt-40 text-lg font-semibold">Registration details</h2>}
+      {viewer.sellerId && <nav className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm" aria-label="Edit seller details">
+        <Link href="/seller/profile" className="section-link min-h-11">Shop profile</Link>
+        <Link href="/seller/finance#seller-bank-evidence" className="section-link min-h-11">Bank details</Link>
+        {documents && <a href="#document-history-title" className="section-link min-h-11">Request a change to verified details</a>}
+      </nav>}
       {initial?.editable || !viewer.sellerId ? (
         <SellerRegistrationIntakeForm workspace accountId={viewer.userId} accountEmail={viewer.email} initial={initial}
           verifiedEmails={accountEmailVerified ? [viewer.email.toLowerCase()] : undefined}
-          lockedFields={protectedRegistrationFields(lockedKinds)} lockedDocumentKinds={lockedKinds}
+          lockedFields={protectedRegistrationFields(lockedKinds, page.reviewedNumber)} lockedDocumentKinds={lockedKinds}
           managedTerms={terms.managed.status === 'ready' ? terms.managed.terms : undefined}
           registeredTerms={terms.registered.status === 'ready' ? terms.registered.terms : undefined} />
       ) : <p className="text-[#465573]">Use the document’s change request below to update protected evidence. For permitted shop and contact edits, use Shop &amp; profile.</p>}

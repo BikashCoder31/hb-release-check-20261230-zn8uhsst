@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { governmentIdLabel } from '@/lib/sellers/managed-identity';
 import { ArrowDown, ChevronDown, ClipboardCheck, FileCheck2, MapPin, UserRound, type LucideIcon } from 'lucide-react';
 import { AcceptedAgreementSnapshot } from '@/components/admin/accepted-agreement-snapshot';
 import type { SellerApplicationSubmission } from '@/lib/admin/seller-application-review';
@@ -26,11 +27,6 @@ function Group({ icon: Icon, title, children, id }: { icon: LucideIcon; title: s
     {children}
   </section>;
 }
-
-const identityNames: Record<string,string> = {
-  citizenship:'Citizenship number', national_id:'National ID', passport:'Passport',
-  driving_licence:'Driving licence', other_government_id:'Government ID',
-};
 
 export function ApplicationReview({ application: a, submission, managed, addresses, bank, hasIntake, problemCount, documents, dueAt, observedAt, assignment }:{
   application: SellerApplicationDetail;
@@ -111,7 +107,7 @@ export function ApplicationReview({ application: a, submission, managed, address
     <Group icon={ClipboardCheck} title={maker?'Identity and agreement':'Business registration and agreement'} id="seller-identity">
       <dl className={grid}>
         {maker ? <>
-          <Field label={identityNames[idType] || 'Government ID'}>{submission?.governmentId || managed?.governmentIdDescription}</Field>
+          <Field label={governmentIdLabel(idType)}>{submission?.governmentId || managed?.governmentIdDescription}</Field>
           <Field label="Personal PAN">{submission?.personalPan || managed?.personalPan}</Field>
         </> : <>
           <Field label="Registered with">{a.registrationAuthority}</Field>

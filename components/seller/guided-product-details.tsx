@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useLayoutEffect, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { detailText, productDateOrderMessage, productDateRange, type CategoryDetailModel, type ProductDetailAnswers, type ProductDetailKey } from '@/lib/products/category-fields';
 import {
   buyerPreparationLabel, colourSwatch, colourWithoutHandmadeNote, detailOption, handmadeColourNote, measuringGuideLabel,
@@ -26,9 +26,9 @@ type Props = {
   answers: ProductDetailAnswers;
   required: ReadonlySet<string>;
   examples: ReturnType<typeof productEntryExamples>;
-  requestedField: { key: ProductDetailKey; token: number } | null;
   onChange: (key: ProductDetailKey, value: string) => void;
   onChoices: (edit: (matrix: OfferMatrix) => OfferMatrix) => void;
+  onEditOptions: () => void;
   onOpenOffers: () => void;
   onField: (field: ProductDetailKey) => void;
   onReturn: () => void;
@@ -42,10 +42,10 @@ type Props = {
   children?: ReactNode;
 };
 
-function ChoiceModes({ names, active, onChange }: { names: readonly [string, string]; active: 'single' | 'choices'; onChange: (mode: 'single' | 'choices') => void }) {
-  return <div className={fieldGrid}>
-    <button type="button" className={modeClass} aria-pressed={active==='single'} onClick={()=>onChange('single')}>{names[0]}</button>
-    <button type="button" className={modeClass} aria-pressed={active==='choices'} onClick={()=>onChange('choices')}>{names[1]}</button>
+function ChoiceSummary({ kind, hasChoices, onEdit }: { kind: 'colour' | 'size'; hasChoices: boolean; onEdit: () => void }) {
+  return <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-[#46536F]">
+    <span>{hasChoices ? 'Buyers choose from the ' + kind + 's in Step 3.' : 'One ' + kind + ' for every buyer.'}</span>
+    <button type="button" className="min-h-11 font-semibold underline" onClick={onEdit}>Change buyer choices</button>
   </div>;
 }
 
@@ -54,7 +54,7 @@ function BuyersSee({ children }: { children: ReactNode }) {
 }
 
 export function GuidedProductDetails({
-  model, answers, required, examples, requestedField, onChange, onChoices, onOpenOffers, onField,
+  model, answers, required, examples, onChange, onChoices, onOpenOffers, onEditOptions, onField,
   onReturn, offers, photos, packedWeightField, materialSuggestions, returnWindowDays,
   returnPolicyEnabled, questions, children,
 }: Props) {
@@ -81,16 +81,6 @@ export function GuidedProductDetails({
   const sizeLabels = sizeValues.map(choice=>choice.label);
   const otherSizeNotes = sizeGuide.split('\n').filter(line =>
     ![...sizeLabels, measuringGuideLabel].some(label=>line.startsWith(label+': '))).join('\n');
-
-  useLayoutEffect(() => {
-    if (!requestedField) return;
-    const input = document.getElementById('studio-' + requestedField.key);
-    if (!input) return;
-    const disclosure = input.closest('details');
-    if (disclosure) disclosure.open = true;
-    input.focus({ preventScroll: true });
-    input.scrollIntoView({ block: 'center' });
-  }, [requestedField]);
 
   const labelFor = (key: ProductDetailKey, fallback: string) => model.contract?.labels[key] || fallback;
 
@@ -267,8 +257,7 @@ export function GuidedProductDetails({
       <h3 className="font-heading text-xl font-semibold">More details <ProductFieldStatus /></h3>
       <div className={panelClass}>
         <h4 className="font-bold">Colour</h4>
-        <ChoiceModes names={['One colour','Buyers choose a colour']} active={colourAxis?'choices':'single'}
-          onChange={mode=>{if((mode==='choices')!==!!colourAxis)onOpenOffers();}} />
+        <ChoiceSummary kind="colour" hasChoices={!!colourAxis} onEdit={onEditOptions} />
         {colourAxis?<div id="studio-colour" tabIndex={-1} className="space-y-2">
           {colourAxis.values.map(choice=>{
             const matching=offers.offers.filter(offer=>offer.selection[colourAxis.id]===choice.id);
@@ -301,7 +290,7 @@ export function GuidedProductDetails({
               onChange={event=>onChange('colour',withHandmadeColourNote(event.target.value,handmadeColour))} />
           </label>
           {fixed&&<label className={labelClass}>Photo that shows this colour
-            <select className={inputClass} value={fixed.mediaId??''} onChange={event=>{
+            <select id="studio-fixedPhoto" className={inputClass} value={fixed.mediaId??''} onChange={event=>{
               const mediaId=event.target.value||null;
               onChoices(matrix=>({...matrix,offers:matrix.offers.map(row=>row.id===fixed.id?{...row,mediaId}:row)}));
             }}>
@@ -323,11 +312,7 @@ export function GuidedProductDetails({
 
       <div className={panelClass}>
         <h4 className="font-bold">Size</h4>
-        <ChoiceModes names={['One size','Buyers choose a size']} active={sizeAxis?'choices':'single'}
-          onChange={mode=>{
-            if((mode==='choices')!==!!sizeAxis)onOpenOffers();
-            else if(mode==='single'&&!text('size'))onChange('size','One size');
-          }} />
+        <ChoiceSummary kind="size" hasChoices={!!sizeAxis} onEdit={onEditOptions} />
         {field('size','Size')}
         {sizeAxis ? <div id="studio-sizeGuide" tabIndex={-1} className="min-w-0 space-y-2">
           <h5 className="text-sm font-semibold">Size chart</h5>

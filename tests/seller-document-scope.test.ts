@@ -54,6 +54,12 @@ void test('permitted protected identity uploads bind intended owner before bytes
   const before=await currentProtectedIdentity(f.db,f.document.sellerId),data=new FormData();for(const[key,value]of Object.entries({accountId:'registration-b',commandId:crypto.randomUUID(),permissionId,values:JSON.stringify({governmentIdDescription:'SYNTHETIC PROPOSED OWN REFERENCE'})}))data.set(key,value);data.set('representative_identity',f.correction().get('document')as File);
   const api=await import('../app/api/seller/protected-changes/[id]/identity/route'),request=(actor:string)=>new Request(origin+'/api/seller/protected-changes/'+caseId+'/identity',{method:'POST',headers:{origin,'X-Hastabazaar-Actor':actor},body:data}),objects=f.objects.size;
   const wrong=await api.POST(request('registration-a'),{params:Promise.resolve({id:caseId})});assert.equal(wrong.status,403,await wrong.text());assert.equal(f.objects.size,objects);assert.equal(f.sqlite.prepare('SELECT proposed_json FROM seller_protected_change_cases WHERE id=?').get(caseId)!.proposed_json,null);
+  const proposed=data.get('values') as string;
+  data.set('values',JSON.stringify({governmentIdDescription:'   '}));
+  const missingNumber=await api.POST(request('registration-b'),{params:Promise.resolve({id:caseId})});
+  assert.equal(missingNumber.status,400);assert.match(await missingNumber.text(),/number shown on your government ID/);
+  assert.equal(f.objects.size,objects,'an empty identity number stops the upload before any private file is saved');
+  data.set('values',proposed);
   const own=await api.POST(request('registration-b'),{params:Promise.resolve({id:caseId})});assert.equal(own.status,200,await own.text());const replay=await api.POST(request('registration-b'),{params:Promise.resolve({id:caseId})});assert.equal(replay.status,200,await replay.text());assert.equal(f.objects.size,objects+1);assert.equal((await currentProtectedIdentity(f.db,f.document.sellerId)).governmentIdDescription,before.governmentIdDescription,'permitted replacement is proposed evidence, not effective verified facts');
  }finally{globalThis.registrationScopeIdentity=null;f.dispose();}
 });

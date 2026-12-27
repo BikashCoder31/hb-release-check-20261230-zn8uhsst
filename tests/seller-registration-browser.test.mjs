@@ -14,11 +14,11 @@ void test('registration restores partial answers and files after reopening and s
     const managedTerms = {version:MANAGED_SUPPLIER_AGREEMENT_VERSION,platformRetentionBps:1200,context:'fictional-agreement-context'};
     const registeredTerms = {percent:12, context:'fictional-business-terms'};
     const locked = location.pathname === '/locked' || location.pathname === '/older';
-    const answers = {province:['Bagmati'],district:['Kathmandu'],municipality:['Kathmandu'],pickupAddress:['Saved pickup'],returnAddress:['Saved pickup'],
-      ...(locked ? {hasBusinessTaxRegistration:['yes']} : {}), ...(location.pathname === '/locked' ? {applicantType:['partnership']} : {})};
-    const initial = location.pathname === '/dashboard' || locked ? { version:1, answers, documents:{}, missing:[] } : undefined;
+    const answers = {governmentIdType:['citizenship'],governmentIdDescription:['SAMPLE-IDENTITY'],province:['Bagmati'],district:['Kathmandu'],municipality:['Kathmandu'],pickupAddress:['Saved pickup'],returnAddress:['Saved pickup'],
+      ...(locked ? {hasBusinessTaxRegistration:['yes'],phone:['9812345678']} : {}), ...(location.pathname === '/locked' ? {applicantType:['partnership']} : {})};
+    const initial = location.pathname === '/dashboard' || locked ? { version:1, answers, documents:locked ? {} : {representativeIdentity:{name:'fictional.pdf'}}, missing:[] } : undefined;
     createRoot(document.getElementById('root')).render(<SellerRegistrationIntakeForm accountId="test-owner" accountEmail="fictional@local.hastabazaar.test"
-      wizard={location.pathname === '/registered'} verifiedEmails={['fictional@local.hastabazaar.test']} lockedFields={locked ? ['applicantType'] : []}
+      wizard={['/registered','/maker'].includes(location.pathname)} verifiedEmails={['fictional@local.hastabazaar.test']} lockedFields={locked ? ['applicantType'] : []}
       managedTerms={managedTerms} registeredTerms={registeredTerms} initial={initial} />);
   ` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'fixture-navigation', setup(builder) {
@@ -90,8 +90,17 @@ void test('registration restores partial answers and files after reopening and s
     assert.equal(await submit().isDisabled(), true);
     assert.equal(await page.locator('[name="phoneCountry"]').inputValue(), 'NP');
     assert.deepEqual(await page.locator('form [required]').evaluateAll(fields => fields.map(field => field.getAttribute('name')).sort()),
-      ['applicationAcknowledgement','district','email','managedAgreementAccepted','municipality','pickupAddress','province','returnAddress']);
+      ['applicationAcknowledgement','district','email','governmentIdDescription','governmentIdType','managedAgreementAccepted','municipality','phone','pickupAddress','province','returnAddress']);
     assert.equal(await page.locator('[name="bankAccountNumber"],[name="profileImage"],[name="businessDescription"]').count(), 0);
+    const number = page.locator('[name="governmentIdDescription"]');
+    const idType = page.locator('select[name="governmentIdType"]');
+    assert.equal(await idType.evaluate(field => field.validity.valueMissing), true);
+    await idType.selectOption('citizenship');
+    assert.equal(await number.evaluate(element => element.checkValidity()), false);
+    await number.fill('   ');
+    assert.equal(await number.evaluate(element => element.checkValidity()), false);
+    await number.fill('SAMPLE-ID-1234');
+    assert.equal(await page.locator('[name="representativeIdentity"]').evaluate(element => element.checkValidity()), true);
     await page.locator('[name="legalName"]').fill('Fictional Partial Maker');
     const sameAddress = () => page.getByRole('checkbox', { name:'Pickup and return addresses are the same',exact:true });
     assert.equal(await sameAddress().count(), 1);
@@ -139,13 +148,17 @@ void test('registration restores partial answers and files after reopening and s
     await sameAddress().click();
     await confirmAddress.getByRole('button',{name:'Use one address'}).click();
     assert.equal(await page.locator('[name="returnAddress"]').inputValue(), 'Fictional shared location');
+    assert.equal(await page.locator('[name="phone"]').evaluate(field => field.validity.valueMissing), true);
+    await page.locator('[name="phone"]').fill('9812345678');
     await acceptCurrentTerms();
     assert.equal(await page.locator('form').evaluate(form => form.checkValidity()), true);
     assert.equal(await page.locator('body').evaluate(() => Object.values(localStorage).join('').includes('Fictional Partial Maker')), false);
     await submit().click(); await page.getByRole('heading', { name:'Application submitted' }).waitFor();
     assert.equal(submissionMethod, 'POST');
     assert.deepEqual(submitted.getAll('applicantType'), ['individual']);
-    assert.equal(submitted.get('phone'), '');
+    assert.equal(submitted.get('phone'), '9812345678');
+    assert.equal(submitted.get('governmentIdDescription'), 'SAMPLE-ID-1234');
+    assert.equal(submitted.get('personalPan'), '');
     assert.equal(submitted.get('managedAgreementAccepted'), 'yes');
     assert.equal(submitted.get('managedAgreementContext'), 'fictional-agreement-context');
     assert.equal(submitted.get('applicationAcknowledgement'), 'yes');
@@ -155,9 +168,10 @@ void test('registration restores partial answers and files after reopening and s
     assert.equal(submitted.get('representativeIdentity').name, 'fictional.pdf');
     assert.deepEqual(Buffer.from(await submitted.get('representativeIdentity').arrayBuffer()), fileBytes);
     assert.equal(draft, null, 'draft is removed only after confirmed submission');
-    await page.goto('https://registration.test/dashboard'); await page.addScriptTag({ content:bundle.outputFiles[0].text });
+    await page.goto('https://registration.test/dashboard#registration-phone'); await page.addScriptTag({ content:bundle.outputFiles[0].text });
     await page.waitForFunction(() => !document.querySelector('button[type="submit"]').disabled);
-    await page.locator('details').filter({has:page.locator('[name="pickupAddress"]')}).locator('summary').first().click();
+    await page.locator('input[name="phone"]:focus').waitFor();
+    await page.locator('input[name="phone"]').fill('9812345678');
     assert.equal(await sameAddress().isChecked(), true);
     await page.locator('[name="pickupAddress"]').fill('Updated dashboard location');
     assert.equal(await page.locator('[name="pickupAddress"]').inputValue(), 'Updated dashboard location');
@@ -166,6 +180,7 @@ void test('registration restores partial answers and files after reopening and s
     await page.getByRole('button',{name:'Submit updated details for review',exact:true}).click();
     await page.getByRole('heading',{name:'Registration details saved',exact:true}).waitFor();
     assert.equal(submissionMethod, 'PUT');
+    assert.equal(submitted.get('phone'), '9812345678');
     assert.equal(submitted.get('pickupAddress'), 'Updated dashboard location');
     assert.equal(submitted.get('returnAddress'), 'Separate dashboard return');
     assert.equal(submitted.get('revision'), '1');
@@ -184,6 +199,70 @@ void test('registration restores partial answers and files after reopening and s
     }
     const structure = page.getByLabel('Organization structure', { exact:true });
     const next = page.getByRole('button', { name:'Continue', exact:true });
+    for (const width of [390, 820, 1440]) {
+      await page.setViewportSize({width, height:844});
+      await openRegistration('maker');
+      for (const [label, note] of [
+        ['Sell through Hastabazaar', '(This option is for individuals who do not have a registered business.)'],
+        ['Registered business seller', '( For registered Businesses.)'],
+      ]) {
+        const radio = page.getByRole('radio', {name:label, exact:true});
+        await radio.waitFor();
+        const notice = page.locator('id=' + await radio.getAttribute('aria-describedby'));
+        assert.equal(await notice.textContent(), note);
+        assert.equal(await notice.evaluate(el => el.previousElementSibling?.textContent), label);
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (process.env.HB_MAKER_SHOTS) await page.screenshot({path:process.env.HB_MAKER_SHOTS+'/notice-'+width+'.png',fullPage:true});
+      await page.getByRole('radio', {name:'Sell through Hastabazaar'}).check();
+      await next.click();
+      await number.waitFor();
+      await next.click();
+      assert.equal(await idType.evaluate(field => field.validity.valueMissing), true);
+      const types = ['Citizenship number', 'License number', 'Voter ID number', 'NIN number'];
+      assert.deepEqual(await idType.locator('option:not([disabled])').allTextContents(), types);
+      for (const label of types) {
+        await idType.selectOption({label});
+        assert.equal(await number.inputValue(), '');
+        assert.equal(await page.getByLabel(label+' (required)',{exact:true}).count(),1);
+        await number.fill('SAMPLE-ID-TO-CLEAR');
+      }
+      await idType.selectOption('voter_id');
+      await next.click();
+      assert.equal(await number.evaluate(field => field.validity.valueMissing), true);
+      await number.fill('SAMPLE-ID-1234');
+      await page.locator('[name="legalName"]').fill('Fictional Maker');
+      await page.locator('[name="tradingName"]').fill('Fictional Crafts');
+      assert.equal(await page.locator('[name="personalPan"]').evaluate(field => field.required), false);
+      if (process.env.HB_MAKER_SHOTS) await page.screenshot({path:process.env.HB_MAKER_SHOTS+'/maker-'+width+'.png',fullPage:true});
+      await next.click();
+      await page.locator('[name="province"]').selectOption('Bagmati');
+      await page.locator('[name="district"]').selectOption('Kathmandu');
+      await page.locator('[name="municipality"]').fill('Kathmandu');
+      await page.locator('[name="locality"]').fill('Fictional pickup');
+      await page.locator('[name="ward"]').fill('4');
+      await page.locator('[name="phone"]').fill('9812345678');
+      if (process.env.HB_MAKER_SHOTS) await page.screenshot({path:process.env.HB_MAKER_SHOTS+'/phone-'+width+'.png',fullPage:true});
+      await next.click();
+      const idFile = page.locator('[name="representativeIdentity"]');
+      await idFile.waitFor();
+      assert.equal(await idFile.evaluate(field => field.required), false);
+      assert.equal(await page.locator('[name="personalPanCertificate"]').evaluate(field => field.required), false);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (process.env.HB_MAKER_SHOTS) await page.screenshot({path:process.env.HB_MAKER_SHOTS+'/documents-'+width+'.png',fullPage:true});
+      // The ID number is enough. The earlier test still covers attaching and restoring a file.
+      await next.click();
+      await agreement().waitFor();
+      await acceptCurrentTerms();
+      await submit().click();
+      await page.getByRole('heading', {name:'Application sent',exact:true}).waitFor();
+      assert.equal(submitted.get('personalPan'), '');
+      assert.equal(submitted.get('personalPanCertificate')?.size ?? 0, 0);
+      assert.equal(submitted.get('governmentIdType'), 'voter_id');
+      assert.equal(submitted.get('governmentIdDescription'), 'SAMPLE-ID-1234');
+      assert.equal(submitted.get('representativeIdentity')?.size ?? 0, 0);
+      assert.equal(draft, null);
+    }
     for (const width of [390, 820, 1366, 1440]) {
       await page.setViewportSize({width, height:844});
       await openRegistration('registered');
@@ -226,6 +305,8 @@ void test('registration restores partial answers and files after reopening and s
       await page.locator('[name="municipality"]').fill('Kathmandu');
       await page.locator('[name="locality"]').fill('Fictional pickup');
       await page.locator('[name="ward"]').fill('4');
+      assert.equal(await next.isDisabled(), true);
+      await page.locator('[name="phone"]').fill('9812345678');
       const pickup=page.locator('[name="pickupAddress"]');
       assert.equal(await pickup.isVisible(),false);
       assert.equal(await pickup.inputValue(),'Fictional pickup, Ward 4, Kathmandu, Kathmandu, Bagmati');

@@ -9,7 +9,7 @@ import {registrationEvidenceKinds} from '@/lib/sellers/document-policy';
 import { AcceptedAgreementSnapshot } from '@/components/admin/accepted-agreement-snapshot';
 import { AccountRecoveryAssistance } from '@/components/admin/account-recovery-assistance';
 import { getManagedMakerDetailsForReview, getManagedMakerApplicationTerms, ManagedMakerAuthorityError, managedAgreementVersionForSeller } from '@/lib/db/repositories/managed-maker-details';
-import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '@/lib/sellers/managed-identity';
+import { governmentIdLabel, MANAGED_SUPPLIER_AGREEMENT_VERSION } from '@/lib/sellers/managed-identity';
 import { CompanySellingIdentity } from '@/components/seller/managed-maker-identity-fields';
 import { StaffFormHistoryLinks } from '@/components/admin/staff-form-history-links';
 import {safeAdminReturnTo,withAdminReturnTo} from '@/lib/admin/return-context';
@@ -197,10 +197,10 @@ export default async function SellerApplicationPage({
     ? requestedPage : 1;
   const registrationReviewed = readiness?.checks.find(check => check.id === 'application')?.status === 'ready';
   const identityReviewed = readiness?.checks.find(check => check.id === 'identity')?.status === 'ready';
-  const termsAccepted = readiness?.checks.find(check => check.id === 'terms')?.status === 'ready';
+  const termsAccepted = readiness?.checks.some(check => check.id === 'terms' && (check.status === 'ready' || check.sourceId === 'registration_details'));
   const applicationSteps: StepLineStep[] = [
     { id: 'registration', label: 'Registration', state: registrationReviewed ? 'complete' : 'current', detail: registrationReviewed ? 'Application approved' : 'Check the shop and contact details' },
-    { id: 'documents', label: 'Documents', state: identityReviewed ? 'complete' : registrationReviewed ? 'current' : 'upcoming', detail: application.documentCount ? application.documentCount + ' uploaded' : 'No documents yet' },
+    { id: 'documents', label: registered ? 'Documents' : 'Government ID', state: identityReviewed ? 'complete' : registrationReviewed ? 'current' : 'upcoming', detail: !registered && identityReviewed ? 'Identity checked' : application.documentCount ? application.documentCount + ' uploaded' : registered ? 'No documents yet' : 'Review the ID number' },
     { id: 'agreement', label: 'Agreement & go live', state: readiness?.newOrders ? 'complete' : registrationReviewed && identityReviewed ? 'current' : 'upcoming', detail: readiness?.newOrders ? 'Can accept new orders' : termsAccepted ? 'Agreement accepted' : 'Check the seller agreement' },
   ];
   const approvedForActivation = application.status === 'under_review' && application.applicationStage === 'approved_for_activation';
@@ -408,6 +408,9 @@ export default async function SellerApplicationPage({
             </CardContent>
           </Card>
   );
+  const numberReview = managedDetails?.agreementVersion === MANAGED_SUPPLIER_AGREEMENT_VERSION &&
+    managedDetails.identityDocumentId === null && !identityReviewed && managedDetails.governmentIdDescription.trim()
+    ? managedDetails : null;
   const decision = (
           <Card id="seller-decision" className="scroll-mt-28">
             <CardHeader>
@@ -417,6 +420,9 @@ export default async function SellerApplicationPage({
               {reviewing && application.status === 'under_review' ? (
                 <p className="mb-4 text-sm leading-6 text-muted-foreground">Check the details and documents above before you decide. Going live and receiving payments have separate checks.</p>
               ) : null}
+              {numberReview && !reviewing && <dl className="mb-3 break-words">
+                <Detail label={governmentIdLabel(numberReview.governmentIdType)}>{numberReview.governmentIdDescription}</Detail>
+              </dl>}
               {independent || staff.role === 'super_admin' ? <SellerReviewActions
                 sellerId={application.id}
                 status={application.status}
@@ -424,6 +430,7 @@ export default async function SellerApplicationPage({
                 applicationStage={application.applicationStage}
                 registrationIntake={registrationIntake}
                 registrationVersion={registrationVersion}
+                managedIdentityDetailId={numberReview?.detailId}
                 canApproveRegistration={shopReview&&independent}
                 documentProblems={documentProblems}
                 canApproveWithFixes={canSetDocumentDeadline}
@@ -573,7 +580,7 @@ export default async function SellerApplicationPage({
           </details> : null}
           {managedTerms ? <CompanySellingIdentity terms={managedTerms} forStaff/> : null}
           {!reviewing && application.participationRoute === 'managed_maker' ? <Card id="seller-identity" className="scroll-mt-28"><CardHeader><CardTitle>Private Managed Maker agreement and identity</CardTitle></CardHeader><CardContent>
-            {managedDetails ? <dl className="grid gap-4 sm:grid-cols-2"><Detail label="Government ID">{managedDetails.governmentIdType.replaceAll('_',' ')} {managedDetails.governmentIdDescription}</Detail>
+            {managedDetails ? <dl className="grid gap-4 sm:grid-cols-2"><Detail label={governmentIdLabel(managedDetails.governmentIdType)}>{managedDetails.governmentIdDescription}</Detail>
               <Detail label="Personal PAN (private)">{managedDetails.personalPan ?? 'Not supplied'}</Detail><Detail label="Accepted agreement">{managedDetails.agreementVersion}</Detail>
               <Detail label="Accepted at">{dateTimeFormatter.format(new Date(managedDetails.agreementAcceptedAt))}</Detail><Detail label="Accepted by">{managedDetails.agreementAcceptedBy}</Detail>
               <div className="sm:col-span-2"><Detail label="Historical accepted terms"><AcceptedAgreementSnapshot json={managedDetails.agreementSnapshotJson} /></Detail></div></dl>

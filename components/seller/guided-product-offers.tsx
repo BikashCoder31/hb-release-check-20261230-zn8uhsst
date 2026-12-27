@@ -14,6 +14,7 @@ import { variantPriceAdditionDisplay } from '@/lib/products/variant-pricing';
 import { guidedOfferControlId } from '@/lib/products/guided-product-steps';
 import { sellerMoney } from '@/lib/seller/presentation';
 import type { productEntryExamples } from '@/lib/products/product-entry-examples';
+import { productModes, type ProductMode } from '@/lib/products/guided-product-options';
 import { ProductFieldStatus } from './product-guided-layout';
 import { ColourSizeChoices } from './colour-size-choices';
 
@@ -363,7 +364,10 @@ function SameForAll({ choices, describe, onChange, photos }: {
   </details>;
 }
 
-export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, context, onReturn, photos }: {
+export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, context, onReturn, photos, mode, onEditOptions, onFixed }: {
+  mode: ProductMode;
+  onEditOptions: () => void;
+  onFixed: () => void;
   matrix: OfferMatrix;
   onChange: (edit: OfferEdit) => void;
   onPhoto: (offerId: string) => void;
@@ -372,7 +376,6 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
   onReturn: () => void;
   photos: readonly { id: string; label: string }[];
 }) {
-  const [optionMode, setOptionMode] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customLabel, setCustomLabel] = useState('');
   const [message, setMessage] = useState('');
@@ -385,8 +388,7 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
   const blankCount = matrix.offers.filter(isBlankChoice).length;
   const savedRemovedPrice = removed.find(({row})=>hasSavedPrice(row));
   const showRemovedPrices = !!savedRemovedPrice && !active.some(hasSavedPrice);
-  const hasConfiguredOptions = matrix.axes.length > 0 || active.length > 1;
-  const choosing = optionMode || hasConfiguredOptions;
+  const choosing = mode !== 'fixed';
   const fixed = active[0];
   const firstOfferId = fixed?.id ?? (showRemovedPrices ? savedRemovedPrice.row.id : undefined);
   const optionExists = (label: string) => matrix.axes.some(axis => optionLabelKey(axis.label) === optionLabelKey(label));
@@ -406,26 +408,14 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
       current.offers.find(item => item.id === row?.id) ?? row ?? newGuidedOffer(), patch));
   }
 
-  function chooseFixed() {
-    if (hasConfiguredOptions) {
-      setMessage(active.length > 1
-        ? 'Use Remove choice on the extras until only one is left.'
-        : 'Select “Keep one choice and sell it one way” below to switch.');
-      return;
-    }
-    setMessage('');
-    setOptionMode(false);
-  }
-
   function removeOptions() {
     if (matrix.offers.length && active.length !== 1) {
       setMessage(active.length ? 'Use Remove choice on the extras until only one is left, then try again.'
         : 'Open Removed choices and select Use this choice on the one you want to sell.');
       return;
     }
-    onChange(current => ({ axes: [], offers: current.offers.map(row => ({ ...row, selection: {} })) }));
+    onFixed();
     setMessage('');
-    setOptionMode(false);
   }
 
   function addAxis(label: string) {
@@ -554,20 +544,13 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
   }
 
   return (
-    <div className="@container space-y-4">
-      <fieldset className="grid min-w-0 gap-2 sm:grid-cols-2">
-        <legend className="mb-2 text-sm font-bold">Can buyers choose a colour, size or pack?<ProductFieldStatus required /></legend>
-        <button type="button" aria-pressed={!choosing} onClick={chooseFixed}
-          className="grid min-h-14 gap-0.5 rounded-xl border border-[#E4DACA] px-3 py-2.5 text-left aria-pressed:border-[#14213D] aria-pressed:bg-[#F4EFE6]">
-          <strong className="text-sm">No, I sell it one way</strong>
-          <span className="text-xs text-muted-foreground">Each purchase comes with the same item or set. For example, {examples.details.unitContents ?? '1 item'}.</span>
-        </button>
-        <button type="button" aria-pressed={choosing} onClick={() => { setOptionMode(true); setMessage(''); }}
-          className="grid min-h-14 gap-0.5 rounded-xl border border-[#E4DACA] px-3 py-2.5 text-left aria-pressed:border-[#14213D] aria-pressed:bg-[#F4EFE6]">
-          <strong className="text-sm">Yes, buyers choose from my list</strong>
-          <span className="text-xs text-muted-foreground">For example, choose {examples.colour.toLowerCase()} or cream, or a pack of 2 or 4.</span>
-        </button>
-      </fieldset>
+    <div id="studio-offers" tabIndex={-1} className="@container space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 rounded-xl border border-[#E4DACA] px-3 py-2 text-sm">
+        <div><strong>{productModes[mode]}</strong>
+          {!choosing && <p className="text-[#46536F]">Every buyer gets the same item. Enter its price and stock below.</p>}
+        </div>
+        <button type="button" className="min-h-11 font-semibold underline" onClick={onEditOptions}>Change buyer choices</button>
+      </div>
       <ReturnPriceInfo context={context} onChange={onReturn} />
       {message && <p role="alert" className="text-sm text-[#A8232E]">{message}</p>}
 
@@ -575,13 +558,13 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
         <div className="min-w-0 space-y-4 @container">
           {choosing ? <>
             <div className="space-y-2">
-              <p className="text-sm text-[#46536F]">Choose what buyers can pick below. Each choice has its own quantity, stock and prices.</p>
+              <p className="text-sm text-[#46536F]">{matrix.axes.length ? 'Enter the choices you sell. Each has its own quantity, stock and price.' : 'Choose what buyers can pick below. Each choice has its own quantity, stock and prices.'}</p>
               {active.length>0&&<a href={`#${optionPickerId}-choices`}
                 className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-2">
                 Go to prices and stock for your choices
               </a>}
               <fieldset className="grid min-w-0 grid-cols-2 gap-2 @min-[640px]:grid-cols-4">
-                <legend className="mb-2 text-sm font-bold">What can buyers choose?</legend>
+                <legend className="mb-2 text-sm font-bold">{matrix.axes.length ? 'Add another option (optional)' : 'What can buyers choose?'}</legend>
                 {choiceTypes.map((type,index)=>{
                   const custom = type === 'Custom option';
                   const added = !custom && optionExists(type);

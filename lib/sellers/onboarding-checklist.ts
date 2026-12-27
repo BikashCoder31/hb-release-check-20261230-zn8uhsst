@@ -231,9 +231,10 @@ function checklist(scope: Scope | null, product: ProductMilestone | null | undef
     add('orders', orderTitle, 'On hold', 'Hastabazaar needs to resolve the seller account or access restriction.', liveStaffCheck());
   } else if (registrationEvidence) {
     const needsSeller = registrationEvidence.status === 'action_needed';
-    add('orders', orderTitle, 'Pending', needsSeller ? 'The seller needs to provide the required identity and registration documents.' : 'Super Admin needs to verify the submitted identity and registration documents.',
-      needsSeller ? sellerAction(registration, 'Add registration documents')
-        : staffAction('admin', '#seller-evidence', 'Review registration documents', [registration, 'View registration documents']));
+    add('orders', orderTitle, 'Pending', registrationEvidence.detail,
+      needsSeller ? sellerAction(registration, 'Check ID details')
+        : staffAction('admin', registrationEvidence.numberEvidence ? '#seller-decision' : '#seller-evidence',
+          'Review ID details', [registration, 'View ID details']));
   } else if (terms?.status === 'action_needed') {
     add('orders', orderTitle, 'Pending', 'The seller needs to accept the current selling terms.',
       sellerAction(readiness.route === 'managed_maker' ? managedSellingTermsHref : '#selling-fee-terms', 'Open selling terms'));

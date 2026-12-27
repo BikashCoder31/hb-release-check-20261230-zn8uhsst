@@ -206,7 +206,10 @@ export default async function SellerDashboardPage() {
   const bankStatus = readiness?.bankStatus;
   return <div className="space-y-5 text-[#14213D]">
     <header>
-      <h1 className="break-words font-heading text-3xl md:text-4xl">{greeting}, {seller.tradingName}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="break-words font-heading text-3xl md:text-4xl">{greeting}, {seller.tradingName}</h1>
+        <Link className="section-link min-h-11" href="/seller/registration#seller-registration-details">Edit my details</Link>
+      </div>
       <p className="mt-2 text-sm text-muted-foreground">{localDay.format(now)} · <strong className="text-[#14213D]">{required.length} {required.length === 1 ? 'thing needs' : 'things need'} you</strong> · {waiting.length} {waiting.length === 1 ? 'is' : 'are'} with Hastabazaar</p>
     </header>
     <SellerActionOverview first={first} remaining={remaining} waiting={waiting} unavailable={!work || work.unavailableFamilies.length > 0} />

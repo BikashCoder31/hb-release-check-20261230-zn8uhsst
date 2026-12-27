@@ -5,6 +5,8 @@ import {
   companyPanDisplay,
 } from '@/lib/content/company-details';
 import {
+  governmentIdLabel,
+  makerIdNumberTypes,
   MANAGED_MAKER_AGREEMENT_VERSION,
   managedMakerAgreementTerms,
 } from '@/lib/sellers/managed-identity';
@@ -43,11 +45,11 @@ export function CompanySellingIdentity({
 }
 export function ManagedMakerIdentityFields({
   includeUploads = false,
-  requirePersonalPan = false,
+  requireBankEvidence = false,
   deferBank = false,
 }: {
   includeUploads?: boolean;
-  requirePersonalPan?: boolean;
+  requireBankEvidence?: boolean;
   deferBank?: boolean;
 }) {
   const [type, setType] = useState('');
@@ -65,69 +67,60 @@ export function ManagedMakerIdentityFields({
           className="h-10 w-full rounded-lg border bg-background px-3"
         >
           <option value="">Choose a government-issued ID</option>
-          <option value="citizenship">Citizenship certificate</option>
-          <option value="national_id">National ID</option>
-          <option value="passport">Passport</option>
-          <option value="driving_licence">Driving licence</option>
-          <option value="other_government_id">
-            Other government-issued ID
-          </option>
+          {makerIdNumberTypes.map(value => <option key={value} value={value}>{governmentIdLabel(value)}</option>)}
         </select>
       </div>
       <div className="space-y-2">
         <Label htmlFor="governmentIdDescription">
-          Issuing authority / description{' '}
-          {type === 'other_government_id' ? '*' : '(optional)'}
+          {governmentIdLabel(type)} *
         </Label>
         <Input
+          key={type}
           id="governmentIdDescription"
           name="governmentIdDescription"
-          required={type === 'other_government_id'}
-          minLength={type === 'other_government_id' ? 3 : undefined}
+          required
+          pattern={'.*\\S.*'}
           maxLength={200}
         />
       </div>
       <div className="space-y-2">
-        <Label htmlFor="personalPan">Personal PAN {requirePersonalPan ? '*' : '(optional)'}</Label>
+        <Label htmlFor="personalPan">Personal PAN (optional)</Label>
         <Input
           id="personalPan"
           name="personalPan"
-          required={requirePersonalPan}
           inputMode="numeric"
           pattern="[0-9]{9}"
           maxLength={9}
         />
         <p className="text-xs text-muted-foreground">
-          Enter your own 9-digit personal PAN. It does not establish business registration or authorise trading under the company PAN.
+          You can add your 9-digit personal PAN later under Documents &amp; agreement.
         </p>
       </div>
       {includeUploads ? (
         <>
           <div className="space-y-2">
             <Label htmlFor="representativeIdentity">
-              Government-issued ID document *
+              Government ID document (optional)
             </Label>
             <Input
               type="file"
               id="representativeIdentity"
               name="representativeIdentity"
-              required
               accept="application/pdf,image/jpeg,image/png"
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="personalPanCertificate">
-              Personal PAN certificate {requirePersonalPan ? '*' : '(optional)'}
+              Personal PAN certificate (optional)
             </Label>
             <Input
               type="file"
               id="personalPanCertificate"
               name="personalPanCertificate"
-              required={requirePersonalPan}
               accept="application/pdf,image/jpeg,image/png"
             />
           </div>
-          {requirePersonalPan && !deferBank ? <div className="space-y-2"><Label htmlFor="bankVerification">Bank evidence showing beneficiary and account *</Label><Input type="file" id="bankVerification" name="bankVerification" required accept="application/pdf,image/jpeg,image/png"/></div> : null}
+          {requireBankEvidence && !deferBank ? <div className="space-y-2"><Label htmlFor="bankVerification">Bank evidence showing beneficiary and account *</Label><Input type="file" id="bankVerification" name="bankVerification" required accept="application/pdf,image/jpeg,image/png"/></div> : null}
         </>
       ) : null}
       <p className="text-xs text-muted-foreground sm:col-span-2">

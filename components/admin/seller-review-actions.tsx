@@ -59,6 +59,14 @@ const definitions: Record<SellerReviewAction, ActionDefinition> = {
     variant: 'outline',
     icon: FilePenLine,
   },
+  review_maker_number: {
+    action: 'review_maker_number',
+    label: 'Confirm ID number',
+    title: 'Have you checked this ID number?',
+    description: 'This records your check of the maker’s ID number. Selling and payouts still have separate checks.',
+    variant: 'default',
+    icon: CheckCircle2,
+  },
   approve_for_activation: {
     action: 'approve_for_activation',
     label: 'Approve for activation',
@@ -112,6 +120,7 @@ export function SellerReviewActions({
   applicationStage,
   registrationIntake = false,
   registrationVersion,
+  managedIdentityDetailId,
   canApproveRegistration = false,
   documentProblems = [],
   canApproveWithFixes = false,
@@ -122,6 +131,7 @@ export function SellerReviewActions({
   applicationStage?: string | null;
   registrationIntake?: boolean;
   registrationVersion?: number;
+  managedIdentityDetailId?: string;
   canApproveRegistration?: boolean;
   documentProblems?: readonly ApplicationDocumentProblem[];
   canApproveWithFixes?: boolean;
@@ -161,20 +171,25 @@ export function SellerReviewActions({
     ...(!documentProblems.length ? [registrationIntake ? registrationApproval : definitions.approve]
       : canApproveWithFixes && !needsFixBeforeApproval ? [definitions.approve_fix_before_payout] : []),
   ];
-  const actions = applicationStage === 'approved_for_activation'
-    ? []
+  const numberOnly = participationRoute === 'managed_maker' && Boolean(managedIdentityDetailId);
+  const actions = applicationStage === 'approved_for_activation' || numberOnly && applicationStage === 'active'
+    ? numberOnly ? [definitions.review_maker_number] : []
     : status === 'submitted'
       ? [definitions.start_review]
       : status === 'under_review'
         ? participationRoute === 'managed_maker' ? [
             definitions.reject,
-            registrationIntake ? registrationActivationApproval : definitions.approve_for_activation,
+            numberOnly ? {
+              ...definitions.approve_for_activation,
+              title: 'Approve this application and confirm the ID number?',
+              description: 'Confirm that you checked the maker’s ID number. The ID file is optional. Selling and payouts still have separate checks.',
+            } : registrationIntake ? registrationActivationApproval : definitions.approve_for_activation,
             definitions.request_changes,
           ] : registeredActions
         : [];
 
-  const available = registrationIntake && !canApproveRegistration
-    ? actions.filter(item => !item.action.startsWith('approve')) : actions;
+  const available = (registrationIntake || numberOnly) && !canApproveRegistration
+    ? actions.filter(item => !item.action.startsWith('approve') && item.action !== 'review_maker_number') : actions;
   const waitingForSeller = status === 'needs_changes' || (status === 'under_review' && progress?.pendingStatus === 'needs_changes');
   if (waitingForSeller || available.length === 0) {
     return (
@@ -205,7 +220,8 @@ export function SellerReviewActions({
       const configured = readConfiguredSubmission(formRef.current, catalog.config, BASE_KEYS);
       const payload = {
         action: selected.action, reason, payoutAccountReference, settlementTermsReference,
-        ...(registrationVersion !== undefined && selected.action.startsWith('approve')
+        ...(numberOnly && ['approve_for_activation','review_maker_number'].includes(selected.action) ? { managedIdentityDetailId } : {}),
+        ...(registrationVersion !== undefined && (selected.action.startsWith('approve') || selected.action === 'review_maker_number')
           ? { expectedRegistrationVersion: registrationVersion } : {}),
         ...(canApproveWithFixes && ['approve','approve_fix_before_payout'].includes(selected.action)
           ? { expectedProblemReviews: documentProblems.map(problem=>problem.reviewId) } : {}),
@@ -230,7 +246,7 @@ export function SellerReviewActions({
       if (result?.code === 'stale_version') catalog.handleSubmissionResponse(response, result.code);
       if (!response.ok) throw new Error(result?.error || 'Review action failed.');
       const expectedStatus = { start_review: 'under_review', request_changes: 'needs_changes',
-        approve_for_activation: 'approved_for_activation', approve: 'approved', approve_fix_before_payout:'approved', reject: 'rejected' }[selected.action];
+        approve_for_activation: 'approved_for_activation', review_maker_number: 'id_reviewed', approve: 'approved', approve_fix_before_payout:'approved', reject: 'rejected' }[selected.action];
       if (result?.status !== expectedStatus)
         throw new Error('The response could not confirm this review action. Retry the same attempt.');
       clearSessionAttempt(attemptKey);
@@ -239,7 +255,8 @@ export function SellerReviewActions({
       setStartedFor(selected.action === 'start_review' ? sellerId : null);
       if (selected.action === 'start_review') progress?.confirm('under_review');
       if (selected.action === 'request_changes') progress?.confirm('needs_changes');
-      setMessage(selected.action === 'request_changes' ? 'Review decision saved.' :
+      setMessage(selected.action === 'review_maker_number' ? 'ID number checked. Selling and payouts have separate checks.' :
+        selected.action === 'request_changes' ? 'Review decision saved.' :
         selected.action === 'start_review' ? 'Review started. Check the documents and record the next decision.' : 'Review decision saved. Application approval and activation readiness remain separate.');
       setSelected(null);
       setReason('');
@@ -258,7 +275,7 @@ export function SellerReviewActions({
         <p className="text-sm">Only a Super Admin can approve this registration.</p> : null}
 
       <output className="block text-sm font-medium" aria-live="polite">{pending ? 'Saving review decision…' : message}</output>
-      {status === 'under_review' || loadingReview ? (
+      {status === 'under_review' || loadingReview || numberOnly && applicationStage === 'active' ? (
         <div className="space-y-2">
           <label htmlFor="review-note" className="text-sm font-semibold">
             Review note
@@ -272,7 +289,7 @@ export function SellerReviewActions({
             placeholder="Record the documents checked and the reason for this decision."
           />
           <p className="text-xs text-muted-foreground">
-            This note stays in the review history.
+            This note stays in the review history. {numberOnly && 'Check the government ID number above. Keep the number out of your note.'}
           </p>
           {documentProblems.length ? <ul className="space-y-2 rounded-lg border bg-white p-3 text-sm">
             {documentProblems.map(problem=><li key={problem.reviewId}>

@@ -72,7 +72,7 @@ export function validateOfferMatrix(raw:unknown){
  if(matrix.axes.length>maximumOfferOptionTypes)issues.push('Use at most three option types. All entries are retained for help.');if(included.length<1||included.length>100)issues.push('Choose between one and 100 included offers; paused, browse-only and zero-stock offers still count.');
  for(const axis of matrix.axes){if(!isOfferLabel(axis.label)||axisIds.has(axis.id)||axisLabels.has(normalized(axis.label)))issues.push('Each option type needs a distinct meaningful name and identity.');axisIds.add(axis.id);axisLabels.add(normalized(axis.label));const ids=new Set<string>(),labels=new Set<string>();for(const value of axis.values){if(!isOfferLabel(value.label)||ids.has(value.id)||labels.has(normalized(value.label)))issues.push('Equivalent option values cannot create separate stock pools.');ids.add(value.id);labels.add(normalized(value.label));}}
  let selectionIssue:ReadinessIssue|undefined;
- const priceIssues:ReadinessIssue[]=[];
+ const priceIssues:ReadinessIssue[]=[],detailIssues:ReadinessIssue[]=[];
  const ids=new Set<string>(),combinations=new Set<string>();
  for(const [index,offer] of matrix.offers.entries()){
   if(!offer.included)continue;
@@ -98,16 +98,35 @@ export function validateOfferMatrix(raw:unknown){
    priceIssues.push({field:part==='price'?'price':'compareAtPrice',reason,code:offer[part]===''?'missing':'invalid',offerId:offer.id});
    issues.push(reason);
   }
-  if(offer.sku!==''&&(!isOfferLabel(offer.sku)||offer.sku.length>80)||!isOfferLabel(offer.stockFamilyKey)||!['piece','gram','millilitre'].includes(offer.baseUnit)||!/^\d+$/.test(offer.unitsPerOffer)||!Number.isSafeInteger(Number(offer.unitsPerOffer))||Number(offer.unitsPerOffer)<1)issues.push('Each offer needs an exact physical unit/pack meaning and a valid seller stock code when stated.');
+  const detailIssue=(field:string,message:string)=>{
+   const name=offerChoiceName(values.flatMap(value=>value?.label?[value.label]:[]),index);
+   const reason=name+'. '+message;
+   detailIssues.push({field,reason,code:'invalid',offerId:offer.id});
+   issues.push(reason);
+  };
+  if(offer.sku!==''&&(!isOfferLabel(offer.sku)||offer.sku.length>80))
+   detailIssue('sellerSku','Check the stock code or leave it blank.');
+  if(!/^\d+$/.test(offer.unitsPerOffer)||!Number.isSafeInteger(Number(offer.unitsPerOffer))||Number(offer.unitsPerOffer)<1)
+   detailIssue('packQuantity','Enter a whole number of 1 or more for the amount in each pack.');
+  if(!isOfferLabel(offer.stockFamilyKey)||!['piece','gram','millilitre'].includes(offer.baseUnit))
+   detailIssue('offers','Check the unit and stock details for this choice.');
  }
- return {matrix,includedCount:included.length,publishable:issues.length===0,issues:[...new Set(issues)],selectionIssue,priceIssues};
+ return {matrix,includedCount:included.length,publishable:issues.length===0,issues:[...new Set(issues)],selectionIssue,priceIssues,detailIssues};
 }
 export function offerChoiceName(labels:readonly string[],index:number){
  const details=labels.filter(Boolean).join(' · ');
  return `Choice ${index+1}${details?` (${details})`:''}`;
 }
+export function offerPhotoIssues(matrix:OfferMatrix, attached:ReadonlySet<string>):ReadinessIssue[] {
+ return matrix.offers.flatMap((row,index)=>{
+  if(!row.included||!row.mediaId||attached.has(row.mediaId))return [];
+  const name=offerChoiceName(matrix.axes.flatMap(axis=>axis.values.find(value=>value.id===row.selection[axis.id])?.label??[]),index);
+  return [{field:matrix.axes.length?'offerPhoto':'fixedPhoto',offerId:row.id,code:'invalid' as const,
+   reason:(matrix.axes.length?name+'. ':'')+'Choose an attached photo or use the cover photo.'}];
+ });
+}
 export function offerPublicationIssues(checked:ReturnType<typeof validateOfferMatrix>):ReadinessIssue[]{
- const byReason=new Map(checked.priceIssues.map(issue=>[issue.reason,issue]));
+ const byReason=new Map([...checked.priceIssues,...checked.detailIssues].map(issue=>[issue.reason,issue]));
  if(checked.selectionIssue)byReason.set(checked.selectionIssue.reason,checked.selectionIssue);
  return checked.issues.map(reason=>byReason.get(reason)??{field:'offers',reason,code:'invalid'});
 }

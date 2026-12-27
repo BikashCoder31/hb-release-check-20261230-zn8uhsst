@@ -28,6 +28,7 @@ type NavigationProps = {
   tradingName: string;
   sellerId: string | null;
   canReplyToReviews: boolean;
+  hasSecurityWorkspaceRole?: boolean;
   publicShopHref?: string | null;
   previewShopHref?: string | null;
   shopLive?: boolean;
@@ -70,11 +71,11 @@ function SellerSignOut({ action }: { action?: string }) {
   ) : null;
 }
 
-function AccountActions({ close }: { close: () => void }) {
+function AccountActions({ close, securityHref }: { close: () => void; securityHref: string }) {
   return (
     <div className="grid gap-0.5">
       <SwitchCustomer close={close} />
-      <Link href="/security?return_to=%2Fseller" onClick={close} className={linkClass}><ShieldCheck className="size-4 shrink-0" aria-hidden="true" />Account security</Link>
+      <Link href={securityHref} onClick={close} className={linkClass}><ShieldCheck className="size-4 shrink-0" aria-hidden="true" />Account security</Link>
       <Link href="/shop" onClick={close} className={linkClass}><Store className="size-4 shrink-0" aria-hidden="true" />Marketplace</Link>
     </div>
   );
@@ -105,7 +106,7 @@ function WorkspaceLinks({ pathname, canReplyToReviews, orderCount, label, close 
   </nav>;
 }
 
-function SellerAccountMenu({ name, initials, signOut }: { name: string; initials: string; signOut?: string }) {
+function SellerAccountMenu({ name, initials, signOut, securityHref }: { name: string; initials: string; signOut?: string; securityHref: string }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const close = () => { if (menu.current) menu.current.open = false; };
@@ -137,7 +138,7 @@ function SellerAccountMenu({ name, initials, signOut }: { name: string; initials
         <p className="wrap-anywhere font-semibold">{name}</p>
         <p className="text-xs font-semibold text-[#A8232E]">Seller Studio</p>
       </div>
-      <AccountActions close={close} />
+      <AccountActions close={close} securityHref={securityHref} />
       <SellerSignOut action={signOut} />
     </div>
   </details>;
@@ -145,9 +146,10 @@ function SellerAccountMenu({ name, initials, signOut }: { name: string; initials
 
 export function SellerNavigationView({
   pathname, tradingName, sellerId, canReplyToReviews, publicShopHref, previewShopHref, shopLive = false, shopPhoto,
-  signOut, addProductHref, openOrderCount, notifications, brand, desktopBrand, mode,
+  signOut, addProductHref, openOrderCount, notifications, brand, desktopBrand, mode, hasSecurityWorkspaceRole,
 }: NavigationProps & { pathname: string }) {
   const name = tradingName.trim() || 'Your shop';
+  const securityHref = hasSecurityWorkspaceRole ? '/security?return_to=%2Fseller' : '/account/security';
   const initials = name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
   const current = sellerWorkspaceSection(pathname);
   const orderCount = openOrderCount ?? 0;
@@ -184,7 +186,7 @@ export function SellerNavigationView({
             {sellerId || current?.id !== 'home' ? <Link href={productHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#A8232E] px-4 text-sm font-semibold text-white hover:bg-[#8D1D27]">
               <PrimaryIcon className="size-4" aria-hidden="true" />{primaryLabel}
             </Link> : null}
-            <SellerAccountMenu name={name} initials={initials} signOut={signOut} />
+            <SellerAccountMenu name={name} initials={initials} signOut={signOut} securityHref={securityHref} />
           </div>
           <button type="button" data-mobile-shortcut="menu" aria-label="Open seller menu" aria-haspopup="dialog"
             aria-controls={dialogId} onClick={() => dialog.current?.showModal()} className="grid size-11 shrink-0 place-items-center rounded-lg lg:hidden">
@@ -218,7 +220,7 @@ export function SellerNavigationView({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <WorkspaceLinks {...navigation} label="All seller pages" close={close} />
-          <div className="mt-3 border-t pt-2"><AccountActions close={close} /></div>
+          <div className="mt-3 border-t pt-2"><AccountActions close={close} securityHref={securityHref} /></div>
         </div>
         <SellerSignOut action={signOut} />
       </dialog>

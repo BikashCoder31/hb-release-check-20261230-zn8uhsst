@@ -9,6 +9,7 @@ import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../lib/sellers/managed-ident
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
 import { fakeProviderMail } from './helpers/fake-provider-mail';
 import { registrationAddressFixture } from './helpers/seller-registration-scope-fixture';
+import { addGovernmentId } from './helpers/managed-identity-fixture';
 
 const origin = 'https://seller-registration-email.example.test';
 const actor = { userId: 'applicant', authSubject: 'subject-applicant', email: 'sign-in@example.test' };
@@ -20,6 +21,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === 'cloudflare:workers') return {
     url: `data:text/javascript,${encodeURIComponent(`export const env={
       get DB(){return globalThis.sellerRegistrationEmailFixture.db},
+      MEDIA:{async put(){}},
       get APP_ORIGIN(){return globalThis.sellerRegistrationEmailFixture.origin},
       get HASTABAZAAR_RUNTIME_ENV(){return globalThis.sellerRegistrationEmailFixture.runtime},
       EMAIL:{configured:true,send(message){return globalThis.sellerRegistrationEmailFixture.send(message)}}
@@ -71,12 +73,13 @@ void test('only the verified seller email receives seller notices and the sign-i
     const form = new FormData();
     const pickupMapPin = JSON.stringify({ latitude: 27.71, longitude: 85.32 });
     for (const [key, value] of Object.entries({
-      requestId: 'verified-seller-email', formVersion: '1', email: selectedEmail,
+      requestId: 'verified-seller-email', formVersion: '1', email: selectedEmail, phone: '9812345678',
       ...registrationAddressFixture,
       hasBusinessTaxRegistration: 'no', managedAgreementAccepted: 'yes',
       managedAgreementContext: terms.context, managedAgreementVersion: terms.version,
       applicationAcknowledgement: 'yes', pickupMapPin,
     })) form.set(key, value);
+    addGovernmentId(form);
     const submit = () => registration.POST(new Request(origin + '/api/seller-registrations', {
       method: 'POST', headers, body: form,
     }));

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { initialStockPlan } from '@/lib/products/offer-contracts';
 import { Check } from 'lucide-react';
-import { productSteps } from '@/lib/products/guided-product-steps';
+import { firstProductStep, productSteps } from '@/lib/products/guided-product-steps';
 import type { ReadinessIssue } from '@/lib/products/category-fields';
 
 const card = 'min-w-0 rounded-2xl border border-[#E4DACA] bg-white p-4 shadow-sm sm:p-5';
@@ -85,6 +85,7 @@ export function GuidedCheck({ summaries, issues, sent, busy, hasSaved, onChange,
   onHelp: () => void;
   onCompare: () => void;
 }) {
+  const firstStep = firstProductStep(issues);
   const missingCount = issues.reduce((total, section) => total + new Set(section.map(issue => issue.reason)).size, 0);
   return <section className={card} aria-labelledby="product-check-title">
     <h2 id="product-check-title" tabIndex={-1} className="text-lg font-bold">Check &amp; send</h2>
@@ -98,9 +99,11 @@ export function GuidedCheck({ summaries, issues, sent, busy, hasSaved, onChange,
       <p className="mt-1 wrap-anywhere">{approved ? 'Hastabazaar will publish this version. Your product will appear in the shop after publication.' : categoryToSetUp
         ? <>Hastabazaar needs to set up <strong>{categoryToSetUp}</strong> before approval. You don’t need to send it again.</>
         : 'We’ll contact you if anything needs changing.'}</p>
-    </div> : <p className={`mt-3 rounded-lg p-3 text-sm font-semibold ${missingCount ? 'bg-[#F7E8C6] text-[#784B11]' : 'bg-[#DFECE4] text-[#236548]'}`}>
-      {missingCount ? `${missingCount} ${missingCount === 1 ? 'thing' : 'things'} needed before review` : 'Ready to send for review'}
-    </p>}
+    </div> : missingCount ? <button type="button" onClick={() => onChange(firstStep, issues[firstStep][0])}
+      className="mt-3 flex min-h-11 w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-[#F7E8C6] p-3 text-left text-sm font-semibold text-[#784B11]">
+      <span>{missingCount} {missingCount === 1 ? 'thing' : 'things'} needed before review</span>
+      <span className="underline underline-offset-2">{missingCount === 1 ? 'Show me where' : 'Show first issue'}</span>
+    </button> : <p className="mt-3 rounded-lg bg-[#DFECE4] p-3 text-sm font-semibold text-[#236548]">Ready to send for review</p>}
     <ul className="mt-4 divide-y divide-[#E4DACA] border-t border-[#E4DACA]">
       {productSteps.slice(0, -1).map((label, index) => {
         const missing = sent ? [] : [...new Map(issues[index]?.map(issue => [issue.reason, issue])).values()];

@@ -140,7 +140,7 @@ void test('new sellers see why orders are empty and a single help action, with s
   } finally { f.dispose(); }
 });
 
-void test('saved steps are private navigation hints and cannot bypass a missing address or unverified email', async () => {
+void test('saved steps cannot bypass a missing address, invalid seller number or unverified email', async () => {
   const { registrationResumeStep } = await import('../lib/sellers/registration-progress');
   const { parseDraftAnswers } = await import('../lib/sellers/draft-contract');
   const route = { hasBusinessTaxRegistration: ['yes'] };
@@ -152,7 +152,10 @@ void test('saved steps are private navigation hints and cannot bypass a missing 
   const complete = { ...last, province: ['Bagmati'], district: ['Kathmandu'], municipality: ['Kathmandu'],
     pickupAddress: ['Example Lane, Ward 3'], returnAddress: ['Example Lane, Ward 3'] };
   assert.equal(registrationResumeStep(complete, false), 2);
-  assert.equal(registrationResumeStep(complete, true), 4);
+  assert.equal(registrationResumeStep(complete, true), 2);
+  assert.equal(registrationResumeStep({ ...complete, phone: ['123'] }, true), 2);
+  assert.equal(registrationResumeStep({ ...complete, phone: ['9812345678'] }, true), 4);
+  assert.equal(registrationResumeStep({ ...complete, phone: ['17123456'], phoneCountry: ['BT'] }, true), 4);
   for (const value of [['5'], ['2', '3'], ['-1'], ['submit']]) {
     assert.throws(() => parseDraftAnswers({ registrationStep: value }, []), /Invalid application step/);
   }

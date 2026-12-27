@@ -10,7 +10,8 @@ import { initialStockPlan, offerMoney, offerPackedWeightGrams, type OfferDraft, 
 import { productPreviewPath } from '@/lib/products/preview-path';
 import { sellerDate, sellerMoney } from '@/lib/seller/presentation';
 import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
-import { ProductPromises } from './product-promises';
+import { changeProductMode, productMode, setExchangeChoice, syncExchangeChoices, type ProductMode } from '@/lib/products/guided-product-options';
+import { ExchangeChoices, ProductPromises } from './product-promises';
 import { ProductReviewReadiness, productReadinessIssues, readinessChecks } from './product-review-readiness';
 import { firstProductStep, flaggedPhotoNumber, groupProductStepIssues, guidedOfferControlId, isPendingCategoryPolicy, productSteps, requiredGuidedProductFields, stepForProductField } from '@/lib/products/guided-product-steps';
 import { categoryProductDescriptionExample, generalProductDescriptionExample } from '@/lib/products/description-examples';
@@ -107,6 +108,8 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const categoryListRequest=useRef<AbortController|null>(null);
  const editor=useProductIntake(initial,actorId??initial?.actorId,guided),[step,setStep]=useState(()=>initialProductStep(initial,initialCategoryModel,guided)),[requestedField,setRequestedField]=useState<{key:ProductDetailKey;token:number}|null>(null),[category,setCategory]=useState(initialCategoryModel),[categoryMessage,setCategoryMessage]=useState(''),[selectedOffer,setSelectedOffer]=useState(initialOfferId??initial?.offers.offers[0]?.id??''),[photoOffer,setPhotoOffer]=useState<string|null>(null),[uploads,setUploads]=useState<UploadJob[]>([]),[help,setHelp]=useState<ProductWorkspace|null>(null),[message,setMessage]=useState(''),[operating,setOperating]=useState(false),[pendingAction,setPendingAction]=useState<Record<string,unknown>|null>(null);
  const [skippedPhotos,setSkippedPhotos]=useState<string[]>([]);
+ const [choosingOther,setChoosingOther]=useState(false);
+ const [modeWarning,setModeWarning]=useState('');
  const [stepError,setStepError]=useState<string|null>(null);
  const [addedOccasions,setAddedOccasions]=useState<GiftOccasion[]>([]);
  const guidedHeading=useRef<HTMLHeadingElement>(null);
@@ -114,6 +117,8 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const replacementPhotoInput=useRef<HTMLInputElement>(null);
  const replacementTarget=useRef<string|null>(null);
  const coverIntent=useRef<string|null>(null),uploading=useRef(new Set<string>()),actionFlight=useRef(false),helpSection=useRef<HTMLDivElement>(null),photosSection=useRef<HTMLElement>(null),offersSection=useRef<HTMLDivElement>(null);
+ const savedMode=productMode(editor.draft.offers);
+ const mode=choosingOther&&savedMode==='fixed'?'other':savedMode;
  const draft=editor.draft,offer=draft.offers.offers.find(row=>row.id===selectedOffer)??draft.offers.offers.find(row=>row.included)??draft.offers.offers[0];
  // A confirmed upload may arrive before the refreshed list. Keep that video visible in the meantime.
  const serverUploads=[...(editor.saved?.uploads??[])];
@@ -203,7 +208,8 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const offerId=offer?.id;useEffect(()=>{if(!offerId)return;const url=new URL(window.location.href);url.searchParams.set('offer',offerId);window.history.replaceState(window.history.state,'',url);},[offerId]);
  const updateAnswer=(key:ProductDetailKey,value:string|readonly string[])=>{
   if(guided)setStepError(null);
-  editor.change(old=>({...old,answers:{...old.answers,[key]:value}}));
+  editor.change(old=>({...old,answers:guided&&key==='exchangeEligible'&&typeof value==='string'
+   ?setExchangeChoice(old.answers,old.offers,value):{...old.answers,[key]:value}}));
  };
  async function addGiftOccasion(name:string,requestId:string){
   const response=await fetch('/api/seller/product-intakes/workspace',{method:'POST',headers:{'Content-Type':'application/json',...actorHeaders},
@@ -230,11 +236,29 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
    return {...old,offers:{...old.offers,offers:[first]}};
   });
  }
+ function chooseProductMode(nextMode:ProductMode) {
+  setStepError(null);
+  setModeWarning('');
+  if(nextMode==='other'){
+   if(draft.offers.axes.length)moveGuided(2);
+   else setChoosingOther(true);
+   return;
+  }
+  const next=changeProductMode(editor.getCurrent().draft.offers,nextMode);
+  if(!next){
+   setModeWarning('Your prices and stock are unchanged. In Step 3, use Remove choice on the extra versions first.');
+   return;
+  }
+  setChoosingOther(false);
+  updateGuidedOffers(()=>next);
+ }
+ function editOptions(){moveGuided(1,{field:'productMode',reason:''});}
  function updateGuidedOffers(edit:(current:OfferMatrix)=>OfferMatrix) {
+  setModeWarning('');
   setStepError(null);
   editor.change(old=>{
    const offers=edit(old.offers);
-   const facts={...old.answers};
+   const facts=syncExchangeChoices(old.answers,offers);
    const stock=guidedStockCount(offers);
    if(stock!==guidedStockCount(old.offers))facts.inventoryQuantity=stock===null?'':String(stock);
    for(const key of ['colour','size'] as const){
@@ -302,7 +326,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
    }
    return;
   }
-  if(field==='publicBase'){document.querySelector('[aria-label="Publication and price requests"]')?.scrollIntoView({block:'start'});return;}if(guided){moveGuided(stepForProductField(field),{field,reason:''});return;}if(field==='coverImage'){showPhotos();return;}if(['offers','price','compareAtPrice','inventoryQuantity','sellerSku'].includes(field)){showOffers();return;}if(['category','categoryId','nameEn','nameNe','descriptionEn','descriptionNe','condition'].includes(field)){setStep(0);requestAnimationFrame(()=>document.getElementById(primaryDetailInputs[field]??'intake-'+field)?.focus());return;}if(studio&&['materials','countryOfOrigin','size','careInstructions','preparationDays','returnEligible','packageSize','unitContents','packQuantity'].includes(field)){
+  if(field==='publicBase'){document.querySelector('[aria-label="Publication and price requests"]')?.scrollIntoView({block:'start'});return;}if(guided){moveGuided(stepForProductField(field),{field,reason:''});return;}if(field==='coverImage'){showPhotos();return;}if(['offers','price','compareAtPrice','inventoryQuantity','sellerSku','offerPhoto','fixedPhoto'].includes(field)){showOffers();return;}if(['category','categoryId','nameEn','nameNe','descriptionEn','descriptionNe','condition'].includes(field)){setStep(0);requestAnimationFrame(()=>document.getElementById(primaryDetailInputs[field]??'intake-'+field)?.focus());return;}if(studio&&['materials','countryOfOrigin','size','careInstructions','preparationDays','returnEligible','packageSize','unitContents','packQuantity'].includes(field)){
    setStep(1);requestAnimationFrame(()=>{const input=document.getElementById('studio-'+field);input?.scrollIntoView({block:'center'});input?.focus({preventScroll:true});});return;
   }if(productDetailGroups.some(group=>group.fields.some(item=>item.key===field))){setStep(1);setRequestedField(old=>({key:field as ProductDetailKey,token:(old?.token??0)+1}));}else void openHelp();}
  async function runAction(payload:Record<string,unknown>,replaceDraft=false){
@@ -351,29 +375,41 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   const fixMedia=waiting||next===0&&!!mediaProblem&&issue?.reason===mediaProblem;
   setStepError(fixMedia?null:issue?.reason??null);
   const field=issue?.field;
-  if(field&&next===3&&productDetailGroups.some(group=>group.fields.some(detail=>detail.key===field))){
-   setRequestedField(old=>({key:field as ProductDetailKey,token:(old?.token??0)+1}));
-   return;
-  }
   requestAnimationFrame(()=>{
-   const controls: Record<string,string>={...primaryDetailInputs,coverImage:waiting?'guided-media-wait':fixMedia?'guided-media-error':'guided-add-photos',categoryId:'intake-categoryId',
-    price:'studio-offer-price',offers:'studio-offer-price',compareAtPrice:'studio-offer-compareAt',inventoryQuantity:'studio-offer-stockIntent',
-    materials:'studio-materials',countryOfOrigin:'studio-countryOfOrigin',size:'studio-size',careInstructions:'studio-careInstructions',
-    preparationDays:'studio-preparationDays',returnEligible:'studio-returnEligible',condition:'studio-condition',packageSize:'studio-packageSize',occasionIds:'studio-occasionIds',
-    packQuantity:'studio-packQuantity',unitContents:'studio-unitContents'};
-   const option=issue?.optionId&&draft.offers.axes.find(axis=>axis.id===issue.optionId);
-   const packField=field==='packQuantity',stockField=field==='inventoryQuantity';
-   const priceField=field==='price'||field==='compareAtPrice'||(field==='offers'&&!issue?.offerId);
-   const offerId=issue?.offerId??((packField||stockField||priceField)?draft.offers.offers.find(row=>row.included)?.id:undefined);
-   const offerControl=offerId&&guidedOfferControlId(offerId,field==='packedWeightGrams'?field:stockField?'stockIntent'
-    :priceField?(field==='compareAtPrice'?'compareAt':'price')
-    :packField||(option&&isPackSize(option))?'unitsPerOffer':option?`option-${option.id}`:'card');
-   const control=field?document.getElementById(offerControl||controls[field]||'intake-'+field)??document.getElementById('studio-'+field):null;
-   const disclosure=control?.closest('details');
-   if(disclosure)disclosure.open=true;
+   const controls: Record<string,string>={...primaryDetailInputs,
+    coverImage:waiting?'guided-media-wait':fixMedia?'guided-media-error':'guided-add-photos',
+    price:'studio-offer-price',compareAtPrice:'studio-offer-compareAt',inventoryQuantity:'studio-offer-stockIntent',
+    packedWeightGrams:'intake-packedWeightGrams'};
+   const option=draft.offers.axes.find(axis=>axis.id===issue?.optionId);
+   const rowParts: Record<string,string>={price:'price',compareAtPrice:'compareAt',inventoryQuantity:'stockIntent',
+    sellerSku:'sku',packQuantity:'unitsPerOffer',offerPhoto:'mediaId'};
+   const part=field&&rowParts[field];
+   const offerId=issue?.offerId??(part?draft.offers.offers.find(row=>row.included)?.id:undefined);
+   const ids:string[]=[];
+   if(field){
+    if(offerId&&field!=='fixedPhoto'){
+     const rowField=part||(field==='packedWeightGrams'?field:option?isPackSize(option)?'unitsPerOffer':'option-'+option.id:'card');
+     ids.push(guidedOfferControlId(offerId,rowField),guidedOfferControlId(offerId,'card'));
+    }
+    if(field.startsWith('exchange')&&mode==='fixed')ids.push('studio-productMode');
+    if(controls[field])ids.push(controls[field]);
+    ids.push('studio-'+field,'intake-'+field);
+    if(field.startsWith('exchange'))ids.push('studio-exchangeEligible','studio-productMode');
+    if(field==='size')ids.push('studio-sizeGuide');
+    if(next===2)ids.push('studio-offers');
+   }
+   const control=ids.map(id=>document.getElementById(id)).find(node=>node&&!node.closest('[hidden]')&&!node.matches(':disabled'));
    const target=control??(next===4?document.getElementById('product-check-title'):guidedHeading.current);
-   target?.focus({preventScroll:true});
-   target?.scrollIntoView({block:'center'});
+   if(!target)return;
+   for(let parent=target.parentElement;parent;parent=parent.parentElement){
+    if(parent instanceof HTMLDetailsElement)parent.open=true;
+   }
+   if(issue?.reason&&control){
+    control.dataset.reviewTarget='true';
+    control.addEventListener('blur',()=>delete control.dataset.reviewTarget,{once:true});
+   }
+   target.focus({preventScroll:true});
+   target.scrollIntoView({block:'center'});
   });
  }
  function nextGuided() {
@@ -552,7 +588,9 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const productQuestions=<ProductIntakeQuestions published={publishedForm} context={draft.formContext} onChange={formContext=>editor.change(old=>({...old,formContext}))}/>;
  const guidedQuestions=Boolean(draft.formContext?.fields.length||publishedForm.config&&productIntakeCustomFields(publishedForm.config).length);
  if(editor.accessDenied)return <ProductReadAccessNotice status={editor.status||message} busy={editor.busy||operating} onCheck={editor.checkAccess}/>;
- return <div className="min-w-0 space-y-5 text-[#14213D]" aria-label="Optional product workspace">
+ return <div className={'min-w-0 space-y-5 text-[#14213D]'+(guided&&stepError
+   ?' [&_[data-review-target]:focus]:outline-2 [&_[data-review-target]:focus]:outline-offset-2 [&_[data-review-target]:focus]:outline-[#A8232E]':'')}
+   aria-label="Optional product workspace">
   {studio?<header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4DACA] pb-3">
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       {guided?<button type="button" aria-label="Back to new product choices" disabled={pendingUpload||operating||!!pendingAction}
@@ -603,7 +641,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     {categories.map(item=><option key={item.id} value={item.id}>{item.nameEn}</option>)}
    </select>
   </label>
-  {guided?<ProductPromises answers={draft.answers} matrix={draft.offers} required={requiredFields} update={updateAnswer}/>:studio?<div className="grid gap-2 text-sm">
+  {guided?<ProductPromises mode={mode} onMode={chooseProductMode} warning={modeWarning} onOffers={()=>moveGuided(2)} answers={draft.answers} matrix={draft.offers} required={requiredFields} update={updateAnswer}/>:studio?<div className="grid gap-2 text-sm">
     <label htmlFor="studio-returnEligible">Return eligibility</label>
     <select id="studio-returnEligible" aria-label="Return eligibility" aria-required={guided||undefined} className={inputClass} value={detailText(draft.answers,'returnEligible')} onChange={event=>updateAnswer('returnEligible',event.target.value)}>
       <option value="" disabled>Select return eligibility</option><option value="yes">Returnable</option><option value="no">Not returnable</option>
@@ -628,9 +666,10 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   {studio?<h2 ref={guided&&step===2?guidedHeading:undefined} tabIndex={guided?-1:undefined} className="text-lg font-bold">Price &amp; stock</h2>:null}
   {guided&&<p className="text-sm text-[#46536F]">{!firstProduct?'Changing a draft won’t change your available stock. Use Manage stock to update counts.':
    'Enter what you can sell. Count each item once, even if you also sell packs. Your counts go with the product for review.'}</p>}
-  {guided?<GuidedProductOffers matrix={draft.offers} examples={examples}
+  {guided?<><GuidedProductOffers mode={mode} onEditOptions={editOptions} onFixed={()=>chooseProductMode('fixed')} matrix={draft.offers} examples={examples}
     onChange={updateGuidedOffers} onPhoto={showPhotos}
-    context={offerPricingContext} photos={offerPhotos} onReturn={()=>moveGuided(1,{field:'returnEligible',reason:''})}/>:null}
+    context={offerPricingContext} photos={offerPhotos} onReturn={()=>moveGuided(1,{field:'returnEligible',reason:''})}/>
+   <ExchangeChoices inOffers answers={draft.answers} matrix={draft.offers} update={updateAnswer} mode={mode}/></>:null}
   {!guided&&studio&&offer?<div className="grid min-w-0 gap-3 sm:grid-cols-3">
     {([['price','Selling price (NPR)'],['compareAt','Price before discount (optional)']] as const).map(([key,label])=><label key={key} className="grid min-w-0 content-start gap-2 text-sm font-semibold">{label}
       <input id={'studio-offer-'+key} inputMode="decimal" maxLength={200} value={offer?.[key]??''} className={inputClass+' font-normal'} onChange={event=>updateOffer(key,event.target.value)} />
@@ -816,10 +855,10 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   <section hidden={guided?step!==3:!studio&&step!==1} className={studio?panelClass+' order-4':'space-y-5'} aria-label="Product details">
   {guided?<><h2 ref={step===3?guidedHeading:undefined} tabIndex={-1} className="text-lg font-bold">Details &amp; delivery</h2>
    {categoryMessage&&<output className="block text-sm">{categoryMessage}</output>}
-   <GuidedProductDetails model={categoryModel} answers={draft.answers} examples={examples} required={requiredFields} requestedField={requestedField}
+   <GuidedProductDetails model={categoryModel} answers={draft.answers} examples={examples} required={requiredFields}
     onChange={updateAnswer} materialSuggestions={materialSuggestions} packedWeightField={packedWeightField} photos={offerPhotos} offers={draft.offers}
     returnWindowDays={returnWindowDays} returnPolicyEnabled={returnPolicyEnabled} questions={guidedQuestions?productQuestions:undefined}
-    onChoices={updateGuidedOffers} onOpenOffers={()=>moveGuided(2)} onField={showDetail}
+    onChoices={updateGuidedOffers} onEditOptions={editOptions} onOpenOffers={()=>moveGuided(2)} onField={showDetail}
     onReturn={()=>moveGuided(1,{field:'returnEligible',reason:''})}>
     {privateReferences}
    </GuidedProductDetails>

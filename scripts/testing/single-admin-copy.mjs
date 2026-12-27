@@ -96,7 +96,7 @@ const tables=['shipping_jobs','shipping_parcels','parcel_cash_records','parcel_c
 const decide="UPDATE managed_supply_records SET decided_by=created_by WHERE id='proposal';";
 const review="UPDATE seller_route_transition_applications SET reviewed_by=requested_by WHERE id='change-one';";
 const sha=rows=>createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-function checkMakerDocuments(run){
+function checkMakerDocuments(run,optionalPanUpgrade,digest){
   run(`INSERT INTO users VALUES ('maker','active');
     INSERT INTO user_roles VALUES ('maker','customer'),('maker','admin');
     INSERT INTO seller_profiles VALUES ('clay','maker','Test Pottery','person','BENEFICIARY:test-bank');
@@ -117,13 +117,28 @@ function checkMakerDocuments(run){
   run(clear(null)+clear('test-bank')+activate);
   run("UPDATE seller_documents SET valid_until=9 WHERE id='pan';");
   blocked(activate);
+  const retained=digest();
+  run(optionalPanUpgrade);
+  assert.deepEqual(digest(),retained);
+  const citePan=id=>activate.replace('{"agreementVersion"', '{"sources":{"documents":[{"kind":"pan_certificate","id":"'+id+'"}]},"agreementVersion"');
+  run(activate);
+  blocked(citePan('pan'));
+  run("UPDATE seller_documents SET valid_until=30 WHERE id='pan';");
+  run(citePan('pan'));
+  blocked(citePan('another-shop'));
+  run("UPDATE seller_documents SET status='rejected' WHERE id='pan';");
+  run(activate);
+  blocked(citePan('pan'));
+  run("UPDATE seller_documents SET status='verified' WHERE id='pan';");
   run("UPDATE seller_documents SET valid_until=9 WHERE id='identity';");
+  blocked(activate);
+  blocked(citePan('pan'));
   blocked(clear(null));
   blocked(clear('test-bank'));
   run("UPDATE seller_documents SET valid_until=30; UPDATE users SET status='suspended' WHERE id='maker';");
   for(const statement of [activate,clear(null),clear('test-bank')])blocked(statement);
 }
-function compare(run,sql,upgrade,readRows){
+function compare(run,sql,upgrade,readRows,optionalPanUpgrade){
   run(sql);
   assert.throws(()=>run(decide),/constraint/i);
   assert.throws(()=>run(review),/constraint/i);
@@ -136,7 +151,7 @@ function compare(run,sql,upgrade,readRows){
   const after=digest();
   assert.deepEqual(before,after);
   console.log(JSON.stringify({before,after}));
-  checkMakerDocuments(run);
+  checkMakerDocuments(run,optionalPanUpgrade,digest);
   const match="INSERT INTO cod_company_receipt_allocations VALUES('used','job','receipt',100,'claim','two');";
   const deduct=`INSERT INTO cod_approved_deductions VALUES('job','cost',10,'{"party":"company"}','two');`;
   const blockedCash=()=>{
@@ -259,7 +274,8 @@ const oldTriggers=Array.from(upgrade.matchAll(/DROP TRIGGER (\w+);/g),m=>'CREATE
 try{
  const schema=base+read('drizzle/0054_managed_fixed_supply.sql')+
     'ALTER TABLE seller_route_transition_applications ADD COLUMN registered_terms_snapshot_json TEXT CHECK(registered_terms_snapshot_json IS NULL OR json_valid(registered_terms_snapshot_json));'+oldTriggers+records;
- compare(q=>d1.exec(q),schema,'PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;\n'+upgrade+'\nCOMMIT; PRAGMA foreign_keys=ON;',q=>d1.prepare(q).all());
+ compare(q=>d1.exec(q),schema,'PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;\n'+upgrade+'\nCOMMIT; PRAGMA foreign_keys=ON;',q=>d1.prepare(q).all(),
+   read('drizzle/0182_optional_maker_pan.sql'));
  assert.deepEqual(d1.prepare('PRAGMA foreign_key_check').all(),[]);
  console.log('SQLite passed');
 }finally{d1.close();}
@@ -286,7 +302,8 @@ if(process.argv.includes('--mariadb')){
      .split('\n').find(line=>line.startsWith('CREATE TRIGGER refunds_single_sa_update '));
    assert.ok(original);
    const previous=schema+'\nDELIMITER $$\n'+original+'\nDELIMITER ;\n';
-   compare(run,previous,read('deployment/babal/mariadb-single-super-admin-reviews.sql'),q=>run(q).trim().split('\n').filter(Boolean));
+   compare(run,previous,read('deployment/babal/mariadb-single-super-admin-reviews.sql'),q=>run(q).trim().split('\n').filter(Boolean),
+     read('deployment/babal/mariadb-optional-maker-pan.sql'));
    console.log('MariaDB passed');
  }finally{execFileSync('docker',['stop',name]);}
 }

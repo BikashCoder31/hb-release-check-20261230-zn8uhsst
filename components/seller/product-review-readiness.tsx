@@ -3,14 +3,14 @@ import { exchangeOfferIssues } from '@/lib/products/product-promises';
 import { evaluateCategoryReadiness, type CategoryDetailModel, type ReadinessIssue } from '@/lib/products/category-fields';
 import { defaultNewProductCondition } from '@/lib/products/guided-product-details';
 import type { IntakeSnapshot } from '@/lib/products/intake-workspace';
-import { offerPublicationIssues, validateOfferMatrix } from '@/lib/products/offer-contracts';
+import { offerPhotoIssues, offerPublicationIssues, validateOfferMatrix } from '@/lib/products/offer-contracts';
 import type { ProductWorkspace } from './use-product-intake';
 
 const groups = [
   { label: 'At least one photo', fields: ['coverImage'] },
   { label: 'Name and category', fields: ['nameEn', 'categoryId', 'condition'] },
   { label: 'Description', fields: ['descriptionEn'] },
-  { label: 'Price and stock', fields: ['price', 'inventoryQuantity', 'offers', 'compareAtPrice', 'sellerSku'] },
+  { label: 'Price and stock', fields: ['price', 'inventoryQuantity', 'offers', 'compareAtPrice', 'sellerSku', 'offerPhoto', 'fixedPhoto'] },
   { label: 'Materials and size', fields: ['materials', 'size', 'dimensions', 'sizeGuide'], categorySpecific: true },
   { label: 'Country of origin', fields: ['countryOfOrigin'], categorySpecific: true },
   { label: 'What customers receive', fields: ['unitContents', 'packQuantity'] },
@@ -35,9 +35,7 @@ export function productReadinessIssues(snapshot: IntakeSnapshot, category: Categ
   if (!savedGuidance) {
     const matrix = validateOfferMatrix(snapshot.offers);
     currentIssues.push(...offerPublicationIssues(matrix), ...exchangeOfferIssues(answers, matrix.matrix));
-    if (matrix.matrix.offers.some(row => row.included && row.mediaId && (!snapshot.mediaIds.includes(row.mediaId) || !photos.has(row.mediaId)))) {
-      currentIssues.push({ field: 'offers', reason: 'Choose an attached photo for this offer.', code: 'invalid' });
-    }
+    currentIssues.push(...offerPhotoIssues(matrix.matrix, new Set(snapshot.mediaIds.filter(id => photos.has(id)))));
   }
   return currentIssues;
 }

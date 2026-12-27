@@ -9,7 +9,9 @@ const fields: Partial<Record<SellerDocumentKind, readonly string[]>> = {
   business_registration: ['legalName','applicantType','registrationAuthority','registrationNumber','representativeName'],
   vat_certificate: ['legalName','applicantType','taxRegistrationNumber','taxStatus'],
 };
-export function protectedRegistrationFields(kinds: readonly string[]) {
+export function protectedRegistrationFields(kinds: readonly string[], reviewedNumber = false) {
+  // A number review protects the identity fields, while the optional file can still be added.
+  if (reviewedNumber) kinds = [...kinds,'representative_identity'];
   return [...new Set(kinds.flatMap(kind => fields[kind as SellerDocumentKind] ?? []))];
 }
 export function registrationChangedEvidence(before: DraftAnswers, after: DraftAnswers, uploads: readonly SellerDocumentKind[]) {

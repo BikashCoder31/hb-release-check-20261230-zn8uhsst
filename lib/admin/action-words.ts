@@ -28,6 +28,7 @@ export const actionWords:Readonly<Record<string,string>>={
   'seller.application.submitted':'Sent a shop application','seller.application.review_started':'Started checking the shop',
   'seller.application.changes_requested':'Asked the seller for changes','seller.application.approved':'Approved the shop application',
   'seller.application.rejected':'Declined the shop application','seller.bank_details.viewed':'Viewed the bank details',
+  'seller.maker_id_number.reviewed':"Checked the maker’s government ID number",
   'seller.document.verified':'Checked a document','product.review.started':'Started checking the product',
   'product.changes.requested':'Asked for product changes','product.approved':'Approved the product','product.rejected':'Declined the product',
   'product.published':'Published the product','product.publication.approve_and_publish':'Approved and published the product',

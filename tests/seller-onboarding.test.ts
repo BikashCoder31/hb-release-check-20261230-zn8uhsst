@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCurrentSellerApplication, parseSellerOnboardingForm, CURRENT_ONBOARDING_VERSION, pendingPayoutReference } from '../lib/sellers/onboarding';
 import { sellerDocumentsForApplication } from '../lib/sellers/application';
+import { completeRegistrationInput } from '../lib/sellers/registration-intake';
 import { managedIdentityFields } from './helpers/managed-identity-fixture';
 import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../lib/sellers/managed-identity';
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
@@ -42,7 +43,7 @@ function form(route: 'yes' | 'no' = 'no') {
     tradingName: 'Mithila Craft House', email: 'maker@example.test', phone: '9800000000',
     province: 'Madhesh', district: 'Parsa', municipality: 'Birgunj', locality: 'Fictional workshop',
     businessDescription: 'Handmade clay products', productCategories: 'Clay work',
-    applicationAcknowledgement: 'yes', acceptedTerms: 'yes', ...managedIdentityFields(), personalPan: '123456789', managedAgreementVersion: MANAGED_SUPPLIER_AGREEMENT_VERSION,
+    applicationAcknowledgement: 'yes', acceptedTerms: 'yes', ...managedIdentityFields(), governmentIdDescription: 'SAMPLE-ID-001', personalPan: '123456789', managedAgreementVersion: MANAGED_SUPPLIER_AGREEMENT_VERSION,
     payoutBeneficiary: 'Fictional Maker', bankName: 'Fictional Bank', bankBranch: 'Birgunj', bankAccountNumber: '123456789012',
     pickupAddress: 'Fictional workshop, Birgunj 11, Parsa', returnAddress: 'Fictional returns, Birgunj 11, Parsa',
     registrationAuthority: route === 'yes' ? 'Private firm registration office' : '',
@@ -52,18 +53,29 @@ function form(route: 'yes' | 'no' = 'no') {
   return data;
 }
 
-void test('completed managed applications require personal PAN and addresses while deferring bank details', () => {
+void test('managed applications require government ID and addresses, with optional personal PAN and deferred bank details', () => {
   assert.ok(parseCurrentSellerApplication(form()).input);
-  for (const field of ['personalPan', 'pickupAddress', 'returnAddress']) {
+  for (const field of ['governmentIdType', 'governmentIdDescription', 'pickupAddress', 'returnAddress']) {
     const data = form(); data.delete(field);
     assert.equal(parseCurrentSellerApplication(data).input, undefined, field);
   }
-  const parsed = parseCurrentSellerApplication(form()).input!;
+  const data = form();
+  data.set('personalPan','1234');
+  assert.equal(parseCurrentSellerApplication(data).input, undefined);
+  data.delete('personalPan');
+  const parsed = parseCurrentSellerApplication(data).input!;
   assert.equal(parsed.onboarding?.version, CURRENT_ONBOARDING_VERSION);
+  assert.equal(parsed.managedIdentity?.personalPan, '');
   assert.equal(parsed.onboarding!.bankDetailsDeferred, true);
   assert.throws(() => pendingPayoutReference(parsed.onboarding!), /Bank details must be added/);
   const required = sellerDocumentsForApplication(parsed).filter(d => d.required).map(d => d.kind);
-  assert.deepEqual(required, ['pan_certificate', 'representative_identity']);
+  assert.deepEqual(required, []);
+  assert.equal(sellerDocumentsForApplication(parsed).find(d => d.field === 'representativeIdentity')?.required, false);
+  assert.equal(sellerDocumentsForApplication(parsed).find(d => d.field === 'personalPanCertificate')?.required, false);
+  data.delete('phone');
+  const phoneIssues = parseCurrentSellerApplication(data).errors;
+  assert.equal(phoneIssues.length, 1);
+  assert.match(phoneIssues[0], /10 digits.*contact phone/);
 });
 
 void test('completed applications reject a nonnumeric ward and retain a valid one', () => {
@@ -74,6 +86,16 @@ void test('completed applications reject a nonnumeric ward and retain a valid on
   assert.match(invalid.errors.join(' '), /ward number from 1 to 99/i);
   data.set('ward', '12');
   assert.equal(parseCurrentSellerApplication(data).input?.ward, '12');
+});
+
+void test('a later change to optional personal PAN never upgrades missing or superseded agreement consent', () => {
+  const answers = Object.fromEntries(Array.from(form(), ([key, value]) => [key, [value as string]]));
+  assert.ok(completeRegistrationInput(answers, 'maker@example.test').input);
+  for (const version of [[], ['earlier-version']]) {
+    const updated = completeRegistrationInput({ ...answers, personalPan: [''], managedAgreementVersion: version }, 'maker@example.test');
+    assert.equal(updated.input, undefined);
+    assert.match(updated.errors.join(' '), /agreement/i);
+  }
 });
 
 void test('completed registered sole proprietors require business PAN and representative evidence, with bank details deferred', () => {
@@ -130,7 +152,7 @@ void test('personal-PAN managed intake at published 12% retains private evidence
       objectKey: 'private/seller-documents/new-seller/' + crypto.randomUUID(), originalName: 'fictional.pdf', mimeType: 'application/pdf', sizeBytes: 20 }));
     const options = {userId:'new-applicant',existingAccount:true,sellerId:'new-seller',applicationReference:'NEW-TEST-ONLY',input,documents,now:f.now};
     await assert.rejects(()=>createSellerApplication(f.db,{...options,input:{...input,onboarding:undefined}}),/Current onboarding/);
-    await assert.rejects(() => createSellerApplication(f.db, {...options,documents:documents.filter(d=>d.kind!=='pan_certificate')}), /PAN/i);
+    await assert.rejects(() => createSellerApplication(f.db, {...options,documents:[...documents,documents.find(d=>d.kind==='representative_identity')!]}), /only one identity document/i);
     f.sqlite.exec("DELETE FROM account_phone_verifications WHERE user_id='new-applicant'");
     f.sqlite.exec("DELETE FROM account_email_verifications WHERE user_id='new-applicant'");
     await assert.rejects(() => createSellerApplication(f.db, options), /guard|CHECK/i);

@@ -7,7 +7,7 @@ import { checkLockedRegistration, continuePackagedRegistration } from '../script
 import { stubFixtureLink } from './helpers/browser-fixture-link';
 import { parseDraftAnswers, type DraftSave, type SellerDraft } from '../lib/sellers/draft-contract';
 
-void test('seller registration requires the selected email and province, and restores private map pins', async () => {
+void test('seller registration requires email, a seller contact number and province, and restores private map pins', async () => {
   const origin = 'https://seller-registration-contact.test';
   const email = 'seller@local.hastabazaar.test';
   const position = { latitude: 27.71, longitude: 85.32, accuracy: 12 };
@@ -82,9 +82,15 @@ void test('seller registration requires the selected email and province, and res
     const heading = page.getByRole('heading', { name: 'Contact & pickup', exact: true });
     const nav = page.getByRole('navigation', { name: 'Application steps' });
     const next = page.getByRole('button', { name: 'Continue', exact: true });
-    await page.getByRole('radio', { name: 'Sell through Hastabazaar', exact: true }).check();
+    const managedRoute = page.getByRole('radio', { name: 'Sell through Hastabazaar', exact: true });
+    const notice = '(This option is for individuals who do not have a registered business.)';
+    await page.getByText(notice, { exact: true }).waitFor();
+    assert.equal(await managedRoute.getAttribute('aria-describedby'), await page.getByText(notice).getAttribute('id'));
+    await managedRoute.check();
     await next.click();
     await page.getByRole('heading', { name: 'Your business', exact: true }).waitFor();
+    await page.locator('select[name="governmentIdType"]').selectOption('national_id');
+    await page.locator('[name="governmentIdDescription"]').fill('SAMPLE-TEST-ID');
     await next.click();
     await heading.waitFor();
     const province = page.getByLabel('Province', { exact: true });
@@ -141,6 +147,12 @@ void test('seller registration requires the selected email and province, and res
     assert.match(await suggestions.innerText(), /District\s+Kathmandu/);
     assert.match(await suggestions.innerText(), /Municipality\s+Kathmandu/);
     assert.equal(await province.inputValue(), 'Bagmati', 'confirming a GPS pin fills the detected province');
+    const phone = page.getByRole('group', {name:/Seller contact number/}).getByLabel('Contact phone');
+    assert.equal(await phone.evaluate((input: HTMLInputElement) => input.validity.valueMissing), true);
+    assert.equal(await next.isDisabled(), true, 'a seller contact number is required alongside the address');
+    await phone.fill('9812');
+    assert.equal(await next.isDisabled(), true, 'a partial number cannot finish the contact step');
+    await phone.fill('9812345678');
     assert.equal(await district.inputValue(), 'Kathmandu', 'confirming a GPS pin fills the detected district');
     assert.deepEqual(await district.locator('option').allTextContents(), [
       'Select district', 'Bhaktapur', 'Chitwan', 'Dhading', 'Dolakha', 'Kathmandu', 'Kavrepalanchok',
@@ -263,6 +275,7 @@ void test('seller registration requires the selected email and province, and res
     assert.deepEqual(retained?.answers.returnMapPin, retained?.answers.pickupMapPin);
     assert.deepEqual(retained?.answers.returnAddress, [address]);
     assert.deepEqual(retained?.answers.province, ['Bagmati']);
+    assert.deepEqual(retained?.answers.phone, ['9812345678']);
     assert.deepEqual(retained?.answers.district, ['kathmandu']);
     assert.deepEqual(retained?.answers.municipality, ['Kathmandu']);
 
@@ -278,6 +291,7 @@ void test('seller registration requires the selected email and province, and res
     await nav.getByRole('button', { name: /Contact & pickup/ }).click();
     await pickup.getByText('Pickup pin added', { exact: true }).waitFor();
     assert.equal(await district.inputValue(), 'parsa', 'an existing conflicting district can be corrected without losing the saved value');
+    assert.equal(await phone.inputValue(), '9812345678');
     assert.equal(await district.getByRole('option', { name: 'Parsa', exact: true }).count(), 1);
     assert.equal(await district.getByRole('option', { name: 'Banke', exact: true }).count(), 1);
     await page.getByText('Parsa is in Madhesh. Choose Madhesh or select a district in Lumbini.', { exact: true }).waitFor();
@@ -342,6 +356,7 @@ void test('seller registration requires the selected email and province, and res
     await continuePackagedRegistration(page, 0, 3);
     const registered = saved as SellerDraft | null;
     assert.deepEqual(registered?.answers.registrationStep, ['3']);
+    assert.deepEqual(registered?.answers.phone, ['9812345678']);
     assert.deepEqual(registered?.answers.district, ['Kathmandu']);
     assert.deepEqual(registered?.answers.pickupAddress, ['Fictional Workshop Lane, Kathmandu']);
     assert.deepEqual(registered?.answers.returnAddress, registered?.answers.pickupAddress);

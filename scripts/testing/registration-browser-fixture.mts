@@ -280,6 +280,7 @@ export async function openPackagedRegistration(page: Page, origin: string, accou
 }
 
 const registrationLocation = {
+  phone: '9812345678',
   province: 'Bagmati',
   district: 'Kathmandu',
   municipality: 'Kathmandu',
@@ -291,6 +292,7 @@ export async function continuePackagedRegistration(page: Page, currentStep: numb
   const form = page.locator('form[data-form-id="seller.application"]');
   for (let step = currentStep + 1; step <= targetStep; step++) {
     if (step === 3) {
+      await form.getByLabel('Contact phone', {exact: true}).fill(registrationLocation.phone);
       await form.getByLabel('Province', { exact: true }).selectOption(registrationLocation.province);
       await form.getByLabel('District', { exact: true }).selectOption(registrationLocation.district);
       await form.getByLabel('Municipality', { exact: true }).fill(registrationLocation.municipality);
@@ -453,7 +455,6 @@ export async function runRegistrationBrowser(options: {
     }
     assert.equal(await page.locator('[name="legalName"]').inputValue(), 'Fictional incomplete registration');
     await page.getByText(/Saved: fictional-registration.png/).waitFor();
-    assert.equal(await page.locator('[name="phone"]').inputValue(), '');
     assert.equal(await page.locator('[name="taxRegistrationNumber"]').inputValue(), '');
     await continuePackagedRegistration(page, 3, 4);
     await acknowledgeRegisteredSellerTerms(page);

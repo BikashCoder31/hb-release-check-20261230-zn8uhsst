@@ -52,6 +52,7 @@ export default async function SellerLayout({
     tradingName: seller.tradingName,
     sellerId: seller.sellerId,
     canReplyToReviews: seller.approvedSeller,
+    hasSecurityWorkspaceRole: seller.approvedSeller || seller.hasSecurityWorkspaceRole,
     publicShopHref: publicShop ? `/makers/${publicShop.id}` : null,
     shopLive: Boolean(publicShop?.productCount),
     addProductHref,

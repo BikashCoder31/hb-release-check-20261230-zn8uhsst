@@ -1,6 +1,6 @@
 import {protectedAdminCasePreflight} from './protected-admin-recovery';
 import type {SellerApplicationDocument} from './application';
-import {governmentIdTypes} from './managed-identity';
+import {governmentIdTypes,managedGovernmentIdIssue} from './managed-identity';
 import {staffMutationGuard} from '../db/repositories/staff-mutation-guard';
 import {ProtectedChangeError,protectedGuard,protectedCaseHoldStatements} from './protected-change-policy';
 import {currentProtectedPermission,protectedCommand,protectedOwner,protectedOwnerGuards,protectedChangeEvent,protectedChangeNotice,protectedIdentityFields} from './protected-change-requests';
@@ -55,7 +55,12 @@ export async function inspectProtectedIdentitySubmission(db:D1Database,input:Ide
   const permission=await currentProtectedPermission(db,input.sellerId,input.caseId,input.permissionId,input.actorId);
   if(permission.kind!=='identity')throw new ProtectedChangeError('Use the bank ownership review for bank changes.',400);
   const scope=JSON.parse(permission.scope) as string[],values=normalizeValues(input.values,scope),before=await currentProtectedIdentity(db,input.sellerId);
-  const effective={...before,...values};if(effective.governmentIdType==='other_government_id'&&effective.governmentIdDescription.length<3)
+  const effective={...before,...values};
+  if(before.taxMode==='NONE' && ('governmentIdType' in values || 'governmentIdDescription' in values)){
+    const issue=managedGovernmentIdIssue(effective.governmentIdType,effective.governmentIdDescription);
+    if(issue)throw new ProtectedChangeError(issue.message,400);
+  }
+  if(effective.governmentIdType==='other_government_id'&&effective.governmentIdDescription.length<3)
     throw new ProtectedChangeError('Describe the government document and issuing authority.',400);
   if(Object.keys(values).some(key=>['governmentIdType','governmentIdDescription'].includes(key))&&!(governmentIdTypes as readonly string[]).includes(effective.governmentIdType))
     throw new ProtectedChangeError('The permitted scope must include a valid government identity type with its description.',400);

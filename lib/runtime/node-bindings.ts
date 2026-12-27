@@ -105,10 +105,11 @@ function translateBillingExpressions(sql:string):string {
 }
 
 function translateRecoveryExpressions(sql:string):string {
-  if (!/original_source_json|details_json/i.test(sql)) return sql;
-  return sql.replace(/json_extract\(((?:\w+\.)?(?:original_source_json|details_json)),'(\$\.(?:ownerId|customerId|publicMessage))'\)|'(?:''|\\.|[^'\\])*'|"(?:""|\\.|[^"\\])*"|`(?:``|[^`])*`|--[^\n]*|\/\*[\s\S]*?\*\//gi,
+  if (!/original_source_json|details_json|number_review\.next_json/i.test(sql)) return sql;
+  return sql.replace(/json_extract\(((?:\w+\.)?(?:original_source_json|details_json)|number_review\.next_json),'(\$\.(?:ownerId|customerId|publicMessage|actorRole|managedIdentityDetailId|managedIdentityRevision))'\)|'(?:''|\\.|[^'\\])*'|"(?:""|\\.|[^"\\])*"|`(?:``|[^`])*`|--[^\n]*|\/\*[\s\S]*?\*\//gi,
     (token,column:string|undefined,path:string|undefined)=>{
       if(!column||!path)return token;
+      if(column==='number_review.next_json'&&['$.actorRole','$.managedIdentityDetailId','$.managedIdentityRevision'].includes(path))return `JSON_VALUE(${column},'${path}')`;
       if(column.endsWith('original_source_json')&&['$.ownerId','$.customerId'].includes(path)||column.endsWith('details_json')&&path==='$.publicMessage')return `JSON_VALUE(${column},'${path}')`;
       return token;
     });

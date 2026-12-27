@@ -5,6 +5,7 @@ import {
   sellerApplicationFromSql, sellerApplicationStageSql, sellerQueueWhere, sellerRegistryStatusSql,
   type AdminQueueFilters,
 } from '../../admin/queue-filters';
+import { makerNumberReviewGuards, readMakerNumberEvidence } from '../../sellers/managed-id-review';
 import { verifiedDocumentChangeGuards } from '../../sellers/document-review';
 import { applicationDocumentProblemsGuard, openApplicationPayoutFix, readApplicationDocumentProblems } from '../../sellers/payout-fixes';
 import { getRegisteredSellerTerms, prepareSellerCommissionAcceptance } from './marketplace-settings';
@@ -95,6 +96,10 @@ export async function createSellerApplication(
   if (!partialIntake && input.participationRoute === 'registered_seller' && (input.taxMode === 'NONE' || !input.taxRegistrationNumber)) throw new Error('Registered Seller tax details are required.');
   const definitions=sellerDocumentsForApplication(input);
   if (!partialIntake) for(const definition of definitions.filter(d=>d.required))if(documents.filter(d=>d.kind===definition.kind).length!==1)throw new Error(definition.label+' is required exactly once.');
+  if (documents.filter(document => document.kind === 'representative_identity').length > 1)
+    throw new Error('Send only one identity document.');
+  if (documents.filter(document => document.kind === 'pan_certificate').length > 1)
+    throw new Error('Send only one PAN certificate.');
   if(documents.some(d=>!definitions.some(f=>f.kind===d.kind)||!d.objectKey.startsWith('private/seller-documents/'+sellerId+'/')))throw new Error('Unexpected or non-private application document.');
   if (profileMedia.some((media) => !['profile_image', 'maker_video'].includes(media.kind) || !media.objectKey.startsWith(`private/seller-profile/${sellerId}/`))) throw new Error('Unexpected or non-private maker profile media.');
   if(!partialIntake&&input.participationRoute==='registered_seller'&&input.applicantType==='company'&&(!input.registrationAuthority||!input.registrationNumber))throw new Error('Company registration details are required.');
@@ -285,7 +290,7 @@ export async function createSellerApplication(
   }
 
   if (managedIdentity) statements.push(...await buildManagedMakerDetailStatements(database, { sellerId, actorId: userId,
-    identityDocumentId: documents.find(document => document.kind === 'representative_identity')!.id, identity: managedIdentity, now }));
+    identityDocumentId: documents.find(document => document.kind === 'representative_identity')?.id ?? null, identity: managedIdentity, now }));
 
   for (const media of profileMedia) {
     statements.push(
@@ -539,16 +544,16 @@ export async function updateSellerParticipationPublicProfile(
     const bankDeferred = await hasDeferredBankDetails(database, options.sellerId);
     if (Boolean(onboarding?.bankDetailsDeferred) !== bankDeferred) throw new SellerParticipationConflictError('Keep the recorded bank-detail submission policy when correcting an application.');
     const prospective = await managedAgreementVersionForSeller(database,options.sellerId)===MANAGED_SUPPLIER_AGREEMENT_VERSION;
-    if (prospective && (!onboarding || identity.managedAgreementVersion!==MANAGED_SUPPLIER_AGREEMENT_VERSION || !/^\d{9}$/.test(identity.personalPan) ||
-      documents.filter(document=>document.kind==='pan_certificate').length!==1 || !bankDeferred && documents.filter(document=>document.kind==='bank_verification').length!==1))
-      throw new SellerParticipationConflictError('Keep the current supplier contract, personal PAN, certificate and bank evidence when correcting this application.');
+    if (prospective && (!onboarding || identity.managedAgreementVersion!==MANAGED_SUPPLIER_AGREEMENT_VERSION ||
+      !bankDeferred && documents.filter(document=>document.kind==='bank_verification').length!==1))
+      throw new SellerParticipationConflictError('Keep the current supplier agreement and any required bank evidence when correcting this application.');
     if (onboarding) validateSellerOnboarding(onboarding);
     validateManagedMakerIdentity(identity);
-    if (documents.filter(document => document.kind === 'representative_identity').length !== 1 ||
+    if (documents.filter(document => document.kind === 'representative_identity').length > 1 ||
       documents.some(document => !(prospective ? ['representative_identity','pan_certificate','bank_verification'] : ['representative_identity','pan_certificate']).includes(document.kind) ||
         !document.objectKey.startsWith(`private/seller-documents/${options.sellerId}/`)) ||
       documents.filter(document => document.kind === 'pan_certificate').length > 1)
-      throw new SellerParticipationConflictError('Supply one private government identity document and optional personal PAN certificate.');
+      throw new SellerParticipationConflictError('Send at most one private ID document and one personal PAN certificate.');
     const correctionGuard = crypto.randomUUID();
     correctionStatements.push(database.prepare(`INSERT INTO operation_transaction_guards(id,valid)
       SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM seller_profiles p JOIN seller_participation_profiles s ON s.seller_id=p.id
@@ -567,8 +572,12 @@ export async function updateSellerParticipationPublicProfile(
           .bind(address,options.now,options.sellerId,purpose));
       }
     }
+    const suppliedId = documents.find(document => document.kind === 'representative_identity')?.id;
+    const previousId = suppliedId ? null : await database.prepare(`SELECT identity_document_id AS documentId
+      FROM managed_maker_application_details WHERE seller_id=? ORDER BY created_at DESC,id DESC LIMIT 1`)
+      .bind(options.sellerId).first<{documentId:string|null}>();
     correctionStatements.push(...await buildManagedMakerDetailStatements(database, { sellerId: options.sellerId, actorId: options.actorId,
-      identityDocumentId: documents.find(document => document.kind === 'representative_identity')!.id, identity, now: options.now }),
+      identityDocumentId: suppliedId ?? previousId?.documentId ?? null, identity, now: options.now }),
       database.prepare("UPDATE seller_profiles SET status='submitted',review_note=NULL,updated_at=? WHERE id=? AND status='needs_changes'")
         .bind(options.now,options.sellerId),
       database.prepare("UPDATE seller_participation_profiles SET application_stage='submitted' WHERE seller_id=? AND application_stage='changes_requested'")
@@ -1006,6 +1015,7 @@ export type SellerReviewAction =
   | 'start_review'
   | 'request_changes'
   | 'approve_for_activation'
+  | 'review_maker_number'
   | 'approve'
   | 'approve_fix_before_payout'
   | 'reject';
@@ -1063,15 +1073,19 @@ export async function reviewSellerApplication(
     settlementTermsReference?: string;
     expectedProblemReviews?: readonly string[];
     expectedRegistrationVersion?: number;
+    managedIdentityDetailId?: string;
     form?: { versionId: string; answers: FormAnswerSnapshot };
   },
 ): Promise<{ from: string; to: string }> {
   const approveWithFixes = options.action === 'approve_fix_before_payout';
   const approvingRegistered = options.action === 'approve' || approveWithFixes;
   const transition = reviewTransitions[options.action];
-  if (!transition && options.action !== 'approve_for_activation')
+  const reviewingNumber = options.action === 'review_maker_number';
+  if (!transition && options.action !== 'approve_for_activation' && !reviewingNumber)
     throw new SellerReviewConflictError('Choose a supported review action.');
-  const replayTransition = transition ?? { from: 'under_review', to: 'approved_for_activation',
+  const replayTransition = reviewingNumber
+    ? { from: 'awaiting_id_review', to: 'id_reviewed', auditAction: 'seller.maker_id_number.reviewed' }
+    : transition ?? { from: 'under_review', to: 'approved_for_activation',
     auditAction: 'seller.application.approved_for_activation' };
   const authority = await staffMutationGuard(database, options.actorId,
     'seller.application.review', SellerReviewConflictError);
@@ -1080,6 +1094,11 @@ export async function reviewSellerApplication(
     throw new SellerReviewConflictError('Ask someone with the Open and stop shops job.');
   const route = await database.prepare('SELECT participation_route AS route FROM seller_participation_profiles WHERE seller_id=?').bind(options.sellerId).first<{ route: string }>();
   if (route?.route === 'managed_maker' && !opensShops) throw new SellerReviewConflictError('Current Super Admin authority is required for Managed Maker review.');
+  if ((reviewingNumber || options.managedIdentityDetailId !== undefined) && (route?.route !== 'managed_maker' ||
+      authority.role !== 'super_admin' || (!reviewingNumber && options.action !== 'approve_for_activation') ||
+      !options.managedIdentityDetailId || options.reason.trim().length < 8)) {
+    throw new SellerReviewConflictError('A Super Admin must review this maker’s current ID number.');
+  }
   if (approveWithFixes && (!opensShops || route?.route === 'managed_maker')) {
     throw new SellerReviewConflictError('Only Super Admin can approve a registered seller with payout fixes.');
   }
@@ -1090,6 +1109,7 @@ export async function reviewSellerApplication(
     actorId: options.actorId, action: options.action, reason: options.reason,
     payoutAccountReference, settlementTermsReference, versionId: options.form.versionId,
     ...(options.expectedRegistrationVersion !== undefined ? { expectedRegistrationVersion: options.expectedRegistrationVersion } : {}),
+    ...(options.managedIdentityDetailId ? { managedIdentityDetailId: options.managedIdentityDetailId } : {}),
     ...(options.expectedProblemReviews ? { expectedProblemReviews: [...options.expectedProblemReviews].sort() } : {}),
     answers: options.form.answers }) : null;
   if (options.form) {
@@ -1133,7 +1153,7 @@ export async function reviewSellerApplication(
     );
   }
   if (
-    options.action !== 'approve_for_activation' &&
+    !reviewingNumber && options.action !== 'approve_for_activation' &&
     (current.status !== transition?.from ||
       !transition ||
       !sellerTransitions[current.status].includes(transition.to))
@@ -1145,7 +1165,7 @@ export async function reviewSellerApplication(
   const bankDeferred = await hasDeferredBankDetails(database, options.sellerId);
   let registrationIntake = false;
   const intakeApprovalGuards: D1PreparedStatement[] = [];
-  if (approvingRegistered || options.action === 'approve_for_activation') {
+  if (approvingRegistered || options.action === 'approve_for_activation' || reviewingNumber) {
     const snapshot = await database.prepare('SELECT version FROM seller_registration_intakes WHERE seller_id=? AND user_id=?')
       .bind(options.sellerId, current.userId).first<{ version: number }>();
     if (options.expectedRegistrationVersion !== undefined && snapshot?.version !== options.expectedRegistrationVersion) {
@@ -1167,6 +1187,35 @@ export async function reviewSellerApplication(
       throw new SellerReviewConflictError('The recorded registration intake is unavailable. Refresh the application before reviewing it.');
     }
   }
+  const number = current.participationRoute === 'managed_maker' && (reviewingNumber || options.action === 'approve_for_activation')
+    ? await readMakerNumberEvidence(database, options.sellerId, options.now) : null;
+  const reviewedNumber = options.managedIdentityDetailId && number && number.detailId === options.managedIdentityDetailId &&
+    number.documentId === null && !number.reviewed
+    ? { managedIdentityDetailId: number.detailId, managedIdentityRevision: number.revision, actorRole: authority.role } : null;
+  if (options.managedIdentityDetailId && !reviewedNumber)
+    throw new SellerReviewConflictError('The maker’s ID details changed or were already checked. Reload before reviewing.');
+  const numberGuards = reviewedNumber ? makerNumberReviewGuards(database, options.sellerId, current.userId,
+    reviewedNumber.managedIdentityDetailId, reviewedNumber.managedIdentityRevision, options.now) : [];
+  if (reviewingNumber) {
+    if (!reviewedNumber || !['approved_for_activation','active'].includes(current.applicationStage ?? ''))
+      throw new SellerReviewConflictError('Open an approved maker application to check its ID number.');
+    try {
+      await database.batch([
+        ...authority.statements, ...intakeApprovalGuards, ...numberGuards,
+        database.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,next_json,request_id,created_at)
+          VALUES(?,?,'seller.maker_id_number.reviewed','seller',?,?,?,?,?)`)
+          .bind(crypto.randomUUID(), options.actorId, options.sellerId, options.reason,
+            JSON.stringify({ ...reviewedNumber, ...(catalogDigest ? { catalogDigest } : {}) }), requestId, options.now),
+        ...(options.form ? [buildFormAnswerInsert(database, { formId: 'staff.seller-review-action',
+          requestId, versionId: options.form.versionId, subjectType: 'seller', subjectId: options.sellerId,
+          actorId: options.actorId, answers: options.form.answers, now: options.now })] : []),
+      ]);
+    } catch (error) {
+      if (isApplicationReviewConflict(error)) throw new SellerReviewConflictError('The application changed. Reload and check the ID number again.');
+      throw error;
+    }
+    return { from: replayTransition.from, to: replayTransition.to };
+  }
   if (options.action === 'approve_for_activation') {
     if (current.participationRoute !== 'managed_maker' || current.status !== 'under_review' || current.applicationStage !== 'under_review') {
       throw new SellerReviewConflictError('Only a Managed Maker under review can be approved for activation.');
@@ -1178,12 +1227,14 @@ export async function reviewSellerApplication(
         AND d.agreement_accepted_by=profile.user_id AND d.id=(SELECT latest.id FROM managed_maker_application_details latest WHERE latest.seller_id=d.seller_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1) AND document.kind='representative_identity'
         AND document.status<>'rejected' ORDER BY d.created_at DESC,d.id DESC LIMIT 1`)
       .bind(options.sellerId, MANAGED_MAKER_AGREEMENT_VERSION, MANAGED_SUPPLIER_AGREEMENT_VERSION).first<{ id: string; agreementVersion:string;personalPan:string|null }>();
-    if (!registrationIntake && !evidence) throw new SellerReviewConflictError('Government identity evidence and current accepted Managed Maker agreement are required before approval.');
-    if (evidence?.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION) {
-      const privateEvidence=await database.prepare(`SELECT COUNT(DISTINCT kind) AS count FROM seller_documents WHERE seller_id=? AND status<>'rejected'
-        AND kind IN (${bankDeferred ? "'pan_certificate'" : "'pan_certificate','bank_verification'"}) AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1`).bind(options.sellerId).first<{count:number}>();
-      if (!/^\d{9}$/.test(evidence.personalPan??'') || privateEvidence?.count!==(bankDeferred ? 1 : 2)) throw new SellerReviewConflictError('Current personal PAN and required application evidence need review.');
-    }
+    if (!registrationIntake && !evidence && !reviewedNumber) throw new SellerReviewConflictError('Government identity evidence and current accepted Managed Maker agreement are required before approval.');
+    const needsBankEvidence = !registrationIntake && (evidence?.agreementVersion === MANAGED_SUPPLIER_AGREEMENT_VERSION || Boolean(number)) && !bankDeferred;
+    const bankEvidence = `EXISTS(SELECT 1 FROM seller_documents WHERE seller_id=? AND status<>'rejected'
+      AND kind='bank_verification' AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1)`;
+    if (evidence?.agreementVersion === MANAGED_SUPPLIER_AGREEMENT_VERSION && evidence.personalPan && !/^\d{9}$/.test(evidence.personalPan))
+      throw new SellerReviewConflictError('Check the supplied personal PAN number.');
+    if (needsBankEvidence && !await database.prepare(`SELECT 1 WHERE ${bankEvidence}`).bind(options.sellerId).first())
+      throw new SellerReviewConflictError('The required bank document needs review.');
     const statements: D1PreparedStatement[] = [
       database.prepare(
         `UPDATE seller_participation_profiles SET application_stage = 'approved_for_activation',
@@ -1208,7 +1259,7 @@ export async function reviewSellerApplication(
       ).bind(
         crypto.randomUUID(), options.actorId, options.sellerId, options.reason,
         JSON.stringify({ applicationStage: 'under_review' }),
-        JSON.stringify({ applicationStage: 'approved_for_activation', ...(catalogDigest ? { catalogDigest } : {}) }),
+        JSON.stringify({ applicationStage: 'approved_for_activation', ...reviewedNumber, ...(catalogDigest ? { catalogDigest } : {}) }),
         requestId, options.now,
       ),
       ...(options.form ? [buildFormAnswerInsert(database, { formId: 'staff.seller-review-action',
@@ -1236,12 +1287,11 @@ export async function reviewSellerApplication(
           AND EXISTS(SELECT 1 FROM seller_participation_profiles WHERE seller_id=?
             AND application_stage='approved_for_activation') THEN 1 ELSE 0 END`)
         .bind(managedGuardId, options.sellerId, requestId, options.sellerId),
-      database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(managedGuardId));
-    if (evidence?.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION) {
+      database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(managedGuardId),
+      ...numberGuards);
+    if (needsBankEvidence) {
       const proofGuard=crypto.randomUUID();
-      statements.push(database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN
-        (SELECT COUNT(DISTINCT kind) FROM seller_documents WHERE seller_id=? AND status<>'rejected'
-          AND kind IN (${bankDeferred ? "'pan_certificate'" : "'pan_certificate','bank_verification'"}) AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1)=${bankDeferred ? 1 : 2} THEN 1 ELSE 0 END`)
+      statements.push(database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN ${bankEvidence} THEN 1 ELSE 0 END`)
         .bind(proofGuard,options.sellerId),database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(proofGuard));
     }
     statements.push(...intakeApprovalGuards);

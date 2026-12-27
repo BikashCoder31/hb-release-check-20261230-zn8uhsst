@@ -10,7 +10,7 @@ import { MANAGED_SUPPLIER_AGREEMENT_VERSION, managedMakerAgreementContext, manag
 const playwrightPath =
   process.env.PLAYWRIGHT_MODULE ??
   'playwright';
-void test('new managed application requires personal PAN while retained correction terms keep separate unchecked acceptance', async () => {
+void test('new managed application requires government ID and accepts an omitted personal PAN while retained correction terms keep separate unchecked acceptance', async () => {
   // Browser plugin not available: use the repository's bundled Playwright fixture workflow.
   const { chromium } = (await import(playwrightPath)) as {
     chromium: {
@@ -112,17 +112,17 @@ void test('new managed application requires personal PAN while retained correcti
       await page
         .locator('[name="representativeIdentity"]')
         .getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page.locator('[name="personalPan"]').getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page
         .locator('[name="personalPanCertificate"]')
         .getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page.locator('[name="managedAgreementAccepted"]').isChecked(),
@@ -134,19 +134,19 @@ void test('new managed application requires personal PAN while retained correcti
     );
     await page
       .locator('[name="governmentIdType"]')
-      .selectOption('other_government_id');
+      .selectOption('voter_id');
     assert.equal(
       await page
         .locator('[name="governmentIdDescription"]')
         .getAttribute('required'),
       '',
     );
-    await page.locator('[name="governmentIdType"]').selectOption('passport');
+    await page.locator('[name="governmentIdType"]').selectOption('national_id');
     assert.equal(
       await page
         .locator('[name="governmentIdDescription"]')
         .getAttribute('required'),
-      null,
+      '',
     );
     await page.locator('[name="personalPan"]').fill('123');
     assert.equal(
@@ -172,7 +172,7 @@ void test('new managed application requires personal PAN while retained correcti
       await page
         .locator('[name="representativeIdentity"]')
         .getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page.locator('[name="managedAgreementAccepted"]').isChecked(),

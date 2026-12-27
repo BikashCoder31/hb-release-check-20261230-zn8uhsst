@@ -13,6 +13,32 @@ import {activateManagedMakerLive,getManagedLiveActivationReview,managedLiveEligi
 import {getSellerReadiness} from '../lib/sellers/readiness';
 import {sellerBankState, submitSellerBankDetails, reviewSellerBankDetails} from '../lib/sellers/bank-details';
 
+void test('a maker with verified government ID and no personal PAN can open and sell after clearance',async()=>{
+ const f=await publishedLiveMakerFixture(true,{includePersonalPan:false});
+ try {
+  const {db,sqlite,sellerId}=f;
+  sqlite.exec(readFileSync('drizzle/0182_optional_maker_pan.sql','utf8'));
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM seller_documents WHERE seller_id=? AND kind='pan_certificate'").get(sellerId)?.n,0);
+  assert.equal(sqlite.prepare("SELECT personal_pan FROM managed_maker_application_details WHERE seller_id=?").get(sellerId)?.personal_pan,null);
+  const pending=await getManagedLiveActivationReview(db,'reviewer',sellerId);
+  assert.ok(pending.blockers.some(b=>b.id==='external_clearance'));
+  assert.ok(!pending.blockers.some(b=>b.id==='document:pan_certificate'));
+  const clearance=await addReviewedLiveClearance(f,'maker-no-pan');
+  const review=await getManagedLiveActivationReview(db,'reviewer',sellerId);
+  assert.equal(review.readyForActivation,true,JSON.stringify(review.blockers));
+  await activateManagedMakerLive(db,f.ctx('activate-no-pan',String(review.participationVersion)),{
+   sellerId,readinessDigest:review.readinessDigest,clearanceId:clearance.clearanceId,
+   reason:'Confirm the maker’s verified government ID, approved product and current clearance.',
+  });
+  const now=Date.now();
+  const live=await readManagedLiveEligibility(db,sellerId,now);
+  assert.ok(live.proof,JSON.stringify(live.blockers));
+  await db.batch(await managedLiveEligibilityGuards(db,live.proof,now));
+  assert.equal((await getPublicOfferSet(db,f.productId))?.orderable,true);
+  assert.equal((await getSellerReadiness(db,sellerId)).payouts,false);
+ } finally { f.dispose(); }
+});
+
 void test('a cleared maker can sell and earn before adding a bank, but only a verified account can receive those earnings', async () => {
  const f = await deliveredLiveFinancialFixture(0, true);
  try {
@@ -85,9 +111,13 @@ void test('a cleared maker can sell and earn before adding a bank, but only a ve
   assert.equal(payment.amount,ready.amountPaisa);
   assert.equal(snapshot(),'MAKER:'+sellerId);
   sqlite.prepare("UPDATE seller_documents SET valid_until=? WHERE seller_id=? AND kind='pan_certificate'").run(expires,sellerId);
+  const panExpired = await readManagedLiveEligibility(db,sellerId,expires+1);
+  assert.ok(panExpired.proof,JSON.stringify(panExpired.blockers));
+  await db.batch(await managedLiveEligibilityGuards(db,panExpired.proof,expires+1));
+  sqlite.prepare("UPDATE seller_documents SET valid_until=? WHERE seller_id=? AND kind='representative_identity'").run(expires,sellerId);
   const identityExpired = await readManagedLiveEligibility(db,sellerId,expires+1);
   assert.equal(identityExpired.enabled,false);
-  assert.ok(identityExpired.blockers.some(b=>b.id==='document:pan_certificate'));
+  assert.ok(identityExpired.blockers.some(b=>b.id==='document:representative_identity'));
  } finally { f.dispose(); }
 });
 

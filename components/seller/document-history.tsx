@@ -7,11 +7,11 @@ import {ProtectedChangeRequestForm} from './protected-change-request-form';
 import {protectedIdentityFields} from '@/lib/sellers/protected-change-requests';
 const date=(value:number)=>new Intl.DateTimeFormat('en-NP',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kathmandu'}).format(value);
 export function SellerDocumentHistory({workspace}:{workspace:SellerDocumentWorkspace}) {
-  return <section className="space-y-5" aria-labelledby="document-history-title"><h2 id="document-history-title" className="font-heading text-2xl">Evidence and change requests</h2>
-    <p className="text-sm text-muted-foreground">Verified files and their protected identity details are locked. A replacement needs its own review; verification never enables orders or payouts by itself.</p>
+  return <section className="space-y-5" aria-labelledby="document-history-title"><h2 id="document-history-title" className="scroll-mt-40 font-heading text-2xl">Evidence and change requests</h2>
+    <p className="text-sm text-muted-foreground">Verified details are locked. Ask Hastabazaar to review a change before you replace a verified file. Orders and payouts have separate checks.</p>
     {!workspace.documents.length?<p>No documents have been submitted yet. You can add them when available.</p>:null}
     {workspace.audience==='seller'&&workspace.revisions&&workspace.documents.some(document=>document.currentEvidence&&(registrationEvidenceKinds as readonly string[]).includes(document.kind))?
-      <details><summary className="cursor-pointer font-semibold">Request changes to protected identity facts</summary><div className="mt-3"><ProtectedChangeRequestForm kind="identity" fields={protectedIdentityFields} selectableFields accountId={workspace.seller.userId} {...workspace.revisions}/></div></details>:null}
+      <details><summary className="cursor-pointer font-semibold">Change verified ID or business details</summary><div className="mt-3"><ProtectedChangeRequestForm kind="identity" fields={protectedIdentityFields} selectableFields accountId={workspace.seller.userId} {...workspace.revisions}/></div></details>:null}
     {workspace.protectedCases.map(record=><article key={record.id} className="space-y-2 rounded-xl border p-4"><p>{record.kind==='bank'?'Bank':'Identity'} change · {record.status}{record.held?' · Hold disposition remains required':''}</p><p>{record.reason}</p>
       <Link className="section-link" href={workspace.audience==='staff'?`/admin/seller-protected-changes/${encodeURIComponent(record.id)}`:`/seller/requests/changes/${encodeURIComponent(record.id)}`}>Open exact case →</Link></article>)}
     {workspace.requests.map(request=>{const permission=workspace.permissions.find(item=>item.requestId===request.id),replacement=workspace.documents.find(item=>item.id===request.replacementId);return <article id={`request-${request.id}`} key={request.id} className="scroll-mt-28 space-y-3 rounded-xl border p-5">

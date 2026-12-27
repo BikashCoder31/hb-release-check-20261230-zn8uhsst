@@ -1,6 +1,6 @@
 import {getManagedMakerApplicationTerms} from '@/lib/db/repositories/managed-maker-details';
 import {MANAGED_SUPPLIER_AGREEMENT_VERSION,managedMakerAgreementTerms,managedSellingTermsHref} from '@/lib/sellers/managed-identity';
-import {acceptedRegistrationTerms} from '@/lib/sellers/registration-consent';
+import {acceptedRegistrationTerms, showRegistrationConsent} from '@/lib/sellers/registration-consent';
 import {registrationAddressIssue} from '@/lib/sellers/registration-address';
 import Link from 'next/link';
 import { ArrowRight, Check, Clock3, Package, Plus, TriangleAlert, Upload } from 'lucide-react';
@@ -112,7 +112,7 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
       'Choose whether to supply Hastabazaar or sell through your registered business.',
       'Check the name and business details on your application.',
       'Check your email and tell us where to collect and return your products.',
-      'Add any documents you have ready. You can send the rest later.',
+      'Enter your government ID number if you sell through Hastabazaar. Uploading a copy is optional. You can add your personal PAN later.',
       'Review your answers and the agreement before you submit your application.',
     ];
     return <div className="space-y-5 text-[#14213D]">
@@ -149,6 +149,7 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
     db.prepare(`SELECT s.status,s.application_reference AS reference,s.created_at AS createdAt,s.tax_mode AS taxMode,
       p.participation_route AS route,p.application_stage AS stage,
       s.seller_agreement_accepted_at AS acceptedAt,
+      EXISTS(SELECT 1 FROM managed_maker_application_details d WHERE d.seller_id=s.id) AS hasDetails,
       (SELECT a.reason FROM audit_logs a WHERE a.subject_type='seller' AND a.subject_id=s.id
         AND a.action='seller.application.changes_requested' AND a.request_id=s.review_request_id
         ORDER BY a.created_at DESC LIMIT 1) AS requestReason
@@ -156,7 +157,7 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
       WHERE s.id=? AND s.user_id=?`).bind(sellerId, viewer.userId).first<{
         status: string; stage: string | null; reference: string | null; createdAt: number;
         route: 'registered_seller' | 'managed_maker' | null; taxMode: 'PAN' | 'VAT' | 'BOTH' | 'NONE';
-        acceptedAt: number | null; requestReason: string | null;
+        acceptedAt: number | null; hasDetails: number; requestReason: string | null;
       }>(),
     record === undefined ? readRegistration(db, viewer.userId) : record,
     documents === undefined ? sellerDocumentWorkspace(db, sellerId, viewer.userId, 'seller') : documents,
@@ -186,7 +187,7 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
   const addressIssue=saved&&registrationAddressIssue(key=>saved.answers[key]?.[0]??'');
   const returnMissing=addressIssue?.field==='returnAddress';
   const agreementAccepted = managed
-    ? (!approved&&submitted&&Boolean(savedTerms)) || readiness?.checks.some(check => check.id === 'terms' && check.status === 'ready')
+    ? Boolean(savedTerms && saved && showRegistrationConsent(status, saved.ready, Boolean(profile.hasDetails))) || readiness?.checks.some(check => check.id === 'terms' && check.status === 'ready')
     : Boolean(profile.acceptedAt);
   const correction = evidence?.documents.find(item => Boolean(item.currentSubmission) && item.reviewAction === 'seller.document.correction_requested');
   const applicationChanges = status === 'changes_requested' || profile.status === 'needs_changes';
@@ -200,12 +201,25 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
     : { participationRoute: profile.route ?? undefined, applicantType: 'individual', taxMode: profile.taxMode })
     .filter(document => document.required && document.kind !== 'bank_verification');
   const current = (kind: string) => evidence?.documents.find(item => item.kind === kind && Boolean(item.currentSubmission));
+  if (managed && current('representative_identity')) {
+    required.push({field:'representativeIdentity', kind:'representative_identity', label:'Government ID document', required:false});
+  }
   const verifiedDocuments = required.every(({ kind }) => {
     const doc = current(kind);
     return doc?.status === 'verified' && Boolean(doc.currentEvidence);
   });
   const awaitingDocumentReview = required.every(({ kind }) => ['verified', 'pending'].includes(current(kind)?.status ?? ''));
   const canDraft = submitted && !closed;
+  const registrationLink = '/seller/registration#seller-registration-details';
+  const incomplete = !closed && saved?.sellerId === sellerId && !saved.ready;
+  const missingNumber = managed && incomplete && !saved.answers.governmentIdDescription?.[0]?.trim();
+  const lockedId = Boolean(evidence?.documents.some(doc => doc.kind === 'representative_identity' && doc.status === 'verified'));
+  const missingPhone = incomplete && !saved.answers.phone?.[0]?.trim();
+  const registrationAction = missingNumber
+    ? { label: lockedId ? 'Request an ID correction' : 'Add government ID number',
+      href: lockedId ? '/seller/registration#document-history-title' : '/seller/registration#registration-governmentIdDescription' }
+    : missingPhone ? { label: 'Add contact phone', href: '/seller/registration#registration-phone' }
+    : { label: 'Finish registration', href: registrationLink };
   const productSent = milestones.steps.some(item => item.id === 'send' && item.status === 'Done');
   const live = Boolean(readiness?.publicProductCount);
   const stockCheck = milestones.steps.find(step => step.id === 'stock');
@@ -230,7 +244,18 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
       href:'/seller/registration#registration-'+addressIssue?.field,
       label:returnMissing?'Add return address':'Add pickup address',
     }]:[]),
-    { name: managed ? 'Identity and tax documents' : 'Business registration & PAN certificate',
+    ...(incomplete && (missingPhone || missingNumber || (approved && agreementAccepted && verifiedDocuments)) ? [{
+      name: 'Registration details', detail: missingNumber ? 'We need the number on your government ID.'
+        : missingPhone ? 'Add the phone number we can use to reach you about your shop.'
+        : 'Check your saved answers and submit updated details for review.',
+      state: 'yours' as const, ...registrationAction,
+    }] : []),
+    managed && !current('representative_identity') && !correction ? {
+      name: 'Government ID number',
+      detail: missingNumber ? 'Enter your ID number. Uploading a copy is optional.' : 'ID number provided. Uploading a copy is optional.',
+      state: missingNumber ? 'yours' : 'done',
+      ...(missingNumber ? registrationAction : {}),
+    } : { name: managed ? 'Government ID' : 'Business registration & PAN certificate',
       detail: correction ? 'Hastabazaar asked for a replacement.' : verifiedDocuments ? 'The required documents are verified.'
         : awaitingDocumentReview ? 'Your files are with Hastabazaar for verification.' : 'Add your documents so Hastabazaar can finish checking your application.',
       state: correction ? 'yours' : verifiedDocuments ? 'done' : awaitingDocumentReview ? 'review' : 'yours',
@@ -258,10 +283,14 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
     : closed ? 'Check your application status' : submitted ? 'Your application is with Hastabazaar' : 'Finish sending your application';
 
   return <div className="min-w-0 space-y-5 text-[#14213D]">
-    <h1 className="font-heading text-3xl sm:text-4xl">Your application</h1>
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="font-heading text-3xl sm:text-4xl">Your application</h1>
+      {!closed && <Link className={outline} href={registrationLink}>Edit my details</Link>}
+    </header>
     {approved && !waitingOnSeller ? <section className={card + ' space-y-2 p-5'} aria-label="Your next steps">
       <h2 className="font-semibold">{live && orderCheck?.status !== 'Done' ? 'Visible to shoppers · Orders on hold' : 'What needs your attention'}</h2>
-      {!agreementAccepted ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={managed ? managedSellingTermsHref : '/seller/registration#registration-agreement'}>Review agreement</Link></p> : null}
+      {!agreementAccepted ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={managed ? managedSellingTermsHref : '/seller/registration#registration-agreement'}>Review agreement</Link></p>
+        : incomplete ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={registrationAction.href}>{registrationAction.label}</Link></p> : null}
       {stockCheck?.action?.href && stockCheck.status !== 'Done' ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={stockCheck.action.href}>{stockCheck.action.label}</Link> · {stockCheck.detail}</p> : null}
       {productSent && !live && milestones.steps.find(step => step.id==='approve')?.status !== 'Done' ? <p><strong>With Hastabazaar</strong> · <Link className="underline" href="/seller/requests">Check your product review</Link></p> : null}
       {orderCheck?.action && orderCheck.action.actor!=='seller' ? <p><strong>With Hastabazaar</strong> · {orderCheck.detail}</p> : <p>{approvalDetail}</p>}

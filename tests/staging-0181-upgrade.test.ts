@@ -10,6 +10,8 @@ import {
 
 const runner = fileURLToPath(new URL('../scripts/deployment/mariadb-schema-upgrade.mjs', import.meta.url));
 const manifest = JSON.parse(readFileSync(new URL('../deployment/babal/release-manifest.json', import.meta.url), 'utf8'));
+// Reconstruct the original 0181 package without later owner migrations.
+manifest.ownerAppliedMigrations = manifest.ownerAppliedMigrations.slice(0, 17);
 manifest.release = 'hastabazaar-release-staging-review';
 const step = manifest.ownerAppliedMigrations.at(-1);
 const target = 'a'.repeat(64);

@@ -6,7 +6,9 @@ import type { RegisteredSellerTerms } from '@/lib/db/repositories/marketplace-se
 import { useEffect, useRef, useState } from 'react';
 import { CompanySellingIdentity, ManagedMakerIdentityFields, ManagedMakerAgreementFields } from './managed-maker-identity-fields';
 import type { ManagedMakerApplicationTerms } from '@/lib/db/repositories/managed-maker-details';
+import { managedMakerNotice } from '@/lib/sellers/participation';
 import { sellerDocumentsForApplication } from '@/lib/sellers/application';
+import { sellerContactNotice, sellerPhoneConstraints } from '@/lib/sellers/contact-phone';
 import { CURRENT_ONBOARDING_VERSION } from '@/lib/sellers/onboarding';
 import { SellerOnboardingFields } from './seller-onboarding-fields';
 import { CheckCircle2, LoaderCircle, ShieldCheck } from 'lucide-react';
@@ -38,6 +40,7 @@ const catalogBaseKeys = ['tradingName', 'businessDescription', 'legalName', 'rep
   'payoutBeneficiary', 'bankName', 'bankBranch', 'bankAccountNumber', 'pickupAddress', 'returnAddress',
   'sellerAgreementContext', 'participationRoute', 'governmentIdType', 'governmentIdDescription', 'personalPan', 'personalPanCertificate', 'managedAgreementAccepted', 'managedAgreementVersion', 'managedAgreementContext', 'website', 'requestId', 'formVersion', 'customAnswers'];
 const applicationAttemptKey = sessionAttemptKey('seller.application', 'new');
+const phoneConstraints = sellerPhoneConstraints();
 const uncertainMessage = 'Application status is uncertain: your application may have been accepted. Retry with the same details to recover its reference, or contact support before starting a new attempt.';
 
 type SubmissionState =
@@ -290,10 +293,11 @@ export function SellerApplicationForm({
               <NativeSelectOption value="yes" disabled={!registeredTerms}>Registered business seller{!registeredTerms ? ' (unavailable)' : ''}</NativeSelectOption>
             </NativeSelect>
             <FieldDescription>
-              Registered businesses, including sole proprietors, must provide registration and business PAN. Personal PAN alone does not qualify.
+              {registrationAnswer === 'no' && <strong className="block">{managedMakerNotice}</strong>}
+              Registered businesses, including sole proprietors, must provide registration and business PAN. Personal PAN alone does not qualify.{' '}
               {registrationAnswer === 'yes'
                 ? 'Registered Seller: provide only the registration evidence that applies to the selected status.'
-                : 'To sell through Hastabazaar, provide your personal PAN, PAN certificate and government ID. We review your registration and tax details before enabling orders. You can add your bank account later for payouts.'}
+                : 'Enter your government ID number. Uploading a copy is optional. You can add your personal PAN, PAN certificate and bank account later.'}
             </FieldDescription>
           </Field>
           {registrationAnswer === 'yes' ? (
@@ -425,23 +429,26 @@ export function SellerApplicationForm({
             />
             <FieldDescription>
               {accountEmail
-                ? 'Use your verified account email and phone. Submission starts review; selling access requires separate approval.'
-                : 'Sign in and verify your account email and phone before applying.'}
+                ? 'Use your verified account email. We review each application before you can sell.'
+                : 'Sign in and verify your account email before applying.'}
             </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="phone">
-              Contact phone <span aria-hidden="true">*</span>
+              Seller contact number <span aria-hidden="true">*</span>
             </FieldLabel>
             <Input
               id="phone"
               name="phone"
               type="tel"
               required
-              maxLength={20}
-              autoComplete="tel"
-              placeholder="+977 98…"
+              maxLength={phoneConstraints.maxLength}
+              inputMode="numeric"
+              pattern={phoneConstraints.pattern}
+              autoComplete="tel-national"
+              placeholder={phoneConstraints.guidance}
             />
+            <FieldDescription>{sellerContactNotice}</FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="province">
@@ -606,8 +613,8 @@ export function SellerApplicationForm({
       </FieldSet>
 
       <SellerOnboardingFields />
-      <p className="text-sm"><a href="/account/profile" target="_blank" rel="noreferrer" className="underline">Verify your account email and phone</a> before submitting. Return here and use the same verified phone.</p>
-      {registrationAnswer === 'no' ? <ManagedMakerIdentityFields requirePersonalPan/> : null}
+      <p className="text-sm"><a href="/account/profile" target="_blank" rel="noreferrer" className="underline">Verify your account email</a> before submitting. No phone code is needed.</p>
+      {registrationAnswer === 'no' ? <ManagedMakerIdentityFields /> : null}
       {registrationAnswer === 'no' && managedTerms ? <ManagedMakerAgreementFields terms={managedTerms}/> : null}
       {registrationAnswer === 'yes' && registeredTerms ? <input type="hidden" name="sellerAgreementContext" value={registeredTerms.context} /> : null}
       {registrationAnswer === 'yes' && registeredTerms ? (
