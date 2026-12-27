@@ -47,6 +47,7 @@ const ownerCompanions = [
   '0179_company_sale_permits',
   '0180_company_sale_replacement', '0181_single_super_admin_reviews',
   '0182_optional_maker_pan',
+  '0183_optional_maker_id_document',
 ];
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function ownerNamedChecks(sql) {
@@ -102,6 +103,15 @@ const ownerAppliedMigrations = await Promise.all(ownerCompanions.map(async compa
     table => [table.name, table.columns.map(column => column.name)],
   ));
   const uniqueIndexes = ownerUniqueIndexes(tables);
+  const checks = ownerNamedChecks(sql);
+  // Both MariaDB checks must permit Voter ID. Updating the strict, named
+  // constraint alone leaves the older inline column check blocking the form.
+  if (companion === '0183_optional_maker_id_document') {
+    const clause = /MODIFY COLUMN government_id_type VARCHAR\(32\) NOT NULL CHECK \(([^\n]+)\),/.exec(sql)?.[1];
+    if (!clause?.includes("'voter_id'") || !/MODIFY COLUMN identity_document_id VARCHAR\(191\) NULL,/.test(sql))
+      throw new Error('Missing maker ID column definitions');
+    checks['managed_maker_application_details.government_id_type'] = clause;
+  }
   for (const [, table, changes] of sql.matchAll(/ALTER TABLE\s+`?(\w+)`?\s+([\s\S]*?);/gi)) {
     for (const [, column] of changes.matchAll(/\bADD COLUMN(?: IF NOT EXISTS)?\s+`?(\w+)`?/gi)) {
       (requiredTables[table] ??= []).push(column);
@@ -134,8 +144,11 @@ const ownerAppliedMigrations = await Promise.all(ownerCompanions.map(async compa
     path, sha256: sha256(source), usage: 'owner-applied',
     d1: { path: d1Path, sha256: sha256(d1Source) },
     requiresWriterPause: ['0164_customer_cod_confirmation', '0173_fonepay_checkout',
-      '0174_single_super_admin_conflict_decisions', '0175_manual_bank_transfer_cutoff', '0177_managed_order_bank_deferral', '0178_shop_invoices', '0179_company_sale_permits', '0180_company_sale_replacement', '0181_single_super_admin_reviews', '0182_optional_maker_pan'].includes(companion),
-    requiredTables, requiredChecks: ownerNamedChecks(sql), requiredTriggerShapes, requiredExactTriggerDefinitions,
+      '0174_single_super_admin_conflict_decisions', '0175_manual_bank_transfer_cutoff', '0177_managed_order_bank_deferral', '0178_shop_invoices', '0179_company_sale_permits', '0180_company_sale_replacement', '0181_single_super_admin_reviews', '0182_optional_maker_pan', '0183_optional_maker_id_document'].includes(companion),
+    ...(companion === '0183_optional_maker_id_document' ? {
+      requiredNullableColumns: ['managed_maker_application_details.identity_document_id'],
+    } : {}),
+    requiredTables, requiredChecks: checks, requiredTriggerShapes, requiredExactTriggerDefinitions,
     ...(companion === '0175_manual_bank_transfer_cutoff' ? {
       requiredViews: {
         manual_payment_cutoffs: String.raw`coalesce\(w\.strict_cutoff_at,w\.deadline_at\) as deadline_at.*case when w\.strict_cutoff_at is not null then case when .*w\.closed_at is null.*e\.occurred_at < w\.strict_cutoff_at.*then 9007199254740991 else w\.strict_cutoff_at end`,

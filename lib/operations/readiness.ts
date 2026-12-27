@@ -57,7 +57,12 @@ export async function inspectReadiness(
    for(const [name,fragments] of Object.entries(manifest.requiredChecks)){
     const definition=checks.get(name);if(!definition)missing.push('check:'+name);
     else if(name in manifest.requiredExactChecks){
-     if(!sameFeeSqlDefinition(definition,manifest.requiredExactChecks[name as keyof typeof manifest.requiredExactChecks]))missing.push('check-version:'+name);
+     // An upgraded maker still passes the base metadata check. Only the exact
+     // owner-reviewed successor adds voter ID, and the deployment check requires it.
+     const replacement=name==='managed_maker_application_details.hb_ck_managed_maker_application_details_dcaaedcde8'
+       ? manifest.ownerAppliedMigrations?.find(row=>row.d1.path==='drizzle/0183_optional_maker_id_document.sql')?.requiredChecks?.[name] : undefined;
+     if(!sameFeeSqlDefinition(definition,manifest.requiredExactChecks[name as keyof typeof manifest.requiredExactChecks])
+       && (!replacement||!sameFeeSqlDefinition(definition,replacement)))missing.push('check-version:'+name);
     }else if(fragments.some(fragment=>!definition.toLowerCase().replace(/`/g,'').includes(fragment)))missing.push('check-version:'+name);
    }
   }else{

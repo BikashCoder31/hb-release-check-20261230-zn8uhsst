@@ -25,9 +25,25 @@ void test('production schema check is current and has only one metadata query', 
     const expected: [migration: string, kind: string, table: string, name: string, definition: string][] =
       JSON.parse(Buffer.from(inventory, 'hex').toString('utf8'));
     assert.deepEqual([...new Set(expected.map(([migration]) => migration).filter(Boolean))],
-      ['0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0177', '0178', '0179', '0180', '0181', '0182']);
+      ['0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0177', '0178', '0179', '0180', '0181', '0182', '0183']);
     const reviews = expected.filter(([migration,kind]) => migration === '0181' && kind === 'trigger-exact');
     assert.equal(reviews.length,43);
+    const identity = expected.filter(([migration]) => migration === '0183');
+    assert.equal(identity.filter(row => row[1] === 'trigger-exact').length, 6);
+    assert.ok(identity.some(row => row[1] === 'nullable-column' && row[2] === 'managed_maker_application_details' && row[3] === 'identity_document_id'));
+    assert.ok(identity.some(row => row[1] === 'check-exact' && row[4].includes('766F7465725F6964')));
+    for (const name of ['managed_live_clearance_original','managed_live_activation_document_representative_identity']) {
+      const latest = identity.find(row => row[3] === name)!;
+      const previous = reviews.find(row => row[3] === name)!;
+      assert.equal((previous as unknown[])[10], latest[4]);
+      assert.notEqual(previous[4], latest[4]);
+      assert.equal((latest as unknown[])[10], null);
+      if (name === 'managed_live_clearance_original') {
+        const first = expected.find(row => row[0] === '0177' && row[3] === name)!;
+        assert.equal((first as unknown[])[11], latest[4]);
+      }
+    }
+    assert.ok(identity.some(row => row[1] === 'check-exact' && row[3] === 'government_id_type' && row[4].includes('voter_id')));
     const pan = expected.filter(([migration]) => migration === '0182');
     assert.equal(pan.length, 1);
     assert.deepEqual(pan[0].slice(1, 4), ['trigger-exact', 'managed_live_activation_decisions', 'managed_live_activation_document_pan_certificate']);

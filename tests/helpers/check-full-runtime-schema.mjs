@@ -9,6 +9,7 @@ const directory = new URL('../../drizzle/', import.meta.url);
 const files = readdirSync(directory).filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
 assert.ok(files.includes('0181_single_super_admin_reviews.sql'));
 assert.ok(files.includes('0182_optional_maker_pan.sql'));
+assert.ok(files.includes('0183_optional_maker_id_document.sql'));
 const database = new DatabaseSync(':memory:');
 const readTriggers = () => new Map(database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'").all().map(row => [row.name, row.sql]));
 try {
@@ -16,8 +17,21 @@ try {
   let earlier, beforeReviews;
   for (const name of files) {
     if (name === '0181_single_super_admin_reviews.sql') beforeReviews = readTriggers();
-    if (name === '0182_optional_maker_pan.sql') {
-      assert.deepEqual(inspectCurrentRuntimeSchema(database, {}).changed, ['trigger:managed_live_activation_document_pan_certificate']);
+    if (name === '0182_optional_maker_pan.sql' || name === '0183_optional_maker_id_document.sql') {
+      const partial = inspectCurrentRuntimeSchema(database, {});
+      assert.equal(partial.ready, false);
+      assert.deepEqual(partial.changed, [
+        'table:managed_maker_application_details',
+        ...(name.startsWith('0182_') ? ['trigger:managed_live_activation_document_pan_certificate'] : []),
+        'trigger:managed_live_activation_document_representative_identity',
+        'trigger:managed_live_clearance_original',
+      ]);
+      assert.deepEqual(partial.missing, [
+        'trigger:managed_maker_number_required',
+        'trigger:managed_maker_number_review_authority',
+        'trigger:managed_maker_number_review_immutable',
+        'trigger:managed_maker_number_review_retained',
+      ]);
     }
     database.exec(readFileSync(new URL(name, directory), 'utf8'));
     if (name === '0174_single_super_admin_conflict_decisions.sql') earlier = readTriggers();

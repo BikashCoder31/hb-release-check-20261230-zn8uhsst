@@ -69,6 +69,7 @@ const ownerAppliedMigrations = [
   'mariadb-company-sale-replacement.sql',
   'mariadb-single-super-admin-reviews.sql',
   'mariadb-optional-maker-pan.sql',
+  'mariadb-optional-maker-id-document.sql',
 ];
 
 // Omitting a maintained companion must fail even if the checked-in manifest
@@ -201,17 +202,18 @@ void test('historical release generation covers its maintained non-reset SQL inv
         },
         {},
         {},
+        {},
       ];
       for (const [index, entry] of entries.entries()) {
         assert.equal(entry.usage, 'owner-applied');
-        assert.equal(entry.requiresWriterPause, [0, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(index));
+        assert.equal(entry.requiresWriterPause, [0, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].includes(index));
         const slug = ownerAppliedMigrations[index].slice('mariadb-'.length).replaceAll('-', '_');
         assert.equal(entry.d1.path, 'drizzle/0' + (index >= 12 ? 165 + index : 164 + index) + '_' + slug);
         for (const { path, sha256 } of [entry, entry.d1]) {
           const bytes = await readFile(join(root, path));
           assert.equal(sha256, createHash('sha256').update(bytes).digest('hex'), path);
         }
-        assert.equal(Object.keys(entry.requiredChecks).length, [2, 1, 0, 2, 1, 1, 4, 6, 15, 2, 0, 2, 0, 2, 4, 3, 0, 0][index]);
+        assert.equal(Object.keys(entry.requiredChecks).length, [2, 1, 0, 2, 1, 1, 4, 6, 15, 2, 0, 2, 0, 2, 4, 3, 0, 0, 2][index]);
         assert.deepEqual(Object.keys(entry.requiredExactTriggerDefinitions), Object.keys(entry.requiredTriggerShapes));
         if (entry.path === 'deployment/babal/mariadb-single-super-admin-reviews.sql') {
           // The final three triggers share one DELIMITER block. MariaDB records
@@ -273,6 +275,16 @@ void test('historical release generation covers its maintained non-reset SQL inv
               'managed_live_packet_' + state + '_parties', { timing: 'BEFORE', event: 'UPDATE', table: 'payout_transfer_packets' },
             ])),
           });
+          continue;
+        }
+        if (index === 18) {
+          assert.equal(Object.keys(entry.requiredTriggerShapes).length, 6);
+          assert.ok(entry.requiredExactTriggerDefinitions.managed_maker_number_required.includes('voter_id'));
+          for (const name of ['managed_live_clearance_original', 'managed_live_activation_document_representative_identity']) {
+            const rule = entry.requiredExactTriggerDefinitions[name];
+            assert.ok(rule.includes('$.managedIdentityDetailId') && rule.includes('$.managedIdentityRevision'));
+            assert.ok(rule.includes("proof.status='verified'"));
+          }
           continue;
         }
         if (index === 17) {
