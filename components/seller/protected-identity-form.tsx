@@ -4,7 +4,7 @@ import {useRouter} from 'next/navigation';
 import {Button} from '@/components/ui/button';
 import {ACTOR_INTENT_HEADER} from '@/lib/http/actor-intent';
 import {useSellerPrivateScope,SellerFormAccessChanged} from './use-seller-private-scope';
-const label=(name:string)=>name.replace(/([A-Z])/g,' $1').replaceAll('_',' ');
+import {identityFieldLabel as label} from '@/lib/sellers/identity-field-label';
 type Props={caseId:string;permissionId:string;accountId:string;fields:readonly string[];defaults:Record<string,string>;evidenceKinds:readonly string[]};
 export function ProtectedIdentityForm(props:Props){return <OwnedProtectedIdentityForm key={JSON.stringify([props.accountId,props.caseId,props.permissionId,[...props.fields].sort(),[...props.evidenceKinds].sort()])} {...props}/>;}
 function OwnedProtectedIdentityForm({caseId,permissionId,accountId,fields,defaults,evidenceKinds}:Props){
@@ -27,13 +27,13 @@ function OwnedProtectedIdentityForm({caseId,permissionId,accountId,fields,defaul
       pending.current=null;setRetained(false);setLocked(true);setMessage('Proposed facts and evidence saved. Current verified facts stay effective until review; existing holds remain.');router.refresh();
     }catch(error){if(!scope.isCurrent())return;setMessage(error instanceof Error?error.message:'Save could not be confirmed. Retry the same retained submission.');}finally{if(scope.isCurrent())setBusy(false);}}
   if(scope.accessDenied)return <SellerFormAccessChanged/>;
-  return <form data-form-id="seller.protected-identity-upload" ref={formRef} onSubmit={submit} className="space-y-4 rounded-xl border p-5"><h2 className="font-heading text-xl">Supply permitted identity changes</h2>
-    <p className="text-sm">Only this exact scope is open. This cannot transfer the account or business to another person or entity. Attach evidence for the facts you change.</p>
+  return <form data-form-id="seller.protected-identity-upload" ref={formRef} onSubmit={submit} className="space-y-4 rounded-xl border p-5"><h2 className="font-heading text-xl">Update your ID details</h2>
+    <p className="text-sm">You can change the details listed below. Upload a document that shows each change. You cannot transfer the shop to a new owner here.</p>
     <fieldset disabled={busy||retained||locked} className="space-y-3">{valueFields.map(field=><label className="block text-sm capitalize" key={field}>{label(field)}
       {field==='governmentIdType'?<select name={field} defaultValue={defaults[field]||''} required className="mt-1 block w-full rounded border bg-background p-2"><option value="" disabled>Choose type</option>{['citizenship','national_id','passport','driving_licence','other_government_id'].map(type=><option key={type} value={type}>{label(type)}</option>)}</select>
-      :<input name={field} defaultValue={defaults[field]||''} required={!['personalPan','governmentIdDescription'].includes(field)} maxLength={200} className="mt-1 block w-full rounded border bg-background p-2"/>}</label>)}
-      {evidenceKinds.map(kind=><label className="block text-sm capitalize" key={kind}>{label(kind)} proof<input type="file" name={kind} accept="image/png,image/jpeg,application/pdf" className="mt-1 block w-full"/></label>)}
-      <p className="text-sm">PNG, JPEG or PDF; up to 5 MB per file. Files stay private.</p></fieldset>
+      :<input name={field} defaultValue={defaults[field]||''} required={field!=='personalPan'} maxLength={200} className="mt-1 block w-full rounded border bg-background p-2"/>}</label>)}
+      {evidenceKinds.map(kind=><label className="block text-sm capitalize" key={kind}>{label(kind)}<input type="file" name={kind} accept="image/png,image/jpeg,application/pdf" className="mt-1 block w-full"/></label>)}
+      <p className="text-sm">Upload a PNG, JPEG or PDF up to 5 MB per file. Files stay private.</p></fieldset>
     {retained&&!busy?<p className="text-sm">The result is uncertain. Your exact fields and files are retained for retry.</p>:null}
     <Button variant="workspace-decision" size="workspace" type="submit" disabled={busy||locked}>{busy?'Saving…':retained?'Retry retained submission':'Submit for identity verification'}</Button>
     {!retained&&!locked?<Button size="workspace" type="button" variant="workspace-outline" onClick={()=>router.refresh()}>Review current case</Button>:null}<output className="block text-sm" aria-live="polite">{message}</output></form>;

@@ -135,7 +135,8 @@ export async function SellerApplicationWorkspace({ searchParams, embedded = fals
   })();
   const [nextAction, responsible] = stageGuidance[profile.applicationStage];
   const approval = ['approved_for_activation', 'active'].includes(profile.applicationStage);
-  const reviewTerms = approval && readiness?.checks.some(item => item.id === 'terms' && item.status === 'action_needed');
+  const finishRegistration = readiness?.checks.some(item => item.sourceId === 'registration_details');
+  const reviewTerms = approval && !finishRegistration && readiness?.checks.some(item => item.id === 'terms' && item.status === 'action_needed');
   const sellerStep = onboarding?.steps.find(item => item.status !== 'Done' && item.action?.actor === 'seller' && item.action.href);
   const waiting = currentWork?.tasks.find(task => task.family === 'review' && task.group === 'waiting');
   const termsLink = profile.participationRoute === 'managed_maker' ? '/sell/application#selling-fee-terms' : '/seller#selling-fee-terms';
@@ -158,7 +159,8 @@ export async function SellerApplicationWorkspace({ searchParams, embedded = fals
         <Link href="/seller" className="section-link">Back to Today</Link>
       </div>
       {!offers || !makerCanWrite ? <p>You can’t accept a new agreement here right now. <Link href="/seller/registration" className="underline">Check your documents and next steps</Link></p> : null}
-      {offers && makerCanWrite ? <><ManagedTermsAcceptance key={`${customer.userId}:${profile.sellerId}:${offers.current.id}`} ownerId={customer.userId} sellerId={profile.sellerId} offer={offers.current} future={false} alreadyAccepted={Boolean(accepted)} />
+      {finishRegistration ? <p>Your agreement is saved. <Link href="/seller/registration#seller-registration-details" className="section-link">Finish registration</Link></p> : null}
+      {offers && makerCanWrite ? <>{!finishRegistration && <ManagedTermsAcceptance key={`${customer.userId}:${profile.sellerId}:${offers.current.id}`} ownerId={customer.userId} sellerId={profile.sellerId} offer={offers.current} future={false} alreadyAccepted={Boolean(accepted)} />}
       {offers.upcoming.map(offer => <ManagedTermsAcceptance key={offer.id} ownerId={customer.userId} sellerId={profile.sellerId} offer={offer} future alreadyAccepted={Boolean(offer.accepted)} />)}</> : null}
       {offers && makerCanWrite ? <ManagedTermsRecovery ownerId={customer.userId} sellerId={profile.sellerId} visibleOfferIds={[offers.current.id,...offers.upcoming.map(offer=>offer.id)]}/>:null}
     </section> : null}

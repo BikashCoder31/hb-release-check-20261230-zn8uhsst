@@ -197,7 +197,7 @@ export default async function SellerApplicationPage({
     ? requestedPage : 1;
   const registrationReviewed = readiness?.checks.find(check => check.id === 'application')?.status === 'ready';
   const identityReviewed = readiness?.checks.find(check => check.id === 'identity')?.status === 'ready';
-  const termsAccepted = readiness?.checks.find(check => check.id === 'terms')?.status === 'ready';
+  const termsAccepted = readiness?.checks.some(check => check.id === 'terms' && (check.status === 'ready' || check.sourceId === 'registration_details'));
   const applicationSteps: StepLineStep[] = [
     { id: 'registration', label: 'Registration', state: registrationReviewed ? 'complete' : 'current', detail: registrationReviewed ? 'Application approved' : 'Check the shop and contact details' },
     { id: 'documents', label: 'Documents', state: identityReviewed ? 'complete' : registrationReviewed ? 'current' : 'upcoming', detail: application.documentCount ? application.documentCount + ' uploaded' : 'No documents yet' },
