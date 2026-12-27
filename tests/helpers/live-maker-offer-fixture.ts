@@ -6,8 +6,8 @@ import {getProductPublicationReview,reviewProductPublication} from '../../lib/pr
 import {confirmOfferStock} from '../../lib/products/offer-inventory';
 
 /** Genuine fictional intake/publication; publication and stock do not activate ordering. */
-export async function publishedLiveMakerFixture(deferBank=false,{confirmStock=true,variants=false,confirmAtSubmission=false,initialOffer=null as {price:string;stockIntent:string}|null}={}){
- const f=await liveMakerFixture(deferBank);try{
+export async function publishedLiveMakerFixture(deferBank=false,{includePersonalPan=true,confirmStock=true,variants=false,confirmAtSubmission=false,initialOffer=null as {price:string;stockIntent:string}|null}={}){
+ const f=await liveMakerFixture(deferBank,includePersonalPan);try{
   f.sqlite.exec("INSERT INTO categories(id,slug,name_en,is_active,sort_order,created_at,updated_at) VALUES('cups','live-fixture-cups','Fictional Cups',1,0,1,1)");
   await publishCategoryContract(f.db,f.ctx('live-category'),{categoryId:'cups',contract:publicationCategory.contract,reason:'Review the applicable facts for these fictional new cups.'});
   const source=publicationSnapshot();source.answers.preparationDays='2';source.offers.offers[0].browseOnly=false;

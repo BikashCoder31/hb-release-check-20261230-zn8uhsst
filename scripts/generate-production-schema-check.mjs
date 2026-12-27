@@ -90,6 +90,8 @@ if (replacement && (!replacementGuard || replacementKey !== 'permit_id,attempt')
 // An old guard never satisfies the new step. Exact digests keep the report small.
 const reviewGuards = manifest.ownerAppliedMigrations?.find(step =>
   step.d1.path === 'drizzle/0181_single_super_admin_reviews.sql')?.requiredExactTriggerDefinitions ?? {};
+const optionalPanGuard = manifest.ownerAppliedMigrations?.find(step =>
+  step.d1.path === 'drizzle/0182_optional_maker_pan.sql')?.requiredExactTriggerDefinitions?.managed_live_activation_document_pan_certificate;
 const actionDigest = definition => createHash('sha256').update(definition.replaceAll('\r\n', '\n')).digest('hex');
 
 function addTriggers(requirements, shapes, exact, migration) {
@@ -101,9 +103,11 @@ function addTriggers(requirements, shapes, exact, migration) {
       : undefined);
     const details = { migration, event, timing };
     if (definition) {
-      if (migration === '0179' || migration === '0180' || migration === '0181') {
+      if (migration === '0179' || migration === '0180' || migration === '0181' || migration === '0182') {
         const successor = migration === '0179' && name === 'company_sale_line_source' && replacementGuard
-          ? actionDigest(replacementGuard) : null;
+          ? actionDigest(replacementGuard)
+          : migration === '0181' && name === 'managed_live_activation_document_pan_certificate' && optionalPanGuard
+            ? actionDigest(optionalPanGuard) : null;
         add('trigger-exact', table, name, actionDigest(definition), { ...details, successor });
       } else {
         add('trigger-exact', table, name, definitionPattern(definition), {
@@ -295,7 +299,7 @@ matches AS (
       AND (e.event = '' OR o.event = e.event)
       AND (e.timing = '' OR o.timing = e.timing)
       AND IF(e.kind = 'trigger-exact',
-             IF(e.migration IN ('0179','0180','0181'),
+             IF(e.migration IN ('0179','0180','0181','0182'),
                 SHA2(REPLACE(o.objectValue,CONCAT(CHAR(13),CHAR(10)),CHAR(10)),256)=e.expected,
                 o.objectValue REGEXP e.expected) OR (e.successor IS NOT NULL AND
                   SHA2(REPLACE(o.objectValue,CONCAT(CHAR(13),CHAR(10)),CHAR(10)),256)=e.successor),

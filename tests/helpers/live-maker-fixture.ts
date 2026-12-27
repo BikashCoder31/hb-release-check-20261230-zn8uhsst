@@ -12,7 +12,7 @@ import {verifiedPayoutSources,verifiedCompanyFunding} from './verified-payout-so
 import {passivePdfFixture} from './passive-pdf';
 
 /** Actual current v2 intake, fictional people/documents, memory-only; never relabels a v1 agreement. */
-export async function liveMakerFixture(deferBank=false){
+export async function liveMakerFixture(deferBank=false,includePersonalPan=true){
  const f=await companyStoreMakerFixture();try{
   assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row=>row.file===''));
   const sellerId='live-maker',ownerId='live-owner',now=Date.now()-1000;
@@ -23,12 +23,12 @@ export async function liveMakerFixture(deferBank=false){
    await publishBusinessSettingDraft(f.db,{id:draft.id,actorId:'reviewer',expectedRevision:1,effectiveFrom:now,reason:'Publish only the inspected fictional live workflow prerequisites.',requestId:'live-fixture-publish-'+key,now,simulationAllowed:true});
   }
   const terms=await getManagedMakerApplicationTerms(f.db,now,MANAGED_SUPPLIER_AGREEMENT_VERSION),form=new FormData();
-  for(const [key,value] of Object.entries({...managedIdentityFields(),hasBusinessTaxRegistration:'no',applicantType:'individual',legalName:'Fictional Live Maker',tradingName:'Fictional Live Studio',email:'live-owner@local.hastabazaar.test',phone:'9800000002',province:'Bagmati',district:'Kathmandu',municipality:'Kathmandu',locality:'Fictional workshop',applicationAcknowledgement:'yes',acceptedTerms:'yes',personalPan:'123456789',managedAgreementVersion:MANAGED_SUPPLIER_AGREEMENT_VERSION,managedAgreementContext:terms.context,pickupAddress:'Fictional workshop Kathmandu',returnAddress:'Fictional returns Kathmandu'}))form.set(key,value);
+  for(const [key,value] of Object.entries({...managedIdentityFields(),hasBusinessTaxRegistration:'no',applicantType:'individual',legalName:'Fictional Live Maker',tradingName:'Fictional Live Studio',email:'live-owner@local.hastabazaar.test',phone:'9800000002',province:'Bagmati',district:'Kathmandu',municipality:'Kathmandu',locality:'Fictional workshop',applicationAcknowledgement:'yes',acceptedTerms:'yes',governmentIdDescription:'Fictional-Identity-42',personalPan:includePersonalPan?'123456789':'',managedAgreementVersion:MANAGED_SUPPLIER_AGREEMENT_VERSION,managedAgreementContext:terms.context,pickupAddress:'Fictional workshop Kathmandu',returnAddress:'Fictional returns Kathmandu'}))form.set(key,value);
   const parsed=parseCurrentSellerApplication(form);assert.ok(parsed.input,parsed.errors.join('; '));
-  const documents=sellerDocumentsForApplication(parsed.input).map((definition,index)=>({id:'live-source-document-'+index,kind:definition.kind,objectKey:'private/seller-documents/'+sellerId+'/live-source-document-'+index,originalName:'fictional-source.pdf',mimeType:'application/pdf',sizeBytes:100}));
+  const documents=sellerDocumentsForApplication(parsed.input).filter(d=>includePersonalPan||d.kind!=='pan_certificate').map((definition,index)=>({id:'live-source-document-'+index,kind:definition.kind,objectKey:'private/seller-documents/'+sellerId+'/live-source-document-'+index,originalName:'fictional-source.pdf',mimeType:'application/pdf',sizeBytes:100}));
   await createCurrentSellerApplication(f.db,{sellerId,userId:ownerId,existingAccount:true,applicationReference:'FICTIONAL-LIVE-APPLICATION',input:parsed.input,documents,now});
   const {verifySellerDocument}=await import('../../lib/sellers/document-review');
-  for(const document of documents)await verifySellerDocument(f.db,{sellerId,documentId:document.id,actorId:'reviewer',reason:'Independently verify the exact current fictional identity and personal PAN evidence.',commandId:'verify-'+document.id,now:Date.now()});
+  for(const document of documents)await verifySellerDocument(f.db,{sellerId,documentId:document.id,actorId:'reviewer',reason:'Independently verify the exact current fictional document.',commandId:'verify-'+document.id,now:Date.now()});
   for(const action of ['start_review','approve_for_activation'] as const)await reviewSellerApplication(f.db,{sellerId,actorId:'reviewer',action,reason:'Review the actual v2 application independently while commercial clearance remains separate.',requestId:'live-fixture-review-'+action,now:Date.now()});
   const sources=deferBank
    ? {...await verifiedCompanyFunding(f),beneficiaryReference:null}

@@ -2227,6 +2227,28 @@
         "managed_live_activation_document_representative_identity": "BEGIN IF (JSON_UNQUOTE(JSON_EXTRACT(NEW.source_json,'$.agreementVersion'))='managed-supplier-maker-2026-10-20-v2' AND NOT EXISTS(SELECT 1 FROM seller_documents proof WHERE proof.seller_id=NEW.seller_id AND proof.kind='representative_identity' AND proof.status='verified' AND proof.reviewed_by IS NOT NULL AND (proof.reviewed_by<>NEW.owner_id OR (\n        HEX(proof.reviewed_by)=HEX(NEW.owner_id) AND HEX(NEW.actor_id)=HEX(NEW.owner_id)\n        AND EXISTS(SELECT 1 FROM users sa JOIN user_roles sr ON sr.user_id=sa.id\n          WHERE HEX(sa.id)=HEX(NEW.owner_id) AND HEX(sr.user_id)=HEX(sa.id)\n            AND HEX(sa.status)=HEX('active') AND HEX(sr.role)=HEX('super_admin')))) AND proof.reviewed_at IS NOT NULL AND (proof.valid_until IS NULL OR proof.valid_until>NEW.created_at) AND NOT EXISTS(SELECT 1 FROM seller_documents newer WHERE newer.seller_id=proof.seller_id AND newer.kind=proof.kind AND newer.status='verified' AND (newer.uploaded_at>proof.uploaded_at OR newer.uploaded_at=proof.uploaded_at AND newer.id>proof.id)))) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_live_current_source_required'; END IF; END",
         "managed_live_activation_document_pan_certificate": "BEGIN IF (JSON_UNQUOTE(JSON_EXTRACT(NEW.source_json,'$.agreementVersion'))='managed-supplier-maker-2026-10-20-v2' AND NOT EXISTS(SELECT 1 FROM seller_documents proof WHERE proof.seller_id=NEW.seller_id AND proof.kind='pan_certificate' AND proof.status='verified' AND proof.reviewed_by IS NOT NULL AND (proof.reviewed_by<>NEW.owner_id OR (\n        HEX(proof.reviewed_by)=HEX(NEW.owner_id) AND HEX(NEW.actor_id)=HEX(NEW.owner_id)\n        AND EXISTS(SELECT 1 FROM users sa JOIN user_roles sr ON sr.user_id=sa.id\n          WHERE HEX(sa.id)=HEX(NEW.owner_id) AND HEX(sr.user_id)=HEX(sa.id)\n            AND HEX(sa.status)=HEX('active') AND HEX(sr.role)=HEX('super_admin')))) AND proof.reviewed_at IS NOT NULL AND (proof.valid_until IS NULL OR proof.valid_until>NEW.created_at) AND NOT EXISTS(SELECT 1 FROM seller_documents newer WHERE newer.seller_id=proof.seller_id AND newer.kind=proof.kind AND newer.status='verified' AND (newer.uploaded_at>proof.uploaded_at OR newer.uploaded_at=proof.uploaded_at AND newer.id>proof.id)))) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_live_current_source_required'; END IF; END"
       }
+    },
+    {
+      "path": "deployment/babal/mariadb-optional-maker-pan.sql",
+      "sha256": "c9c82cea0a25e108f90e568ac7d1699ee005ffa1c6b9099713e5afd70d339f54",
+      "usage": "owner-applied",
+      "d1": {
+        "path": "drizzle/0182_optional_maker_pan.sql",
+        "sha256": "6c78aef85b9ff412b2e840c634f5c0d3a492ba98d3d0221d939e261ee30320a8"
+      },
+      "requiresWriterPause": true,
+      "requiredTables": {},
+      "requiredChecks": {},
+      "requiredTriggerShapes": {
+        "managed_live_activation_document_pan_certificate": {
+          "timing": "BEFORE",
+          "event": "INSERT",
+          "table": "managed_live_activation_decisions"
+        }
+      },
+      "requiredExactTriggerDefinitions": {
+        "managed_live_activation_document_pan_certificate": "BEGIN\n IF JSON_UNQUOTE(JSON_EXTRACT(NEW.source_json,'$.agreementVersion'))='managed-supplier-maker-2026-10-20-v2'\n AND EXISTS (\n  SELECT 1 FROM JSON_TABLE(NEW.source_json,'$.sources.documents[*]'\n   COLUMNS(kind VARCHAR(64) PATH '$.kind', document_id TEXT PATH '$.id')) AS cited\n  WHERE cited.kind='pan_certificate' AND NOT EXISTS (\n   SELECT 1 FROM seller_documents proof\n   WHERE proof.seller_id=NEW.seller_id AND proof.kind='pan_certificate'\n    AND BINARY proof.id=BINARY cited.document_id AND proof.status='verified'\n    AND proof.reviewed_by IS NOT NULL AND (proof.reviewed_by<>NEW.owner_id OR (\n     HEX(proof.reviewed_by)=HEX(NEW.owner_id) AND HEX(NEW.actor_id)=HEX(NEW.owner_id)\n     AND EXISTS(SELECT 1 FROM users sa JOIN user_roles sr ON sr.user_id=sa.id\n      WHERE HEX(sa.id)=HEX(NEW.owner_id) AND HEX(sr.user_id)=HEX(sa.id)\n       AND HEX(sa.status)=HEX('active') AND HEX(sr.role)=HEX('super_admin'))))\n    AND proof.reviewed_at IS NOT NULL AND (proof.valid_until IS NULL OR proof.valid_until>NEW.created_at)\n    AND NOT EXISTS (SELECT 1 FROM seller_documents newer WHERE newer.seller_id=proof.seller_id\n     AND newer.kind=proof.kind AND newer.status='verified'\n     AND (newer.uploaded_at>proof.uploaded_at OR (newer.uploaded_at=proof.uploaded_at AND newer.id>proof.id)))\n  )\n ) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_live_current_source_required'; END IF;\nEND"
+      }
     }
   ],
   "requiredTables": {

@@ -16,6 +16,7 @@ function applyCurrentReviews(sqlite: DatabaseSync) {
   const directory = new URL('../drizzle/', import.meta.url);
   if (readdirSync(directory).includes('0181_single_super_admin_reviews.sql')) {
     sqlite.exec(readFileSync(new URL('0181_single_super_admin_reviews.sql', directory), 'utf8'));
+    sqlite.exec(readFileSync(new URL('0182_optional_maker_pan.sql', directory), 'utf8'));
   }
 }
 
@@ -219,6 +220,8 @@ void test('the preview accepts the old and complete new approval guards and reje
     if (readdirSync(directory).includes('0181_single_super_admin_reviews.sql')) {
       assert.equal(inspectCurrentRuntimeSchema(sqlite).ready, false);
       sqlite.exec(readFileSync(new URL('0181_single_super_admin_reviews.sql', directory), 'utf8'));
+      assert.deepEqual(inspectCurrentRuntimeSchema(sqlite).changed, ['trigger:managed_live_activation_document_pan_certificate']);
+      sqlite.exec(readFileSync(new URL('0182_optional_maker_pan.sql', directory), 'utf8'));
     }
     assert.equal(inspectCurrentRuntimeSchema(sqlite).ready, true);
     sqlite.exec('DROP TRIGGER ' + name);

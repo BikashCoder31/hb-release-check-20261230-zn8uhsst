@@ -21,6 +21,7 @@ const ownerCompanions = [
   '0179_company_sale_permits',
   '0180_company_sale_replacement',
   '0181_single_super_admin_reviews',
+  '0182_optional_maker_pan',
 ];
 
 // SQL assets stay caller-owned so each test can select or mutate its fixture.

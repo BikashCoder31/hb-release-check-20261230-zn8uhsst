@@ -25,9 +25,17 @@ void test('production schema check is current and has only one metadata query', 
     const expected: [migration: string, kind: string, table: string, name: string, definition: string][] =
       JSON.parse(Buffer.from(inventory, 'hex').toString('utf8'));
     assert.deepEqual([...new Set(expected.map(([migration]) => migration).filter(Boolean))],
-      ['0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0177', '0178', '0179', '0180', '0181']);
+      ['0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0177', '0178', '0179', '0180', '0181', '0182']);
     const reviews = expected.filter(([migration,kind]) => migration === '0181' && kind === 'trigger-exact');
     assert.equal(reviews.length,43);
+    const pan = expected.filter(([migration]) => migration === '0182');
+    assert.equal(pan.length, 1);
+    assert.deepEqual(pan[0].slice(1, 4), ['trigger-exact', 'managed_live_activation_decisions', 'managed_live_activation_document_pan_certificate']);
+    assert.match(pan[0][4], /^[a-f0-9]{64}$/);
+    const previousPan = reviews.find(row => row[3] === pan[0][3])!;
+    assert.notEqual(previousPan[4], pan[0][4]);
+    assert.equal((previousPan as unknown[])[10], pan[0][4]);
+    assert.equal((pan[0] as unknown[])[10], null);
     assert.ok(reviews.every(row=>/^[a-f0-9]{64}$/.test(row[4])));
     const prior = expected.filter(([migration,kind]) => (migration === '0174' || migration === '0177') && kind === 'trigger-exact')
       .filter(row=>reviews.some(updated=>updated[3]===row[3]));
