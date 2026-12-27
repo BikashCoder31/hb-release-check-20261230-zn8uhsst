@@ -19,7 +19,7 @@ void test('release manifest records actual guarded trigger names for native read
    const target=join(root,'deployment/babal',path);
    await mkdir(dirname(target),{recursive:true});await writeFile(target,'');
   }
-  for(const file of ['mariadb-customer-service-fee-waivers.sql','mariadb-company-sale-replacement.sql']){
+  for(const file of ['mariadb-customer-service-fee-waivers.sql','mariadb-company-sale-replacement.sql','mariadb-optional-maker-id-document.sql']){
    await writeFile(join(root,'deployment/babal',file),await readFile(new URL('../deployment/babal/'+file,import.meta.url)));
   }
   await writeFile(join(root,'deployment/babal/mariadb-schema.sql'),

@@ -87,6 +87,7 @@ async function fixture(){
  // Preparation checks for unlinked legacy requests and retained review evidence.
  const legacyProtectedSources=[
   ['0000_clear_lizard.sql','`seller_documents`'],
+  ['0068_managed_maker_identity.sql','managed_maker_application_details'],
   ['0077_seller_registration_intakes.sql','seller_registration_intakes'],
   ['0078_seller_document_change_requests.sql','seller_document_change_requests'],
   ['0083_protected_change_holds.sql','seller_protected_change_cases'],
