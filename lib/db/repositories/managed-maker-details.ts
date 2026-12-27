@@ -34,6 +34,7 @@ export async function buildManagedMakerDetailStatements(
     actorId: string;
     identityDocumentId: string;
     identity: ManagedMakerIdentity;
+    reuseAcceptance?: string;
     now: number;
   },
 ) {
@@ -83,6 +84,22 @@ export async function buildManagedMakerDetailStatements(
         .prepare('DELETE FROM operation_transaction_guards WHERE id=?')
         .bind(guardId),
     );
+  }
+  if (options.reuseAcceptance) {
+    const guardId = crypto.randomUUID();
+    return [
+      ...guards,
+      database.prepare(`INSERT INTO managed_maker_application_details
+        (id,seller_id,government_id_type,government_id_description,personal_pan,identity_document_id,
+         agreement_version,agreement_accepted_at,agreement_accepted_by,agreement_snapshot_json,created_at,agreement_language,agreement_form_version_id)
+        SELECT ?,seller_id,?,?,?,?,agreement_version,agreement_accepted_at,agreement_accepted_by,
+          agreement_snapshot_json,?,agreement_language,agreement_form_version_id
+        FROM managed_maker_application_details WHERE id=? AND seller_id=? AND agreement_accepted_by=? AND agreement_version=?`)
+        .bind(crypto.randomUUID(),identity.governmentIdType,identity.governmentIdDescription,identity.personalPan || null,
+          options.identityDocumentId,options.now,options.reuseAcceptance,options.sellerId,options.actorId,identity.managedAgreementVersion),
+      database.prepare('INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN changes()=1 THEN 1 ELSE 0 END').bind(guardId),
+      database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(guardId),
+    ];
   }
   return [
     ...guards,

@@ -18,7 +18,7 @@ import { sellerDocumentsForApplication, validateSellerDocument, type SellerAppli
 import { CommissionRateUnavailableError } from '@/lib/db/repositories/business-settings';
 import { getRegisteredSellerTerms } from '@/lib/db/repositories/marketplace-settings';
 import { getManagedMakerApplicationTerms } from '@/lib/db/repositories/managed-maker-details';
-import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '@/lib/sellers/managed-identity';
+import { MANAGED_SUPPLIER_AGREEMENT_VERSION, managedGovernmentIdIssue } from '@/lib/sellers/managed-identity';
 import { validateSellerDocumentContent } from '@/lib/documents/document-content';
 import {
   hasVerifiedRegistrationEmail, normalizeSellerRegistrationEmail, savedSellerRegistrationEmail,
@@ -110,6 +110,10 @@ async function save(request: Request, update: boolean) {
     }
     const issue=registrationAddressIssue(key=>answers[key]?.[0]??'');
     if(issue)return reply({error:issue.message,field:issue.field},400);
+    if (input.participationRoute === 'managed_maker') {
+      const identityIssue = managedGovernmentIdIssue(answers.governmentIdType?.[0], answers.governmentIdDescription?.[0]);
+      if (identityIssue) return reply({ error: identityIssue.message, field: identityIssue.field }, 400);
+    }
     const config = await resolvePublishedForm(db, 'seller.application');
     const submitted = configuredMultipartAnswers(form, config);
     const validated = await validateSellerFormSubmission(db, 'seller.application', submitted.version, submitted.customAnswers, undefined,
@@ -121,11 +125,16 @@ async function save(request: Request, update: boolean) {
     const uploads: { field: string; kind: SellerApplicationDocument['kind']; file: File }[] = [];
     for (const [field, kind] of Object.entries(registrationFileKinds)) {
       const file = form.get(field);
-      if (!(file instanceof File) || !file.size) continue;
+      if (!(file instanceof File) || (!file.size && !file.name)) continue;
       if (!definitions.some(definition => definition.field === field)) return reply({ error: 'Choose the document fields for your selected registration route.' }, 400);
       const error = validateSellerDocument(file) ?? await validateSellerDocumentContent(file);
-      if (error) return reply({ error: `${field}: ${error}` }, 400);
+      if (error) return reply({ error: `${field}: ${error}`, field }, 400);
       uploads.push({ field, kind, file });
+    }
+    if (input.participationRoute === 'managed_maker' &&
+        documents.representativeIdentity?.kind !== 'representative_identity' &&
+        !uploads.some(upload => upload.kind === 'representative_identity')) {
+      return reply({ error: 'Upload a clear photo or PDF of your government ID.', field: 'representativeIdentity' }, 400);
     }
     for (const { field, kind, file } of uploads) {
       const id = crypto.randomUUID(), objectKey = `private/seller-documents/${sellerId}/${id}`;

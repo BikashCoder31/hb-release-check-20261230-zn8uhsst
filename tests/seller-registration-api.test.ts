@@ -6,13 +6,17 @@ import { getRegisteredSellerTerms } from '../lib/db/repositories/marketplace-set
 import { startSellerRegistration } from '../lib/db/repositories/seller-commercial-access';
 import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../lib/sellers/managed-identity';
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
+import { addGovernmentId } from './helpers/managed-identity-fixture';
+import { passivePdfFixture } from './helpers/passive-pdf';
+import { verifySellerDocument } from '../lib/sellers/document-review';
 
 declare global {
   var registrationTestDb: D1Database;
+  var registrationTestUploads: string[];
   var registrationTestActor: { userId: string; authSubject: string; email: string };
 }
 registerHooks({resolve(specifier, context, next) {
-  if (specifier === 'cloudflare:workers') return {url:'data:text/javascript,export const env={get DB(){return globalThis.registrationTestDb}}',shortCircuit:true};
+  if (specifier === 'cloudflare:workers') return {url:'data:text/javascript,export const env={get DB(){return globalThis.registrationTestDb},MEDIA:{async put(key){globalThis.registrationTestUploads.push(key)}}}',shortCircuit:true};
   if (specifier === '@/lib/auth/customer') return {url:'data:text/javascript,export class CustomerAuthorizationError extends Error{}; export async function requireExistingCustomerApi(){return globalThis.registrationTestActor}',shortCircuit:true};
   if (specifier === '@/lib/auth/seller-center') return {url:'data:text/javascript,export class SellerCenterAuthorizationError extends Error{}; export async function requireSellerCenterApi(){return globalThis.registrationTestActor}',shortCircuit:true};
   return next(specifier,context);
@@ -31,10 +35,88 @@ function completeAddress(data:FormData) {
     pickupAddress:'Sample Lane, Ward 2',returnAddress:'Sample Lane, Ward 2'}))data.set(key,value);
 }
 
+void test('managed makers must send their government ID and can finish without PAN, then upload it later', async () => {
+  const f = await companyStoreMakerFixture();
+  try {
+    globalThis.registrationTestUploads = [];
+    globalThis.registrationTestDb = f.db;
+    globalThis.registrationTestActor = { userId: 'maker-intake', authSubject: 'maker-intake', email: 'maker-intake@local.hastabazaar.test' };
+    f.sqlite.exec(`INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES('maker-intake','maker-intake','maker-intake@local.hastabazaar.test','Fictional maker','active',1,1);
+      INSERT INTO user_roles(user_id,role,assigned_at) VALUES('maker-intake','customer',1);
+      INSERT INTO account_email_verifications(user_id,email,verified_at) VALUES('maker-intake','maker-intake@local.hastabazaar.test',1);`);
+    await startSellerRegistration(f.db, { userId: 'maker-intake', requestId: 'start-maker-intake', now: Date.now() });
+    const api = await import('../app/api/seller-registrations/route');
+    const data = new FormData();
+    for (const [key, value] of Object.entries({
+      requestId: 'maker-id-only', formVersion: '1', email: globalThis.registrationTestActor.email, hasBusinessTaxRegistration: 'no',
+      legalName: 'Fictional Maker', tradingName: 'Fictional Shop', phone: '9800000002', locality: 'Example Street',
+    })) data.set(key, value);
+    completeAddress(data);
+    await acceptManagedTerms(f.db, data);
+    const submit = (method: 'POST' | 'PUT') => api[method](new Request('http://localhost:3018/api/seller-registrations', {
+      method, headers: { origin: 'http://localhost:3018' }, body: data,
+    }));
+    for (const field of ['governmentIdType', 'governmentIdDescription', 'representativeIdentity']) {
+      addGovernmentId(data);
+      data.delete(field);
+      const blocked = await submit('POST');
+      assert.equal(blocked.status, 400);
+      assert.equal((await blocked.json() as { field: string }).field, field);
+    }
+    addGovernmentId(data);
+    data.set('governmentIdDescription', '    ');
+    assert.equal((await submit('POST')).status, 400);
+    addGovernmentId(data);
+    data.set('personalPan', 'bad-pan');
+    assert.equal((await submit('POST')).status, 400);
+    data.delete('personalPan');
+    data.set('personalPanCertificate', new File(['not a PDF'], 'bad.pdf', {type:'application/pdf'}));
+    assert.equal((await submit('POST')).status, 400);
+    data.delete('personalPanCertificate');
+    assert.equal(globalThis.registrationTestUploads.length, 0);
+    const created = await submit('POST');
+    assert.equal(created.status, 201, await created.clone().text());
+    assert.deepEqual((await created.json() as {missing:string[]}).missing, []);
+    assert.equal(globalThis.registrationTestUploads.length, 1);
+    const original = f.sqlite.prepare(`SELECT details.personal_pan,details.identity_document_id,details.seller_id,
+      details.agreement_accepted_at,details.agreement_snapshot_json
+      FROM managed_maker_application_details details JOIN seller_profiles seller ON seller.id=details.seller_id
+      WHERE seller.user_id='maker-intake'`).get()!;
+    assert.equal(original.personal_pan, null);
+    assert.ok(original.agreement_accepted_at);
+    assert.ok(original.agreement_snapshot_json);
+    await verifySellerDocument(f.db,{sellerId:String(original.seller_id),documentId:String(original.identity_document_id),
+      actorId:'reviewer',reason:'Check this isolated identity before the optional PAN arrives.',now:Date.now()});
+    data.delete('representativeIdentity');
+    const saved = await (await api.GET()).json() as {registration:{version:number}};
+    data.set('revision', String(saved.registration.version));
+    data.set('requestId', 'maker-add-pan');
+    data.set('personalPan', '123456789');
+    data.set('personalPanCertificate', new File([passivePdfFixture('Sample personal PAN')], 'sample-pan.pdf', {type:'application/pdf'}));
+    data.delete('governmentIdDescription');
+    const missing = await submit('PUT');
+    assert.equal(missing.status, 400, await missing.text());
+    data.set('governmentIdDescription', 'SAMPLE-ID-001');
+    const updated = await submit('PUT');
+    assert.equal(updated.status, 200, await updated.clone().text());
+    assert.deepEqual((await updated.json() as {missing:string[]}).missing, []);
+    assert.equal(globalThis.registrationTestUploads.length, 2);
+    const later = f.sqlite.prepare(`SELECT personal_pan,identity_document_id,agreement_accepted_at,agreement_snapshot_json
+      FROM managed_maker_application_details WHERE seller_id=? AND personal_pan IS NOT NULL`).get(original.seller_id)!;
+    assert.equal(later.personal_pan,'123456789');
+    assert.equal(later.identity_document_id,original.identity_document_id);
+    assert.equal(later.agreement_accepted_at, original.agreement_accepted_at);
+    assert.equal(later.agreement_snapshot_json, original.agreement_snapshot_json);
+    assert.equal(f.sqlite.prepare('SELECT status FROM seller_documents WHERE id=?').get(original.identity_document_id)?.status, 'verified');
+    assert.equal(f.sqlite.prepare("SELECT status FROM seller_documents WHERE seller_id=? AND kind='pan_certificate'").get(original.seller_id)?.status, 'pending');
+  } finally { f.dispose(); }
+});
+
 void test('optional registration without editorial publication preserves core identity guards and receipts', async () => {
   const f = await companyStoreMakerFixture();
   try {
     globalThis.registrationTestDb = f.db;
+    globalThis.registrationTestUploads = [];
     globalThis.registrationTestActor = { userId: 'core-applicant', authSubject: 'core-applicant', email: 'core-applicant@local.hastabazaar.test' };
     f.sqlite.exec(`INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES('core-applicant','core-applicant','core-applicant@local.hastabazaar.test','Fictional core applicant','active',1,1);
       INSERT INTO user_roles(user_id,role,assigned_at) VALUES('core-applicant','customer',1);`);
@@ -47,6 +129,7 @@ void test('optional registration without editorial publication preserves core id
     f.sqlite.exec("INSERT INTO account_email_verifications(user_id,email,verified_at) VALUES('core-applicant','core-applicant@local.hastabazaar.test',1)");
     await acceptManagedTerms(f.db, data);
     completeAddress(data);
+    addGovernmentId(data);
     const created = await api.POST(request());
     assert.equal(created.status, 201, await created.text());
     assert.equal((await api.POST(request())).status, 200, 'lost-response retry reuses the same application');
@@ -60,6 +143,7 @@ void test('actual optional registration API accepts blanks, keeps email verifica
   const f=await companyStoreMakerFixture();
   try {
     globalThis.registrationTestDb=f.db; globalThis.registrationTestActor={userId:'api-user',authSubject:'api-user',email:'api@local.hastabazaar.test'};
+    globalThis.registrationTestUploads = [];
     f.sqlite.exec(`INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES ('api-user','api-user','api@local.hastabazaar.test','Fictional API applicant','active',1,1);
       INSERT INTO user_roles(user_id,role,assigned_at) VALUES ('api-user','customer',1);
       INSERT INTO form_config_versions(id,form_id,version,revision,status,config_json,reason,created_by,created_at,updated_by,updated_at,published_by,published_at,last_request_id)
@@ -72,8 +156,10 @@ void test('actual optional registration API accepts blanks, keeps email verifica
     assert.equal((await api.POST(request('POST','https://foreign.test'))).status,403);
     await acceptManagedTerms(f.db, data);
     completeAddress(data);
+    addGovernmentId(data);
     const created=await api.POST(request());const first=await created.json() as {applicationReference:string;missing:string[];error?:string};assert.equal(created.status,201,first.error);assert.ok(first.missing.length);
     const retry=await api.POST(request());assert.equal(retry.status,200);assert.equal((await retry.json() as {applicationReference:string}).applicationReference,first.applicationReference);
+    data.delete('representativeIdentity');
     data.delete('applicationAcknowledgement');
     const saved=await (await api.GET()).json() as {registration:{version:number}};
     data.set('requestId','api-update');data.set('revision',String(saved.registration.version));data.set('phone','123');
@@ -99,6 +185,7 @@ for (const route of ['registered', 'managed'] as const) {
     const f = await companyStoreMakerFixture();
     try {
       globalThis.registrationTestDb = f.db;
+      globalThis.registrationTestUploads = [];
       globalThis.registrationTestActor = { userId: 'applicant', authSubject: 'applicant', email: 'applicant@local.hastabazaar.test' };
       f.sqlite.exec(`INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES('applicant','applicant','applicant@local.hastabazaar.test','Fictional applicant','active',1,1);
         INSERT INTO user_roles(user_id,role,assigned_at) VALUES('applicant','customer',1);
@@ -147,6 +234,7 @@ for (const route of ['registered', 'managed'] as const) {
         completeAddress(data);
       }
       assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM seller_profiles WHERE user_id='applicant'").get()?.n,0);
+      if (!registered) addGovernmentId(data);
       const created = await submit();
       assert.equal(created.status, 201, await created.text());
     } finally { f.dispose(); }

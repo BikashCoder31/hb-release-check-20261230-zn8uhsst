@@ -156,7 +156,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
     if(wizard||!draft.canEdit)return;
     function focusAddress(){
       const id=location.hash.slice(1);
-      if(!/^registration-(documents|agreement|province|district|municipality|pickupAddress|returnAddress)$/.test(id))return;
+      if(!/^registration-(documents|agreement|governmentIdDescription|personalPan|phone|province|district|municipality|pickupAddress|returnAddress)$/.test(id))return;
       const field=document.getElementById(id);
       if(field&&formRef.current?.contains(field)){
         const group = field.closest('details');
@@ -311,6 +311,10 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
   async function advance() {
     if (step >= steps.length - 1 || (step === 0 && !routeChosen) || (wizard && step === contactStep && !contactReady) || !draft.canEdit || draft.status === 'conflict') return;
     if(step===contactStep&&!checkAddress())return;
+    if (!registered && (step === 1 || step === 3)) {
+      const field = formRef.current?.elements.namedItem(step === 1 ? 'governmentIdDescription' : 'representativeIdentity');
+      if (field instanceof HTMLInputElement && !field.reportValidity()) return;
+    }
     if (wizard && (draft.draft || draft.hasUnsaved)) {
       bookmark.current = step + 1;
       draft.changed();
@@ -392,6 +396,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
     : !['registrationAuthority', 'registrationNumber', 'taxRegistrationNumber', 'representativeName'].includes(key));
   function field([name, label, maximum]: typeof registrationFields[number]) {
     const locked = lockedFields.includes(name);
+    const governmentId = name === 'governmentIdDescription';
     if (name === 'district' && !locked) {
       const options: readonly string[] = currentProvince ? DISTRICTS_BY_PROVINCE[currentProvince] : [];
       const normalized = normalizeDistrict(district);
@@ -421,19 +426,26 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
       <div className="min-w-0 space-y-1" key={name}>
       <label key={name} className="grid min-w-0 gap-1.5 text-sm font-medium">
         {name === 'governmentIdDescription' && identityType !== 'citizenship'
-          ? `Recorded ${identityType ? identityType.replaceAll('_', ' ') : 'identity'} number` : label}
+          ? <span>Recorded {identityType ? identityType.replaceAll('_', ' ') : 'identity'} number</span> : label}
+        {name === 'personalPan' ? ' (optional)' : governmentId && !locked ? ' (required)' : ''}
         {locked ? ' — verified, read-only' : ''}
-        <Input {...(name==='municipality'||name==='district'?addressProps(name):{})} name={name} className={fieldStyle} defaultValue={value(name)} maxLength={name === 'ward' ? undefined : maximum}
+        <Input {...(name==='municipality'||name==='district'?addressProps(name):{})}
+          {...(governmentId || name==='personalPan' ? {id: addressId(name), 'aria-describedby': addressId(name)+'-help'} : {})}
+          name={name} className={fieldStyle} defaultValue={value(name)} maxLength={governmentId ? 200 : name === 'ward' ? undefined : maximum}
+          {...(governmentId ? { required: !locked, minLength: identityType === 'other_government_id' ? 3 : undefined } : {})}
           readOnly={locked} type={name === 'ward' ? 'number' : 'text'}
           inputMode={['ward', 'personalPan', 'taxRegistrationNumber'].includes(name) ? 'numeric' : undefined}
           min={name === 'ward' ? 1 : undefined} max={name === 'ward' ? 99 : undefined} step={name === 'ward' ? 1 : undefined}
-          pattern={['personalPan', 'taxRegistrationNumber'].includes(name) ? '[0-9]{9}' : undefined} />
+          pattern={governmentId ? '.*\\S.*' : ['personalPan', 'taxRegistrationNumber'].includes(name) ? '[0-9]{9}' : undefined} />
         {addressErrorText(name)}
       </label>
-        {wizard && <div className="text-sm text-muted-foreground">
-        {name==='governmentIdDescription' && <span className="font-normal">We check this number against your ID to confirm who owns the shop.</span>}
-        {(name==='personalPan'||name==='taxRegistrationNumber') && <span className="font-normal">We use this number to check your tax records. Enter the 9 digits on your PAN card.</span>}
-        </div>}
+        {governmentId && <p id={addressId(name)+'-help'} className="text-sm text-muted-foreground">
+          {locked ? 'To correct your ID, request a change below.' : 'Enter the number on the government ID you upload. We use it to check who owns the shop.'}
+        </p>}
+        {name==='personalPan' && <p id={addressId(name)+'-help'} className="text-sm text-muted-foreground">
+          {locked ? 'To add or change a PAN number linked to verified details, request a change below.' : 'You can add your 9-digit personal PAN later. You can sell without it.'}
+        </p>}
+        {wizard && name==='taxRegistrationNumber' && <p className="text-sm text-muted-foreground">We use this number to check your tax records. Enter the 9 digits on your PAN card.</p>}
       </div>
     );
   }
@@ -597,7 +609,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                       setIdentityType('citizenship');
                       draft.changed();
                     }}>Use citizenship number instead</Button> : null}
-                  </div> : <p className="text-sm text-[#465573]">Add your citizenship number now or later.</p>}
+                  </div> : null}
                 </>}
               </div>
             </section>
@@ -629,8 +641,8 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                       {sellerPhoneCountries.map(country => <NativeSelectOption key={country.code} value={country.code}>{country.name} (+{country.dial})</NativeSelectOption>)}
                     </NativeSelect>
                   </label>
-                  <label htmlFor={controlId + 'phone'} className="grid min-w-0 gap-1.5 text-sm font-medium">Contact phone
-                    <Input id={controlId + 'phone'} name="phone" type="tel" className={fieldStyle} defaultValue={value('phone')}
+                  <label htmlFor={addressId('phone')} className="grid min-w-0 gap-1.5 text-sm font-medium">Contact phone
+                    <Input id={addressId('phone')} name="phone" type="tel" className={fieldStyle} defaultValue={value('phone')}
                       maxLength={phoneConstraints.maxLength} inputMode="numeric" pattern={phoneConstraints.pattern} placeholder={phoneConstraints.guidance} />
                     <span className="font-normal text-[#665B4D]">{wizard ? 'No phone code needed.' : 'Phone OTP verification is not required.'}</span>
                   </label>
@@ -687,16 +699,16 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
             <SavedAnswers grouped={grouped} title={steps[3][2]}>
             <section id="registration-documents" tabIndex={-1} className={panel + ' scroll-mt-40'} hidden={wizard && step !== 3} data-registration-step="3">
               {panelHeading(3)}
-              <p className="mb-5 text-sm leading-relaxed text-[#465573]">Add the files you have now. PDF, JPG or PNG files can be up to {maximumDocumentBytes / (1024 * 1024)} MB each. Your files stay private.</p>
+              <p className="mb-5 text-sm leading-relaxed text-[#465573]">{registered ? 'Add the files you have now.' : 'Upload your government ID before you submit. You can add your personal PAN certificate later.'} PDF, JPG or PNG files can be up to {maximumDocumentBytes / (1024 * 1024)} MB each. Your files stay private.</p>
               <fieldset className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
-                <legend className="sr-only">Verification documents — add now or later</legend>
+                <legend className="sr-only">Verification documents</legend>
                 {documentFields.map(document => {
                   const saved = draft.draft?.files[document.field]?.name ?? initial?.documents[document.field]?.name;
                   const locked = lockedDocumentKinds.includes(document.kind);
                   return (
                     <div key={document.field} className="min-w-0 text-sm">
-                      <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 font-medium">{document.label}
-                        <Input name={document.field} type="file" className={fieldStyle + ' min-w-0 max-w-full py-1.5 file:h-8'} accept="application/pdf,image/jpeg,image/png" disabled={locked} />
+                      <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 font-medium">{document.label}{!registered && document.field==='representativeIdentity' ? ' (required)' : ''}
+                        <Input name={document.field} type="file" required={!registered && document.field==='representativeIdentity' && !saved && !locked} className={fieldStyle + ' min-w-0 max-w-full py-1.5 file:h-8'} accept="application/pdf,image/jpeg,image/png" disabled={locked} />
                       </label>
                       {saved ? <p className="mt-1.5 break-words text-[#465573]">Saved: {saved}. {locked ? 'Verified evidence is locked. Use its change request below.' : 'Choose a file to replace it.'}</p> : null}
                       {draft.draft?.files[document.field] ? <Button type="button" className="mt-1 min-h-11" variant={workspace ? 'workspace-destructive' : 'ghost'}
@@ -790,7 +802,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
         {wizard && step===steps.length-1 ? <aside className={panel + ' space-y-4 text-sm lg:col-start-2'}>
           <div>
             <h2 className="font-semibold">Before you submit</h2>
-            <p className="mt-2 leading-relaxed text-[#465573]">Choose how to sell, verify your email, complete your pickup and return addresses, and review the agreements. Map pins are optional. You can save a draft at any step.</p>
+            <p className="mt-2 leading-relaxed text-[#465573]">Choose how to sell, verify your email, complete your pickup and return addresses, and review the agreements. {!registered && 'Enter your government ID number and upload your ID. '} Map pins are optional. You can save a draft at any step.</p>
           </div>
           <div className="border-t border-[#E4DACA] pt-4">
             <h2 className="font-semibold">After you submit</h2>

@@ -1,5 +1,6 @@
 import { validWard, wardNumberError } from '@/lib/checkout/nepal-address';
 import { parseManagedMakerIdentity, type ManagedMakerIdentity } from './managed-identity';
+import { parseSellerPhone } from './contact-phone';
 import { SELLER_AGREEMENT_VERSION } from '@/lib/content/legal-policies';
 import type { SellerOnboarding } from './onboarding';
 import {
@@ -29,7 +30,7 @@ export function sellerDocumentsForApplication(input: {
     const managed = input.participationRoute === 'managed_maker';
     return [
       ...(!managed ? [{ field: 'businessRegistration', kind: 'business_registration' as const, label: 'Business registration certificate (including sole proprietors)', required: true }] : []),
-      { field: managed ? 'personalPanCertificate' : 'panCertificate', kind: 'pan_certificate' as const, label: managed ? 'Personal PAN certificate' : 'Business PAN certificate', required: true },
+      { field: managed ? 'personalPanCertificate' : 'panCertificate', kind: 'pan_certificate' as const, label: managed ? 'Personal PAN certificate (optional)' : 'Business PAN certificate', required: !managed },
       ...(!managed && input.taxMode !== 'PAN' ? [{ field: 'vatCertificate', kind: 'vat_certificate' as const, label: 'VAT certificate', required: true }] : []),
       { field: 'representativeIdentity', kind: 'representative_identity' as const, label: managed ? 'Government-issued identity document' : 'Authorised representative identity document', required: true },
       ...(!input.onboarding.bankDetailsDeferred ? [{ field: 'bankVerification', kind: 'bank_verification' as const, label: 'Bank evidence showing beneficiary, bank and account number', required: true }] : []),
@@ -160,7 +161,7 @@ function textField(formData: FormData, name: string): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-export function parseSellerApplication(formData: FormData, options: { deferDashboardFields?: boolean } = {}): {
+export function parseSellerApplication(formData: FormData, options: { deferDashboardFields?: boolean; currentContact?: boolean } = {}): {
   input?: SellerApplicationInput;
   errors: readonly string[];
 } {
@@ -268,7 +269,6 @@ export function parseSellerApplication(formData: FormData, options: { deferDashb
 
     ['representativeName', 'Representative name'],
     ['email', 'Email'],
-    ['phone', 'Phone'],
     ['province', 'Province'],
     ['district', 'District'],
     ['municipality', 'Municipality'],
@@ -323,7 +323,15 @@ export function parseSellerApplication(formData: FormData, options: { deferDashb
     errors.push('Enter a valid email address.');
   }
 
-  if (!/^\+?\d{7,15}$/.test(phone)) {
+  if (options.currentContact) {
+    try {
+      const contact = parseSellerPhone(formData.get('phone'), formData.get('phoneCountry') ?? 'NP');
+      input.phone = contact.phone;
+      input.phoneCountry = contact.country;
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Enter a valid contact phone.');
+    }
+  } else if (!/^\+?\d{7,15}$/.test(phone)) {
     errors.push(
       'Enter a valid phone number including the country code when needed.',
     );

@@ -293,7 +293,7 @@ export function SellerApplicationForm({
               Registered businesses, including sole proprietors, must provide registration and business PAN. Personal PAN alone does not qualify.
               {registrationAnswer === 'yes'
                 ? 'Registered Seller: provide only the registration evidence that applies to the selected status.'
-                : 'To sell through Hastabazaar, provide your personal PAN, PAN certificate and government ID. We review your registration and tax details before enabling orders. You can add your bank account later for payouts.'}
+                : 'To sell through Hastabazaar, enter your government ID number and upload your ID. You can add your personal PAN, PAN certificate and bank account later.'}
             </FieldDescription>
           </Field>
           {registrationAnswer === 'yes' ? (
@@ -607,7 +607,7 @@ export function SellerApplicationForm({
 
       <SellerOnboardingFields />
       <p className="text-sm"><a href="/account/profile" target="_blank" rel="noreferrer" className="underline">Verify your account email and phone</a> before submitting. Return here and use the same verified phone.</p>
-      {registrationAnswer === 'no' ? <ManagedMakerIdentityFields requirePersonalPan/> : null}
+      {registrationAnswer === 'no' ? <ManagedMakerIdentityFields /> : null}
       {registrationAnswer === 'no' && managedTerms ? <ManagedMakerAgreementFields terms={managedTerms}/> : null}
       {registrationAnswer === 'yes' && registeredTerms ? <input type="hidden" name="sellerAgreementContext" value={registeredTerms.context} /> : null}
       {registrationAnswer === 'yes' && registeredTerms ? (

@@ -85,8 +85,7 @@ void test('partial registration can be completed from the dashboard; missing con
     const latest = (await getSellerApplicationForReview(f.db,base.sellerId,'reviewer'))!;
     const after = await readSellerApplicationSubmission(f.db,latest,'reviewer',f.now+1);
     assert.equal(after.version,2);
-    assert.equal(after.missing.length,2);
-    assert.ok(after.missing.every(note=>note.includes('awaiting review')));
+    assert.deepEqual(after.missing, ['Government-issued identity document is awaiting review.']);
     assert.equal(after.tradingName,'Fictional Crafts');
     assert.equal(after.email,base.email);
     assert.equal(after.governmentId,'12345678');

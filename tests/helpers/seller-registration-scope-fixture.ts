@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import {companyStoreMakerFixture} from './company-store-maker-fixture';
 import {seedCheckoutBuyer} from './checkout-contact';
 import {startSellerRegistration} from '../../lib/db/repositories/seller-commercial-access';
+import {readOptionalRegistration} from '../../lib/sellers/registration-intake';
+import {saveRegistration} from '../../lib/sellers/registration-store';
+import {validateSellerFormSubmission} from '../../lib/forms/submission';
+import {passivePdfFixture} from './passive-pdf';
 
 export type RegistrationScopeResponse={registration:{version:number;answers:Record<string,string[]>;editable:boolean;lockedFields?:string[];lockedDocumentKinds?:string[]}};
 
@@ -27,8 +31,18 @@ export async function sellerRegistrationScopeFixture(){
   const api=await import('../../app/api/seller-registrations/route');
   const terms=await getManagedMakerApplicationTerms(f.db,Date.now(),MANAGED_SUPPLIER_AGREEMENT_VERSION);
   for(const[actor,type,reference]of [['registration-a','passport','PRIVATE-ORIGINAL-PASSPORT-A'],['registration-b','national_id','PRIVATE-ORIGINAL-NATIONAL-ID-B']]as const){
-   select(actor);const data=new FormData();for(const[k,v]of Object.entries({email:globalThis.registrationScopeIdentity!.email,requestId:crypto.randomUUID(),formVersion:'1',hasBusinessTaxRegistration:'no',legalName:'Fictional '+actor,governmentIdType:type,governmentIdDescription:reference,managedAgreementAccepted:'yes',managedAgreementContext:terms.context,managedAgreementVersion:terms.version,applicationAcknowledgement:'yes'}))data.set(k,v);
+   select(actor);const data=new FormData(),requestId=crypto.randomUUID();for(const[k,v]of Object.entries({email:globalThis.registrationScopeIdentity!.email,requestId,formVersion:'1',hasBusinessTaxRegistration:'no',legalName:'Fictional '+actor,governmentIdType:type,governmentIdDescription:reference,managedAgreementAccepted:'yes',managedAgreementContext:terms.context,managedAgreementVersion:terms.version,applicationAcknowledgement:'yes'}))data.set(k,v);
    for (const [key, value] of Object.entries(registrationAddressFixture)) data.set(key, value);
+   if (actor === 'registration-a') {
+    // This retained application predates the required ID upload. The owner can still finish it.
+    const form = await validateSellerFormSubmission(f.db, 'seller.application', 1, [], undefined, {}, { optionalRegistration:true });
+    const email = globalThis.registrationScopeIdentity!.email;
+    await saveRegistration(f.db, {userId:actor, sellerId:crypto.randomUUID(), email, verificationEmail:email,
+      previous:null, answers:readOptionalRegistration(data), documents:{}, newDocuments:[], form,
+      requestId, digest:'retained-a', now:Date.now()});
+    continue;
+   }
+   data.set('representativeIdentity',new File([passivePdfFixture('Sample government ID')],'synthetic-original-identity.pdf',{type:'application/pdf'}));
    const response=await api.POST(new Request(registrationScopeOrigin+'/api/seller-registrations',{method:'POST',headers:{origin:registrationScopeOrigin},body:data}));assert.equal(response.status,201,await response.text());
   }
   select('registration-a');return{...f,bucket,objects,select,api};

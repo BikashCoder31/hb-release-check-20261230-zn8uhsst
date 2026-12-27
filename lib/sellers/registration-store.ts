@@ -4,6 +4,8 @@ import { prepareSellerCommissionAcceptance, getRegisteredSellerTerms, type Regis
 import { buildManagedMakerDetailStatements, getManagedMakerApplicationTerms } from '@/lib/db/repositories/managed-maker-details';
 import { createSellerApplicationReference, sellerDocumentsForApplication, type SellerApplicationDocument } from './application';
 import { optionalRegistrationInput, completeRegistrationInput } from './registration-intake';
+import { getAcceptedManagedTerms } from '../managed-commerce/accepted-terms';
+import { acceptedRegistrationTerms } from './registration-consent';
 import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from './managed-identity';
 import { SELLER_AGREEMENT_VERSION } from '@/lib/content/legal-policies';
 import { type DraftAnswers } from './draft-contract';
@@ -163,10 +165,20 @@ export async function saveRegistration(db: D1Database, options: { userId: string
   for (const [purpose, address] of [['pickup', input.onboarding!.pickupAddress], ['returns', input.onboarding!.returnAddress]] as const)
     statements.push(db.prepare('UPDATE seller_operational_addresses SET locality=?,updated_at=? WHERE seller_id=? AND purpose=?').bind(address, now, sellerId, purpose));
   if (acceptance) statements.push(...acceptance.statements);
-  const changedManagedDetails = !previous.ready || changedEvidence.some(kind => ['representative_identity','pan_certificate'].includes(kind))
-    || previous.answers.managedAgreementContext?.[0] !== answers.managedAgreementContext?.[0];
-  if (readiness.ready && input.managedIdentity && changedManagedDetails) statements.push(...await buildManagedMakerDetailStatements(db, { sellerId, actorId: userId,
-    identityDocumentId: documents.representativeIdentity.id, identity: input.managedIdentity, now }));
+  const identity = input.managedIdentity;
+  const sameTerms = identity && acceptedRegistrationTerms(previous.answers, {
+    version: identity.managedAgreementVersion, context: identity.managedAgreementContext,
+  });
+  const changedManagedDetails = !previous.ready || !sameTerms || changedEvidence.includes('representative_identity')
+    || (previous.answers.personalPan?.[0] ?? '') !== (answers.personalPan?.[0] ?? '');
+  if (readiness.ready && identity && changedManagedDetails) {
+    // A new identity record must not turn a later PAN edit into a fresh agreement.
+    const current = previous.ready && sameTerms ? await getAcceptedManagedTerms(db, sellerId, now) : null;
+    if (previous.ready && sameTerms && (!current || current.context !== identity.managedAgreementContext || current.acceptedBy !== userId))
+      throw new RegistrationError('The selling terms have changed. Review the current agreement before updating these details.');
+    statements.push(...await buildManagedMakerDetailStatements(db, { sellerId, actorId: userId,
+      identityDocumentId: documents.representativeIdentity.id, identity, now, reuseAcceptance: current?.detailId }));
+  }
   statements.push(db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,next_json,request_id,created_at)
     VALUES (?,?,'seller.registration.updated','seller',?,'Applicant updated private registration details for Super Admin review',?,?,?)`)
     .bind(crypto.randomUUID(), userId, sellerId, JSON.stringify({ catalogDigest: options.digest, reviewReady: readiness.ready, version: previous.version + 1,

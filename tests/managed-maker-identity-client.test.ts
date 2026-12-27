@@ -10,7 +10,7 @@ import { MANAGED_SUPPLIER_AGREEMENT_VERSION, managedMakerAgreementContext, manag
 const playwrightPath =
   process.env.PLAYWRIGHT_MODULE ??
   'playwright';
-void test('new managed application requires personal PAN while retained correction terms keep separate unchecked acceptance', async () => {
+void test('new managed application requires government ID and accepts an omitted personal PAN while retained correction terms keep separate unchecked acceptance', async () => {
   // Browser plugin not available: use the repository's bundled Playwright fixture workflow.
   const { chromium } = (await import(playwrightPath)) as {
     chromium: {
@@ -116,13 +116,13 @@ void test('new managed application requires personal PAN while retained correcti
     );
     assert.equal(
       await page.locator('[name="personalPan"]').getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page
         .locator('[name="personalPanCertificate"]')
         .getAttribute('required'),
-      '',
+      null,
     );
     assert.equal(
       await page.locator('[name="managedAgreementAccepted"]').isChecked(),
@@ -146,7 +146,7 @@ void test('new managed application requires personal PAN while retained correcti
       await page
         .locator('[name="governmentIdDescription"]')
         .getAttribute('required'),
-      null,
+      '',
     );
     await page.locator('[name="personalPan"]').fill('123');
     assert.equal(

@@ -95,7 +95,7 @@ async function findAcceptedOffer(db:D1Database,sellerId:string,offer:ManagedTerm
     WHERE d.seller_id=? AND document.seller_id=d.seller_id AND document.status<>'rejected'
       AND instr(document.object_key,'private/seller-documents/'||d.seller_id||'/')=1
       AND d.agreement_accepted_by=seller.user_id AND d.agreement_accepted_at<=?
-    ORDER BY d.agreement_accepted_at DESC,d.id DESC`).bind(sellerId, now).all<{
+    ORDER BY d.agreement_accepted_at DESC,d.created_at DESC,d.id DESC`).bind(sellerId, now).all<{
       id: string; snapshotJson: string; acceptedBy: string; acceptedAt: number; language: string | null; formVersionId: string | null;
     }>();
   for (const row of rows.results) {

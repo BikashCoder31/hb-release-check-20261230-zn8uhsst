@@ -20,6 +20,16 @@ export type ManagedMakerIdentity = Readonly<{
   managedAgreementContext: string;
   managedAgreementVersion: typeof MANAGED_MAKER_AGREEMENT_VERSION | typeof MANAGED_SUPPLIER_AGREEMENT_VERSION;
 }>;
+export function managedGovernmentIdIssue(type: unknown, number: unknown) {
+  if (!governmentIdTypes.includes(type as ManagedMakerIdentity['governmentIdType']))
+    return { field: 'governmentIdType', message: 'Choose a government-issued identity document type.' } as const;
+  const value = typeof number === 'string' ? number.trim() : '';
+  if (type === 'other_government_id' && (value.length < 3 || value.length > 200))
+    return { field: 'governmentIdDescription', message: 'Enter the government ID number and issuing authority (3–200 characters).' } as const;
+  if (!value || value.length > 200)
+    return { field: 'governmentIdDescription', message: 'Enter the number shown on your government ID (up to 200 characters).' } as const;
+}
+
 export function validateManagedMakerIdentity(
   value: unknown,
 ): ManagedMakerIdentity {
@@ -28,23 +38,15 @@ export function validateManagedMakerIdentity(
       'Government identity and explicit Managed Maker agreement acceptance are required.',
     );
   const data = value as Record<string, unknown>;
-  if (
-    !governmentIdTypes.includes(
-      data.governmentIdType as ManagedMakerIdentity['governmentIdType'],
-    )
-  )
-    throw new Error('Choose a government-issued identity document type.');
   const description =
     typeof data.governmentIdDescription === 'string'
       ? data.governmentIdDescription.trim()
       : '';
-  if (
-    description.length > 200 ||
-    (data.governmentIdType === 'other_government_id' && description.length < 3)
-  )
-    throw new Error(
-      'Describe the government document and its issuing authority (3–200 characters).',
-    );
+  const issue = managedGovernmentIdIssue(data.governmentIdType, description);
+  // Retained v1 agreements allowed a typed ID without a separate number.
+  const legacyOmission = data.managedAgreementVersion === MANAGED_MAKER_AGREEMENT_VERSION &&
+    !description && data.governmentIdType !== 'other_government_id';
+  if (issue && !(legacyOmission && issue.field === 'governmentIdDescription')) throw new Error(issue.message);
   if (data.personalPan !== undefined && typeof data.personalPan !== 'string')
     throw new Error('Personal PAN must be a 9-digit string when supplied.');
   const personalPan =

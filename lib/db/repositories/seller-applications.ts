@@ -95,6 +95,8 @@ export async function createSellerApplication(
   if (!partialIntake && input.participationRoute === 'registered_seller' && (input.taxMode === 'NONE' || !input.taxRegistrationNumber)) throw new Error('Registered Seller tax details are required.');
   const definitions=sellerDocumentsForApplication(input);
   if (!partialIntake) for(const definition of definitions.filter(d=>d.required))if(documents.filter(d=>d.kind===definition.kind).length!==1)throw new Error(definition.label+' is required exactly once.');
+  if (documents.filter(document => document.kind === 'pan_certificate').length > 1)
+    throw new Error('Send only one PAN certificate.');
   if(documents.some(d=>!definitions.some(f=>f.kind===d.kind)||!d.objectKey.startsWith('private/seller-documents/'+sellerId+'/')))throw new Error('Unexpected or non-private application document.');
   if (profileMedia.some((media) => !['profile_image', 'maker_video'].includes(media.kind) || !media.objectKey.startsWith(`private/seller-profile/${sellerId}/`))) throw new Error('Unexpected or non-private maker profile media.');
   if(!partialIntake&&input.participationRoute==='registered_seller'&&input.applicantType==='company'&&(!input.registrationAuthority||!input.registrationNumber))throw new Error('Company registration details are required.');
@@ -539,9 +541,9 @@ export async function updateSellerParticipationPublicProfile(
     const bankDeferred = await hasDeferredBankDetails(database, options.sellerId);
     if (Boolean(onboarding?.bankDetailsDeferred) !== bankDeferred) throw new SellerParticipationConflictError('Keep the recorded bank-detail submission policy when correcting an application.');
     const prospective = await managedAgreementVersionForSeller(database,options.sellerId)===MANAGED_SUPPLIER_AGREEMENT_VERSION;
-    if (prospective && (!onboarding || identity.managedAgreementVersion!==MANAGED_SUPPLIER_AGREEMENT_VERSION || !/^\d{9}$/.test(identity.personalPan) ||
-      documents.filter(document=>document.kind==='pan_certificate').length!==1 || !bankDeferred && documents.filter(document=>document.kind==='bank_verification').length!==1))
-      throw new SellerParticipationConflictError('Keep the current supplier contract, personal PAN, certificate and bank evidence when correcting this application.');
+    if (prospective && (!onboarding || identity.managedAgreementVersion!==MANAGED_SUPPLIER_AGREEMENT_VERSION ||
+      !bankDeferred && documents.filter(document=>document.kind==='bank_verification').length!==1))
+      throw new SellerParticipationConflictError('Keep the current supplier agreement and any required bank evidence when correcting this application.');
     if (onboarding) validateSellerOnboarding(onboarding);
     validateManagedMakerIdentity(identity);
     if (documents.filter(document => document.kind === 'representative_identity').length !== 1 ||
@@ -1179,11 +1181,13 @@ export async function reviewSellerApplication(
         AND document.status<>'rejected' ORDER BY d.created_at DESC,d.id DESC LIMIT 1`)
       .bind(options.sellerId, MANAGED_MAKER_AGREEMENT_VERSION, MANAGED_SUPPLIER_AGREEMENT_VERSION).first<{ id: string; agreementVersion:string;personalPan:string|null }>();
     if (!registrationIntake && !evidence) throw new SellerReviewConflictError('Government identity evidence and current accepted Managed Maker agreement are required before approval.');
-    if (evidence?.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION) {
-      const privateEvidence=await database.prepare(`SELECT COUNT(DISTINCT kind) AS count FROM seller_documents WHERE seller_id=? AND status<>'rejected'
-        AND kind IN (${bankDeferred ? "'pan_certificate'" : "'pan_certificate','bank_verification'"}) AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1`).bind(options.sellerId).first<{count:number}>();
-      if (!/^\d{9}$/.test(evidence.personalPan??'') || privateEvidence?.count!==(bankDeferred ? 1 : 2)) throw new SellerReviewConflictError('Current personal PAN and required application evidence need review.');
-    }
+    const needsBankEvidence = evidence?.agreementVersion === MANAGED_SUPPLIER_AGREEMENT_VERSION && !bankDeferred;
+    const bankEvidence = `EXISTS(SELECT 1 FROM seller_documents WHERE seller_id=? AND status<>'rejected'
+      AND kind='bank_verification' AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1)`;
+    if (evidence?.agreementVersion === MANAGED_SUPPLIER_AGREEMENT_VERSION && evidence.personalPan && !/^\d{9}$/.test(evidence.personalPan))
+      throw new SellerReviewConflictError('Check the supplied personal PAN number.');
+    if (needsBankEvidence && !await database.prepare(`SELECT 1 WHERE ${bankEvidence}`).bind(options.sellerId).first())
+      throw new SellerReviewConflictError('The required bank document needs review.');
     const statements: D1PreparedStatement[] = [
       database.prepare(
         `UPDATE seller_participation_profiles SET application_stage = 'approved_for_activation',
@@ -1237,11 +1241,9 @@ export async function reviewSellerApplication(
             AND application_stage='approved_for_activation') THEN 1 ELSE 0 END`)
         .bind(managedGuardId, options.sellerId, requestId, options.sellerId),
       database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(managedGuardId));
-    if (evidence?.agreementVersion===MANAGED_SUPPLIER_AGREEMENT_VERSION) {
+    if (needsBankEvidence) {
       const proofGuard=crypto.randomUUID();
-      statements.push(database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN
-        (SELECT COUNT(DISTINCT kind) FROM seller_documents WHERE seller_id=? AND status<>'rejected'
-          AND kind IN (${bankDeferred ? "'pan_certificate'" : "'pan_certificate','bank_verification'"}) AND instr(object_key,'private/seller-documents/'||seller_id||'/')=1)=${bankDeferred ? 1 : 2} THEN 1 ELSE 0 END`)
+      statements.push(database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN ${bankEvidence} THEN 1 ELSE 0 END`)
         .bind(proofGuard,options.sellerId),database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(proofGuard));
     }
     statements.push(...intakeApprovalGuards);

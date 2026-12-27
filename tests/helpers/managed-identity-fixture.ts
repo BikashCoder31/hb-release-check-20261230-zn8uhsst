@@ -36,6 +36,11 @@ export function managedIdentityDocument(sellerId: string) {
 export function addManagedIdentityUpload(form: FormData) {
   for (const [key, value] of Object.entries(managedIdentityFields()))
     form.set(key, value);
+  addGovernmentId(form);
+}
+export function addGovernmentId(form: FormData) {
+  form.set('governmentIdType', 'citizenship');
+  form.set('governmentIdDescription', 'SAMPLE-ID-001');
   form.set(
     'representativeIdentity',
     new File([passivePdfFixture('SIMULATED-ID')], 'SIMULATED-identity.pdf', {

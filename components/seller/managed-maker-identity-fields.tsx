@@ -43,11 +43,11 @@ export function CompanySellingIdentity({
 }
 export function ManagedMakerIdentityFields({
   includeUploads = false,
-  requirePersonalPan = false,
+  requireBankEvidence = false,
   deferBank = false,
 }: {
   includeUploads?: boolean;
-  requirePersonalPan?: boolean;
+  requireBankEvidence?: boolean;
   deferBank?: boolean;
 }) {
   const [type, setType] = useState('');
@@ -76,29 +76,27 @@ export function ManagedMakerIdentityFields({
       </div>
       <div className="space-y-2">
         <Label htmlFor="governmentIdDescription">
-          Issuing authority / description{' '}
-          {type === 'other_government_id' ? '*' : '(optional)'}
+          {type === 'other_government_id' ? 'Government ID number and issuing authority' : 'Government ID number'} *
         </Label>
         <Input
           id="governmentIdDescription"
           name="governmentIdDescription"
-          required={type === 'other_government_id'}
+          required
           minLength={type === 'other_government_id' ? 3 : undefined}
           maxLength={200}
         />
       </div>
       <div className="space-y-2">
-        <Label htmlFor="personalPan">Personal PAN {requirePersonalPan ? '*' : '(optional)'}</Label>
+        <Label htmlFor="personalPan">Personal PAN (optional)</Label>
         <Input
           id="personalPan"
           name="personalPan"
-          required={requirePersonalPan}
           inputMode="numeric"
           pattern="[0-9]{9}"
           maxLength={9}
         />
         <p className="text-xs text-muted-foreground">
-          Enter your own 9-digit personal PAN. It does not establish business registration or authorise trading under the company PAN.
+          You can add your 9-digit personal PAN later under Documents &amp; agreement.
         </p>
       </div>
       {includeUploads ? (
@@ -117,17 +115,16 @@ export function ManagedMakerIdentityFields({
           </div>
           <div className="space-y-2">
             <Label htmlFor="personalPanCertificate">
-              Personal PAN certificate {requirePersonalPan ? '*' : '(optional)'}
+              Personal PAN certificate (optional)
             </Label>
             <Input
               type="file"
               id="personalPanCertificate"
               name="personalPanCertificate"
-              required={requirePersonalPan}
               accept="application/pdf,image/jpeg,image/png"
             />
           </div>
-          {requirePersonalPan && !deferBank ? <div className="space-y-2"><Label htmlFor="bankVerification">Bank evidence showing beneficiary and account *</Label><Input type="file" id="bankVerification" name="bankVerification" required accept="application/pdf,image/jpeg,image/png"/></div> : null}
+          {requireBankEvidence && !deferBank ? <div className="space-y-2"><Label htmlFor="bankVerification">Bank evidence showing beneficiary and account *</Label><Input type="file" id="bankVerification" name="bankVerification" required accept="application/pdf,image/jpeg,image/png"/></div> : null}
         </>
       ) : null}
       <p className="text-xs text-muted-foreground sm:col-span-2">

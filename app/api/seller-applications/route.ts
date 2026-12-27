@@ -173,7 +173,7 @@ export async function POST(request: Request): Promise<Response> {
 
   for (const definition of sellerDocumentsForApplication(parsed.input)) {
     const value = formData.get(definition.field);
-    if (!(value instanceof File) || value.size === 0) {
+    if (!(value instanceof File) || (value.size === 0 && !value.name)) {
       if (definition.required)
         fileErrors.push(`${definition.label} is required.`);
       continue;

@@ -85,6 +85,7 @@ void test('seller registration requires the selected email and province, and res
     await page.getByRole('radio', { name: 'Sell through Hastabazaar', exact: true }).check();
     await next.click();
     await page.getByRole('heading', { name: 'Your business', exact: true }).waitFor();
+    await page.locator('[name="governmentIdDescription"]').fill('SAMPLE-TEST-ID');
     await next.click();
     await heading.waitFor();
     const province = page.getByLabel('Province', { exact: true });

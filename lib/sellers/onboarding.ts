@@ -1,6 +1,5 @@
 import { parseSellerApplication, type SellerApplicationInput } from './application';
-import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from './managed-identity';
-import { parseSellerPhone } from './contact-phone';
+import { MANAGED_SUPPLIER_AGREEMENT_VERSION, validateManagedMakerIdentity } from './managed-identity';
 
 export const CURRENT_ONBOARDING_VERSION = 'seller-onboarding-2026-10-20-v1';
 export const PENDING_PAYOUT_PREFIX = 'PENDING VERIFICATION:';
@@ -49,7 +48,7 @@ export function parseCurrentSellerApplication(form: FormData): ReturnType<typeof
   const route = form.get('hasBusinessTaxRegistration');
   if (typeof route!=='string' || !['yes', 'no'].includes(route))
     errors.push('Choose Sell through Hastabazaar or Registered business seller.');
-  const parsed = parseSellerApplication(form, { deferDashboardFields: true });
+  const parsed = parseSellerApplication(form, { deferDashboardFields: true, currentContact: true });
   if (parsed.input) {
     parsed.input.businessDescription = ''; parsed.input.productCategories = '';
     parsed.input.craftExperience = []; parsed.input.socialLinks = {};
@@ -57,11 +56,8 @@ export function parseCurrentSellerApplication(form: FormData): ReturnType<typeof
   errors.push(...parsed.errors);
   let onboarding: SellerOnboarding | undefined;
   try {
-    const contact = parseSellerPhone(form.get('phone'), form.get('phoneCountry') ?? 'NP');
-    if (parsed.input) { parsed.input.phone = contact.phone; parsed.input.phoneCountry = contact.country; }
     onboarding = parseSellerOnboardingForm(form, true);
     if (parsed.input?.participationRoute === 'managed_maker') {
-      if (!/^\d{9}$/.test(parsed.input.managedIdentity?.personalPan ?? '')) errors.push('A 9-digit personal PAN is required.');
       if (parsed.input.managedIdentity?.managedAgreementVersion !== MANAGED_SUPPLIER_AGREEMENT_VERSION)
         errors.push('Review and explicitly accept the current Managed Supplier/Maker Agreement.');
     } else if (parsed.input && (!parsed.input.registrationAuthority || !parsed.input.registrationNumber)) {
@@ -80,8 +76,8 @@ export function validateCurrentApplicationEvidence(input: SellerApplicationInput
   if (!input.onboarding) return; // Existing retained applications use their recorded contract.
   validateSellerOnboarding(input.onboarding);
   if (input.participationRoute === 'managed_maker' &&
-    (!/^\d{9}$/.test(input.managedIdentity?.personalPan ?? '') || input.managedIdentity?.managedAgreementVersion !== MANAGED_SUPPLIER_AGREEMENT_VERSION))
-    throw new Error('Current personal PAN and explicitly accepted supplier agreement are required.');
+    validateManagedMakerIdentity(input.managedIdentity).managedAgreementVersion !== MANAGED_SUPPLIER_AGREEMENT_VERSION)
+    throw new Error('Review and explicitly accept the current Managed Supplier/Maker Agreement.');
   if (input.participationRoute === 'registered_seller' &&
     (!input.registrationAuthority || !input.registrationNumber || !/^\d{9}$/.test(input.taxRegistrationNumber)))
     throw new Error('Business registration and business PAN are required, including for sole proprietors.');

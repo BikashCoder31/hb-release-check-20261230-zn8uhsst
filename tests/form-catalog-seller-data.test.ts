@@ -1275,6 +1275,43 @@ void test('origin controls cross real product create, draft and revision boundar
   } finally {sqlite.close();}
 });
 
+void test('current managed application and requested correction both accept government ID without personal PAN', async () => {
+  const { sqlite } = await fixture();
+  try {
+    await signInApplicant(sqlite);
+    seed(sqlite, 'seller.application');
+    seed(sqlite, 'seller.maker-profile');
+    const application = managedApplication(true);
+    application.delete('personalPan');
+    application.delete('personalPanCertificate');
+    application.set('requestId', 'id-only-maker');
+    application.set('formVersion', '1');
+    application.set('custom.workshop_note', 'Fictional maker');
+    const request = (path: string, body: FormData) => new Request('http://localhost:3000/api/seller-applications' + path,
+      {method:'POST', headers:{origin:'http://localhost:3000'}, body});
+    const intake = await import('../app/api/seller-applications/route');
+    const created = await intake.POST(request('', application));
+    assert.equal(created.status, 201, await created.text());
+    const sellerId = sqlite.prepare("SELECT id FROM seller_profiles WHERE user_id='applicant-user'").get()!.id as string;
+    sqlite.prepare("UPDATE seller_profiles SET status='needs_changes' WHERE id=?").run(sellerId);
+    sqlite.prepare("UPDATE seller_participation_profiles SET application_stage='changes_requested' WHERE seller_id=?").run(sellerId);
+    globalThis.sellerCatalogActor = {sellerId, userId:'applicant-user'};
+    const data = new FormData();
+    for (const key of ['governmentIdType','governmentIdDescription','managedAgreementContext','managedAgreementVersion',
+      'managedAgreementAccepted','pickupAddress','returnAddress','formVersion','custom.workshop_note']) data.set(key, application.get(key)!);
+    for (const [key,value] of Object.entries({publicName:'Fictional Studio',publicCity:'Birgunj',expectedVersion:'1',requestId:'id-only-correction'})) data.set(key,value);
+    const correction = await import('../app/api/seller-applications/profile/route');
+    const missingId = await correction.POST(request('/profile', data));
+    assert.equal(missingId.status, 400);
+    assert.match(await missingId.text(), /identity document/i);
+    data.set('representativeIdentity',application.get('representativeIdentity')!);
+    const accepted = await correction.POST(request('/profile', data));
+    assert.equal(accepted.status, 200, await accepted.text());
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM managed_maker_application_details WHERE seller_id=? AND personal_pan IS NULL").get(sellerId)?.n,2);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM seller_documents WHERE seller_id=? AND kind='pan_certificate'").get(sellerId)?.n,0);
+  } finally { sqlite.close(); }
+});
+
 void test('managed correction multipart route requires private ID, current agreement and owned changes-requested state and replays exact lost responses',async()=>{
   const {sqlite,database}=await fixture();
   try {
@@ -1288,7 +1325,7 @@ void test('managed correction multipart route requires private ID, current agree
       return form;
     };
     const send=(body:FormData)=>POST(new Request('http://localhost:3000/api/seller-applications/profile',{method:'POST',headers:{origin:'http://localhost:3000'},body}));
-    for(const missing of ['representativeIdentity','managedAgreementAccepted','managedAgreementContext']){
+    for(const missing of ['representativeIdentity','governmentIdDescription','managedAgreementAccepted','managedAgreementContext']){
       const form=correction(`missing-${missing}`);form.delete(missing);
       assert.equal((await send(form)).status,400);
     }

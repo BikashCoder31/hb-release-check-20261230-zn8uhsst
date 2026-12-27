@@ -5,7 +5,7 @@ export const registrationSteps = [
   ['How you’ll sell', '', 'How do you want to sell?'],
   ['Your business', 'Name, type, PAN', 'Your business'],
   ['Contact & pickup', 'Verify your email', 'Contact & pickup'],
-  ['Documents', 'Optional now', 'Documents'],
+  ['Documents', 'Upload files', 'Documents'],
   ['Agree & submit', '', 'Agree & submit'],
 ] as const;
 export const contactStep = 2;
