@@ -9,13 +9,13 @@ import {planLocalInvoiceSeries,readManagedLiveFinancialReadiness} from './live-b
 import {MANAGED_LIVE_MODEL,ManagedLiveError,liveDigest} from './live-activation-support';
 export interface ManagedLiveBlocker{id:string;detail:string;nextActor:string;href:string;}
 export interface ManagedLiveOrderProof{sellerId:string;activationDecisionId:string;clearanceId:string;financialScopeId:string;issuerModel:'company_commercial_invoice_v1';issuerScopeDigest:string;companyScopeDigest:string;acceptedManagedDetailId:string;sourceDigest:string;beneficiaryReference:string|null;beneficiaryVersionId:string|null;}
-export async function evaluateManagedLiveEligibility(db:D1Database,sellerId:string,now:number){
+export async function evaluateManagedLiveEligibility(db:D1Database,sellerId:string,now:number,productId?:string){
  const scope=await getManagedClearanceScope(db,sellerId,now),clearance=await readCurrentManagedClearance(db,scope,now);
  const [holds,identity,restriction,ownerRole,products,decision,financial]=await Promise.all([
   protectedCapabilityState(db,sellerId),db.prepare(`SELECT ${verifiedIdentitySql('s.id',now)} ready FROM seller_profiles s WHERE s.id=?`).bind(sellerId).first<{ready:number}>(),
   db.prepare("SELECT 1 FROM seller_restrictions WHERE seller_id=? AND (mode='disabled' OR mode='suspended' AND suspended_until>?)").bind(sellerId,now).first(),
   db.prepare(`SELECT 1 WHERE ${makerOwnerPredicate}`).bind(sellerId,scope.ownerId,now).first(),
-  db.prepare("SELECT p.id,p.status FROM products p WHERE p.seller_id=? AND p.status IN('approved','published') AND NOT EXISTS(SELECT 1 FROM product_deletions d WHERE d.product_id=p.id) ORDER BY p.id LIMIT 1").bind(sellerId).first<{id:string;status:string}>(),
+  db.prepare("SELECT p.id,p.status FROM products p WHERE p.seller_id=? AND (? IS NULL OR p.id=?) AND p.status IN('approved','published') AND NOT EXISTS(SELECT 1 FROM product_deletions d WHERE d.product_id=p.id) ORDER BY p.id LIMIT 1").bind(sellerId,productId??null,productId??null).first<{id:string;status:string}>(),
   db.prepare('SELECT id,owner_id ownerId,model,clearance_id clearanceId,material_scope_digest materialScopeDigest,company_scope_digest companyScopeDigest,financial_scope_id financialScopeId,issuer_model issuerModel,issuer_scope_digest issuerScopeDigest,revision,created_at createdAt FROM managed_live_activation_decisions WHERE seller_id=? ORDER BY revision DESC LIMIT 1').bind(sellerId).first<{id:string;ownerId:string;model:string;clearanceId:string;materialScopeDigest:string;companyScopeDigest:string;financialScopeId:string;issuerModel:string;issuerScopeDigest:string;revision:number;createdAt:number}>(),
   readManagedLiveFinancialReadiness(db,{sellerId,companyEntityReference:scope.companyEntityReference,companyScopeDigest:scope.companyScopeDigest,...clearance?{financialScopeId:clearance.financialScopeId}:{}},now),
  ]);

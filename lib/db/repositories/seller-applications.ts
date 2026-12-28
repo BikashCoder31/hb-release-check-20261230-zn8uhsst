@@ -40,6 +40,7 @@ import { validateCurrentApplicationEvidence, pendingPayoutReference, isPendingPa
 import { MANAGED_SUPPLIER_AGREEMENT_VERSION } from '../../sellers/managed-identity';
 import { getManagedMakerAuthority, makerMutationGuards } from '../../managed-commerce/maker-authority';
 import { registrationEmailCheck } from '../../sellers/registration-email';
+import { prepareFirstOpeningConsent } from '../../managed-commerce/first-opening';
 
 type SellerFormLink = { requestId: string; versionId: string; answers: FormAnswerSnapshot; digest?: string };
 
@@ -1074,6 +1075,7 @@ export async function reviewSellerApplication(
     expectedProblemReviews?: readonly string[];
     expectedRegistrationVersion?: number;
     managedIdentityDetailId?: string;
+    firstOpening?: unknown;
     form?: { versionId: string; answers: FormAnswerSnapshot };
   },
 ): Promise<{ from: string; to: string }> {
@@ -1081,6 +1083,9 @@ export async function reviewSellerApplication(
   const approvingRegistered = options.action === 'approve' || approveWithFixes;
   const transition = reviewTransitions[options.action];
   const reviewingNumber = options.action === 'review_maker_number';
+  if (options.firstOpening !== undefined && options.action !== 'approve_for_activation') {
+    throw new SellerReviewConflictError('Shop opening checks belong to an individual maker approval.');
+  }
   if (!transition && options.action !== 'approve_for_activation' && !reviewingNumber)
     throw new SellerReviewConflictError('Choose a supported review action.');
   const replayTransition = reviewingNumber
@@ -1090,6 +1095,9 @@ export async function reviewSellerApplication(
   const authority = await staffMutationGuard(database, options.actorId,
     'seller.application.review', SellerReviewConflictError);
   const opensShops=authority.role==='super_admin'||authority.permissions?.includes('job.shops');
+  if (options.firstOpening !== undefined && authority.role !== 'super_admin') {
+    throw new SellerReviewConflictError('A Super Admin must confirm the shop opening checks.');
+  }
   if(authority.role==='admin'&&authority.permissions?.includes('job.seller_details')&&!opensShops&&!authority.permissions.includes('seller.application.review'))
     throw new SellerReviewConflictError('Ask someone with the Open and stop shops job.');
   const route = await database.prepare('SELECT participation_route AS route FROM seller_participation_profiles WHERE seller_id=?').bind(options.sellerId).first<{ route: string }>();
@@ -1110,6 +1118,7 @@ export async function reviewSellerApplication(
     payoutAccountReference, settlementTermsReference, versionId: options.form.versionId,
     ...(options.expectedRegistrationVersion !== undefined ? { expectedRegistrationVersion: options.expectedRegistrationVersion } : {}),
     ...(options.managedIdentityDetailId ? { managedIdentityDetailId: options.managedIdentityDetailId } : {}),
+    ...(options.firstOpening !== undefined ? { firstOpening: options.firstOpening } : {}),
     ...(options.expectedProblemReviews ? { expectedProblemReviews: [...options.expectedProblemReviews].sort() } : {}),
     answers: options.form.answers }) : null;
   if (options.form) {
@@ -1173,6 +1182,8 @@ export async function reviewSellerApplication(
     }
     registrationIntake = snapshot !== null;
     if (snapshot) {
+      if (options.firstOpening !== undefined && options.expectedRegistrationVersion === undefined)
+        throw new SellerReviewConflictError('Reload the registration before confirming the shop opening checks.');
       if (!opensShops) throw new SellerReviewConflictError('Shop approval is required for this registration.');
       intakeApprovalGuards.push(...(await staffMutationGuard(database,options.actorId,'job.shops',SellerReviewConflictError)).statements);
       const id = crypto.randomUUID();
@@ -1235,6 +1246,10 @@ export async function reviewSellerApplication(
       throw new SellerReviewConflictError('Check the supplied personal PAN number.');
     if (needsBankEvidence && !await database.prepare(`SELECT 1 WHERE ${bankEvidence}`).bind(options.sellerId).first())
       throw new SellerReviewConflictError('The required bank document needs review.');
+    // Keep the reviewed terms in the private decision, separate from the seller-facing note.
+    const opening = options.firstOpening === undefined ? null : await prepareFirstOpeningConsent(
+      database, options.actorId, options.sellerId, options.now, options.firstOpening,
+    );
     const statements: D1PreparedStatement[] = [
       database.prepare(
         `UPDATE seller_participation_profiles SET application_stage = 'approved_for_activation',
@@ -1259,7 +1274,8 @@ export async function reviewSellerApplication(
       ).bind(
         crypto.randomUUID(), options.actorId, options.sellerId, options.reason,
         JSON.stringify({ applicationStage: 'under_review' }),
-        JSON.stringify({ applicationStage: 'approved_for_activation', ...reviewedNumber, ...(catalogDigest ? { catalogDigest } : {}) }),
+        JSON.stringify({ applicationStage: 'approved_for_activation', ...reviewedNumber,
+          ...(opening ? { firstOpening: opening.record } : {}), ...(catalogDigest ? { catalogDigest } : {}) }),
         requestId, options.now,
       ),
       ...(options.form ? [buildFormAnswerInsert(database, { formId: 'staff.seller-review-action',
@@ -1294,7 +1310,7 @@ export async function reviewSellerApplication(
       statements.push(database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN ${bankEvidence} THEN 1 ELSE 0 END`)
         .bind(proofGuard,options.sellerId),database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(proofGuard));
     }
-    statements.push(...intakeApprovalGuards);
+    statements.push(...intakeApprovalGuards, ...(opening?.guards ?? []));
     let results;
     try { results = await database.batch(statements); }
     catch (error) {

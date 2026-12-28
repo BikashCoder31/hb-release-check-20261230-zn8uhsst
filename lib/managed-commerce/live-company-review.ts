@@ -322,6 +322,7 @@ export async function applyCompany(
   ctx: CommandContext,
   sellerId: string,
   input: ApplicationInput,
+  publicationGuards: D1PreparedStatement[] = [],
 ) {
   const command = await managedLiveCommand(
     db,
@@ -396,7 +397,7 @@ export async function applyCompany(
       reason,
     },
     command,
-    { approval, guards: record.guards },
+    { approval, guards: [...record.guards, ...publicationGuards] },
   );
 }
 

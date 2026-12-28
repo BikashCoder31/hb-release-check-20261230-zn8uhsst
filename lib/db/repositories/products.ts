@@ -1,3 +1,4 @@
+import { openAfterPublication } from '../../managed-commerce/open-after-publication';
 import { productReviewTaskInsert, routeNewReviewTask } from '../../workflows/review-tasks';
 import { independentProductStaffSql } from '../../products/party-scope';
 import { maximumProductGiftOccasions } from '../../products/gift-occasion-policy';
@@ -1322,6 +1323,7 @@ export async function reviewProduct(
     omitOriginalPricePaisa?: number;
     form?: { versionId: string; answers: FormAnswerSnapshot };
   },
+  media?: R2Bucket,
 ): Promise<ProductStatus> {
   if (await database.prepare('SELECT 1 FROM product_publication_links WHERE product_id=?').bind(options.productId).first())
     throw new ProductReviewConflictError('Review the complete frozen product candidate in its workspace; legacy moderation cannot publish a different version.');
@@ -1474,6 +1476,9 @@ export async function reviewProduct(
     throw new ProductReviewConflictError(
       'Product changed. Refresh and try again.',
     );
+  }
+  if (media && options.form && options.action === 'publish') {
+    await openAfterPublication(database,media,options,options.productId,null);
   }
   return transition.to;
 }

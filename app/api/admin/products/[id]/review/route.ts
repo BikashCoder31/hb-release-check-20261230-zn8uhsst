@@ -83,6 +83,7 @@ export async function POST(
         omitOriginalPricePaisa: originalPrice,
         form: { versionId: form.versionId, answers: form.answers },
       },
+      (env as unknown as { MEDIA?: R2Bucket }).MEDIA,
     );
     return json({ status, message: 'Product updated.' }, 200);
   } catch (error) {

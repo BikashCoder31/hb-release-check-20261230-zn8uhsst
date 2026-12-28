@@ -17,6 +17,7 @@ import { BodyTooLargeError } from '@/lib/http/bounded-body';
 import { isValidatedFormVersionStale, validateSellerFormSubmission } from '@/lib/forms/submission';
 import { FormRuntimeError } from '@/lib/forms/runtime';
 import { FormValidationError } from '@/lib/forms/validation';
+import { ManagedLiveError } from '@/lib/managed-commerce/live-activation-support';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,6 +61,7 @@ export async function POST(
       expectedProblemReviews?: unknown;
       expectedRegistrationVersion?: unknown;
       managedIdentityDetailId?: unknown;
+      firstOpening?: unknown;
     };
     const action = body.action;
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
@@ -72,6 +74,9 @@ export async function POST(
     }
     if (action === 'approve_fix_before_payout' && staff.role !== 'super_admin'&&!staff.permissions?.includes('job.shops')) {
       return json({ error: 'Super Admin approval is required.' }, 403);
+    }
+    if (body.firstOpening !== undefined && action !== 'approve_for_activation') {
+      return json({ error: 'Shop opening checks belong to an individual maker approval.' }, 400);
     }
     const managedIdentityDetailId = body.managedIdentityDetailId;
     if (managedIdentityDetailId !== undefined && (typeof managedIdentityDetailId !== 'string' ||
@@ -115,6 +120,7 @@ export async function POST(
       expectedProblemReviews: reviews as string[] | undefined,
       expectedRegistrationVersion: registrationVersion,
       managedIdentityDetailId,
+      firstOpening: body.firstOpening,
       action: action as SellerReviewAction,
       reason: reason || 'Review started.',
       requestId: body.requestId,
@@ -132,6 +138,7 @@ export async function POST(
     return json({ status: result.to, message: 'Application updated.' }, 200);
   } catch (error) {
     if (error instanceof ManagedMakerAuthorityError) return json({error:error.message},403);
+    if (error instanceof ManagedLiveError) return json({ error: error.message }, error.status);
     if (error instanceof StaffAuthorizationError) {
       return json({ error: error.message }, error.status);
     }

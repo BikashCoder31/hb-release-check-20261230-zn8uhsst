@@ -111,7 +111,7 @@ export async function companyApprovalFixture() {
   }
 }
 
-export async function addSecondIndividual(
+export async function startSecondReview(
   f: Awaited<ReturnType<typeof companyApprovalFixture>>,
 ) {
   const sellerId = 'second-maker',
@@ -172,19 +172,30 @@ export async function addSecondIndividual(
   });
   const number = await readMakerNumberEvidence(f.db, sellerId, Date.now());
   assert.ok(number && !number.reviewed && !number.documentId);
-  for (const action of ['start_review', 'approve_for_activation'] as const) {
-    await reviewSellerApplication(f.db, {
-      sellerId,
-      actorId: 'reviewer',
-      action,
-      ...(action === 'approve_for_activation'
-        ? { managedIdentityDetailId: number.detailId }
-        : {}),
-      reason: 'Independently check this second maker and government ID number.',
-      requestId: 'second-' + action,
-      now: Date.now(),
-    });
-  }
+  await reviewSellerApplication(f.db, {
+    sellerId,
+    actorId: 'reviewer',
+    action: 'start_review',
+    reason: 'Start checking the second fictional maker.',
+    requestId: 'second-start_review',
+    now: Date.now(),
+  });
+  return {
+    sellerId,
+    actorId: 'reviewer',
+    action: 'approve_for_activation' as const,
+    managedIdentityDetailId: number.detailId,
+    reason: 'Independently check this second maker and government ID number.',
+    requestId: 'second-approve_for_activation',
+    now: Date.now(),
+  };
+}
+
+export async function submitSecondProduct(
+  f: Awaited<ReturnType<typeof companyApprovalFixture>>,
+  confirmInitialStock = true,
+  { sellerId, userId } = { sellerId: 'second-maker', userId: 'second-owner' },
+) {
   const source = publicationSnapshot();
   Object.assign(source.answers, {
     nameEn: 'Second fictional cup',
@@ -226,7 +237,7 @@ export async function addSecondIndividual(
       versionId: attached.versionId,
       intent: 'review',
       note: '',
-      confirmInitialStock: true,
+      ...(confirmInitialStock ? { confirmInitialStock: true } : {}),
     },
   );
   const candidate = await getProductPublicationReview(
@@ -234,17 +245,29 @@ export async function addSecondIndividual(
     'reviewer',
     sent.caseId,
   );
-  await reviewProductPublication(
-    f.db,
-    f.ctx('second-publish', String(candidate.revision)),
-    {
+  return {
+    candidate,
+    input: {
       caseId: sent.caseId,
       versionId: candidate.candidate.versionId,
       expectedCaseRevision: String(candidate.caseRevision),
-      action: 'approve_and_publish',
+      action: 'approve_and_publish' as const,
       reason: 'Review and publish only the second fictional cup.',
       checks: { sameItem: true, accurateCover: true, eligibilityEvidence: [] },
     },
+  };
+}
+
+export async function addSecondIndividual(
+  f: Awaited<ReturnType<typeof companyApprovalFixture>>,
+) {
+  const application = await startSecondReview(f);
+  await reviewSellerApplication(f.db, application);
+  const { candidate, input } = await submitSecondProduct(f);
+  await reviewProductPublication(
+    f.db,
+    f.ctx('second-publish', String(candidate.revision)),
+    input,
   );
-  return sellerId;
+  return application.sellerId;
 }

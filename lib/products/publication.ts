@@ -1,3 +1,4 @@
+import {openAfterPublication} from '../managed-commerce/open-after-publication';
 import {activePayoutSuperAdminSql as activeSuperAdmin} from '../payments/payout-actor-scope';
 import { applyPackedWeightCorrections, showCurrentPackedWeights } from './packed-weight-corrections';
 import {productReviewContext} from './review-context';
@@ -66,7 +67,7 @@ export async function getProductPublicationReview(db:D1Database,actorId:string,c
  const legacyStock=canReview&&!offer!.inventoryMapped?await db.prepare('SELECT sku,inventory_quantity AS available FROM products WHERE id=?').bind(candidate.productId).first<{sku:string;available:number}>():null;
  const priceHistory=canReview?await orderablePriceObservations(db,candidate.productId,candidate.sellerId):[];
  const approvedOmittedDiscountOfferIds=approval?(JSON.parse(approval.review) as RecordedPublicationReview).omittedDiscountOfferIds??[]:[];
- const presentation=await productReviewContext(db,candidate,snapshot,canReview,canManageAvailability);
+ const presentation=await productReviewContext(db,candidate,snapshot,canReview,canManageAvailability,actorId);
  const result={presentation,priceHistory,legacyStock,inventoryMapped:Boolean(offer!.inventoryMapped),operationalStock,availability,canManageAvailability,actorId,productId:candidate.productId,sellerId:candidate.sellerId,draftId:candidate.draftId,uploads,currentUploads,priceReferences,categoryChanged:category.versionId!==candidate.categoryVersionId,revision:head.revision,caseRevision:candidate.caseRevision,caseState:candidate.caseState,pendingVersionId:head.pendingVersionId,currentVersionId:head.currentVersionId,canReview,canPublish,offerRevision:offer!.revision,candidate:{versionId:candidate.versionId,workspaceVersionId:candidate.workspaceVersionId,offerVersionId:candidate.offerVersionId,snapshot},current:currentValue,approvedDecisionId:head.approvedDecisionId===approval?.id?approval.id:null,approvedRecordId:approval?.id??null,approvedOmittedDiscountOfferIds,category};
  const originalSource=`EXISTS(SELECT 1 FROM product_intake_cases c JOIN product_intake_drafts d ON d.id=c.draft_id JOIN seller_profiles s ON s.id=d.seller_id JOIN product_publication_candidates pc ON pc.case_id=c.id WHERE c.id=? AND c.revision=? AND c.version_id=? AND pc.id=? AND pc.product_id=? AND d.id=? AND d.owner_id=? AND ((d.owner_id<>? AND s.user_id<>?) OR ${activeSuperAdmin('?')}))`,sourceValues=[candidate.caseId,candidate.caseRevision,candidate.workspaceVersionId,candidate.versionId,candidate.productId,candidate.draftId,candidate.ownerId,actorId,actorId,actorId];
  try{await db.batch([...readGuards,...offerGuard(db,originalSource,sourceValues),...publicationHeadGuard(db,candidate.productId,head),...headGuard(db,candidate.productId,offer!)]);}
@@ -109,7 +110,7 @@ function publicProductUpdate(db:D1Database,productId:string,publicValue:ProductP
    ${Object.keys(columns).map(key=>key+'=?').join(',')},published_at=COALESCE(published_at,?) WHERE id=?`)
    .bind(text('countryOfOrigin'),text('producer'),originReference,productId,text('countryOfOrigin'),...Object.values(columns),ctx.now,productId);
 }
-export async function reviewProductPublication(db:D1Database,ctx:CommandContext,input:PublicationDecisionInput,parcelLimit?:()=>number|undefined){
+export async function reviewProductPublication(db:D1Database,ctx:CommandContext,input:PublicationDecisionInput,parcelLimit?:()=>number|undefined,bucket?:R2Bucket){
  if(!input||Object.keys(input).some(key=>!['caseId','versionId','expectedCaseRevision','action','reason','checks','omitDiscountOfferIds'].includes(key))||!['approve_only','approve_and_publish','publish_approved','request_changes','reject'].includes(input.action))throw new OfferError('Choose the exact submitted candidate and a supported review decision.',400);
  const omit=input.omitDiscountOfferIds;
  if(omit!==undefined&&(!['approve_only','approve_and_publish'].includes(input.action)||!Array.isArray(omit)||!omit.length||omit.length>500||omit.some(id=>!validOfferId(id))||new Set(omit).size!==omit.length))throw new OfferError('Identify the exact choices with unverified discounts to leave out when approving.',400);
@@ -215,5 +216,9 @@ export async function reviewProductPublication(db:D1Database,ctx:CommandContext,
  statements.push(db.prepare('INSERT INTO product_intake_events(id,case_id,version_id,event_key,kind,actor_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(decisionId,candidate.caseId,candidate.workspaceVersionId,decisionId,'publication.'+outcome,ctx.actorId,JSON.stringify({sellerMessage:message}),ctx.now));
  statements.push(...await operationalBusinessNotificationStatements(db,{kind:'product.intake',sourceId:candidate.caseId,eventId:decisionId,status:outcome,actorId:ctx.actorId,now:ctx.now,detail:message}));
  const result={productId:candidate.productId,versionId:candidate.versionId,revision,caseRevision,outcome};statements.push(receipt.insert(result));
- try{await db.batch(statements);}catch(error){const replay=await commandReceipt(db,ctx,source,input);if(replay.replayed)return replay.result as typeof result;throw new OfferError(/constraint|conflict|guard|publication_|offer_/i.test(String(error))?'Publication was not committed because the current source, eligibility or authority changed. Compare the recorded outcome.':'The publication response is uncertain. Retry this exact request.',/constraint|conflict|guard|publication_|offer_/i.test(String(error))?409:503);}return result;
+ try{await db.batch(statements);}catch(error){const replay=await commandReceipt(db,ctx,source,input);if(replay.replayed)return replay.result as typeof result;throw new OfferError(/constraint|conflict|guard|publication_|offer_/i.test(String(error))?'Publication was not committed because the current source, eligibility or authority changed. Compare the recorded outcome.':'The publication response is uncertain. Retry this exact request.',/constraint|conflict|guard|publication_|offer_/i.test(String(error))?409:503);}
+ if(bucket && outcome==='published' && publicValue?.orderingFactsReady && !snapshot.priceRequest) {
+   await openAfterPublication(db,bucket,ctx,candidate.productId,candidate.versionId);
+ }
+ return result;
 }

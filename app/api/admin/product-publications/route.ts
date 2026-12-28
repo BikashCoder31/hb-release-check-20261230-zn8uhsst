@@ -55,6 +55,6 @@ export async function POST(request:Request){const boundary=productMutationBounda
    if(!ncmRateCheckout(env))return undefined;
    try{return ncmWeightTariff(env)?.maxGrams;}
    catch{throw new CategoryContractError('Ask the site team to check delivery prices before approval.',503);}
-  }));
+  },(env as unknown as {MEDIA?:R2Bucket}).MEDIA));
  }catch(error){return failure(error,boundary.phase);}
 }

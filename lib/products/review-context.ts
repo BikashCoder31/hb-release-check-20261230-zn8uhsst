@@ -1,4 +1,5 @@
 import { currentListingStatus } from './availability';
+import { firstOpeningHint } from '../managed-commerce/first-opening';
 import { priceOfferScope } from './orderable-price-history';
 import { getSellerReadiness } from '../sellers/readiness';
 import { productGiftOccasionIds } from './gift-occasion-policy';
@@ -34,6 +35,7 @@ export async function productReviewContext(
   snapshot: IntakeSnapshot,
   canReview: boolean,
   superAdmin: boolean,
+  actorId: string,
 ) {
   const observedAt = Date.now();
   // The existing publication rule runs after the status changes in its transaction.
@@ -127,6 +129,8 @@ export async function productReviewContext(
     priceScope: canReview ? priceOfferScope(snapshot.answers) : null,
     sellerCanPublish: Boolean(info.sellerCanPublish),
     orders,
+    firstOpening: orders === true || !info.sellerCanPublish || snapshot.priceRequest ? null :
+      await firstOpeningHint(db, actorId, candidate.sellerId, observedAt).catch(() => null),
     ...(superAdmin && orders !== null ? {
       listing: await currentListingStatus(db, candidate.productId, observedAt, orders).catch(() => null),
     } : {}),
