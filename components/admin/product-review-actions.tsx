@@ -34,7 +34,7 @@ const subscribeToAttempt = () => () => undefined;
 const definitions = {
   start_review: { label: 'Start review', title: 'Start reviewing this product?', description: 'The listing will move into active review.', variant: 'default', icon: SearchCheck },
   request_changes: { label: 'Ask for changes', title: 'Ask the seller to make changes?', description: 'The seller will receive your note and can resubmit the listing.', variant: 'outline', icon: FilePenLine },
-  publish: { label: 'Publish product', title: 'Publish this product?', description: 'The product will be visible when its seller meets the listing requirements. Ordering remains unavailable until commercial checks are complete.', variant: 'default', icon: Globe2 },
+  publish: { label: 'Publish product', title: 'Publish this product?', description: 'Publishing confirms the price. Shoppers see this product once the seller meets the listing rules. If an individual shop is set to open automatically, orders start only when all checks pass.', variant: 'default', icon: Globe2 },
   unpublish: { label: 'Unpublish product', title: 'Unpublish this product?', description: 'The product will leave the storefront and return to review. Existing orders remain unchanged.', variant: 'destructive', icon: XCircle },
   reject: { label: 'Reject…', title: 'Reject this product?', description: 'This closes the listing review and saves your reason.', variant: 'destructive', icon: XCircle },
 } as const;

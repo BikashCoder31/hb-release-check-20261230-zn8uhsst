@@ -29,6 +29,7 @@ import {
 import { SellerReviewActions } from '@/components/admin/seller-review-actions';
 import { ManagedMakerActivationForm } from '@/components/admin/managed-maker-activation-form';
 import {ManagedLiveActivationPanel} from '@/components/admin/managed-live-activation-panel';
+import { firstOpeningPreview } from '@/lib/managed-commerce/first-opening';
 import { getAcceptedManagedTerms } from '@/lib/managed-commerce/accepted-terms';
 import { ManagedProgramReview } from '@/components/admin/managed-program-review';
 import { StatusBadge } from '@/components/admin/status-badge';
@@ -208,7 +209,7 @@ export default async function SellerApplicationPage({
     onboarding, intake, submission, recoveryTarget, managedDetails, managedTerms,
     operationalAddresses, governance, managedProgram, acceptedManagedTerms,
     publicExtras, standing, money, extraWork, tabRows, payoutHistory, staffNotes,
-    documentProblems, payoutFixes, assistance,
+    documentProblems, payoutFixes, assistance, firstOpening,
   ] = await Promise.all([
     staff.role === 'super_admin' ? getSellerOnboardingChecklist(database, {
       sellerId: application.id, ownerId: application.userId, stage: application.applicationStage ?? application.status,
@@ -239,6 +240,9 @@ export default async function SellerApplicationPage({
     canSetDocumentDeadline ? readApplicationDocumentProblems(database,id) : [],
     registered && shopReview && independent && application.status==='approved' ? readSellerPayoutFixes(database,id) : [],
     detailsAccess && independent && !overview ? readSellerRequestedChanges(database,id,staff.id) : null,
+    reviewing && !registered && application.status === 'under_review' && application.applicationStage === 'under_review'
+      && shopReview && staff.role === 'super_admin'
+      ? firstOpeningPreview(database, staff.id, id, observedAt).catch(() => null) : undefined,
   ]);
   const checklist = staff.role === 'super_admin' ? await getSellerChecklist(database, id, {
     ownerId: application.userId, actorId: staff.id, audience: 'staff', now: observedAt, readiness, onboarding, fixes: payoutFixes,
@@ -431,6 +435,7 @@ export default async function SellerApplicationPage({
                 registrationIntake={registrationIntake}
                 registrationVersion={registrationVersion}
                 managedIdentityDetailId={numberReview?.detailId}
+                firstOpening={firstOpening}
                 canApproveRegistration={shopReview&&independent}
                 documentProblems={documentProblems}
                 canApproveWithFixes={canSetDocumentDeadline}

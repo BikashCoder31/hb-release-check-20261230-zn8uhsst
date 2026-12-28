@@ -10,6 +10,8 @@ import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import type { BrowserType, Route } from 'playwright-core';
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
+import { companyApprovalFixture, submitSecondProduct } from './helpers/company-approval-fixture';
+import { getPublicOfferSet } from '../lib/products/public-offers';
 import { managedIdentityDocument } from './helpers/managed-identity-fixture';
 import { applyOptionalMakerId } from './helpers/optional-maker-id-fixture';
 import { readMakerNumberEvidence } from '../lib/sellers/managed-id-review';
@@ -20,13 +22,14 @@ import { completeRegistrationInput, optionalRegistrationInput } from '../lib/sel
 
 declare global {
   var sellerReviewFixtureDb: D1Database;
+  var sellerReviewMedia: R2Bucket | undefined;
   var sellerReviewRecipients: string[];
   var sellerReviewElement: typeof React.createElement;
 }
 globalThis.sellerReviewElement = React.createElement;
 registerHooks({resolve(specifier,context,next) {
   const stubs: Record<string,string> = {
-    'cloudflare:workers':'export const env={get DB(){return globalThis.sellerReviewFixtureDb},HASTABAZAAR_RUNTIME_ENV:"test",EMAIL:{configured:true,async send(message){globalThis.sellerReviewRecipients.push(message.to)}}}',
+    'cloudflare:workers':'export const env={get DB(){return globalThis.sellerReviewFixtureDb},get MEDIA(){return globalThis.sellerReviewMedia},HASTABAZAAR_RUNTIME_ENV:"test",EMAIL:{configured:true,async send(message){globalThis.sellerReviewRecipients.push(message.to)}}}',
     'next/link':'export default function Link({children,prefetch,scroll,...props}){return globalThis.sellerReviewElement("a",props,children)}',
     'next/image':'export default function Image(props){return globalThis.sellerReviewElement("img",props)}',
     'next/navigation':'export function useRouter(){return {refresh(){}}} export function notFound(){throw Error("Missing application")} export function usePathname(){return "/admin/sellers"} export function useSearchParams(){return new URLSearchParams()} export function redirect(){throw Error("Unexpected redirect")}',
@@ -72,10 +75,13 @@ void test('seller review opens with the submitted evidence and saves decisions f
   const f = await companyStoreMakerFixture();
   try {
     assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row=>row.file===''));
-    globalThis.sellerReviewFixtureDb = f.db;
     const formId = 'staff.seller-review-action';
-    f.sqlite.prepare(`INSERT INTO form_config_versions(id,form_id,version,revision,status,config_json,reason,created_by,created_at,updated_by,updated_at,published_by,published_at,last_request_id)
-      VALUES ('staff-review-v1',?,1,1,'published',?,'Fixture','reviewer',1,'reviewer',1,'reviewer',1,'publish-review')`).run(formId,JSON.stringify({formId,fields:[]}));
+    function installReviewForm(fixture: typeof f) {
+      globalThis.sellerReviewFixtureDb = fixture.db;
+      fixture.sqlite.prepare(`INSERT INTO form_config_versions(id,form_id,version,revision,status,config_json,reason,created_by,created_at,updated_by,updated_at,published_by,published_at,last_request_id)
+        VALUES ('staff-review-v1',?,1,1,'published',?,'Fixture','reviewer',1,'reviewer',1,'reviewer',1,'publish-review')`).run(formId,JSON.stringify({formId,fields:[]}));
+    }
+    installReviewForm(f);
     for (const id of ['new-maker','new-company']) {
       const owner=id+'-owner',email=owner+'@local.hastabazaar.test',maker=id==='new-maker';
       f.sqlite.prepare("INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES(?,?,?,?,'active',1,1)").run(owner,owner,email,owner);
@@ -122,6 +128,7 @@ void test('seller review opens with the submitted evidence and saves decisions f
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { SellerReviewActions } from './components/admin/seller-review-actions';
+      import { ManagedLiveActivationPanel } from './components/admin/managed-live-activation-panel';
       import { SellerReviewLabel, SellerReviewProgress } from './components/admin/seller-review-progress';
       import { SellerRequestedChanges } from './app/admin/sellers/[id]/seller-requested-changes';
       const box=document.querySelector('#seller-corrections');
@@ -130,6 +137,7 @@ void test('seller review opens with the submitted evidence and saves decisions f
       const form=document.querySelector('#seller-decision form');
       const root=document.createElement('div');form.replaceWith(root);
       const reviewRoot=createRoot(root);
+      window.showOpening=(sellerId,key)=>reviewRoot.render(<ManagedLiveActivationPanel key={key} actorId="reviewer" sellerId={sellerId}/>);
       window.showReview=props=>{
         const status=props.status==='under_review'?'Under review':'Submitted';
         reviewRoot.render(<SellerReviewProgress sellerId={props.sellerId} status={status}>
@@ -151,7 +159,7 @@ void test('seller review opens with the submitted evidence and saves decisions f
       const errors:string[]=[];
       page.on('pageerror',error=>errors.push(error.message));
       page.setDefaultTimeout(7000);
-      const received: {action:string;expectedRegistrationVersion?:number;managedIdentityDetailId?:string}[]=[];
+      const received: {action:string;expectedRegistrationVersion?:number;managedIdentityDetailId?:string;firstOpening?:Record<string, unknown>}[]=[];
       await page.route('**/*',async (route:Route)=>{
         const request=route.request(),url=new URL(request.url());
         if(url.origin!==origin) return route.abort();
@@ -339,21 +347,29 @@ void test('seller review opens with the submitted evidence and saves decisions f
           assert.equal(f.sqlite.prepare('SELECT status FROM seller_profiles WHERE id=?').get(id)?.status,'needs_changes');
         }
       }
-      const id=await numberOnlyRegistration(f);
-      const tree=await record({params:Promise.resolve({id})});
-      const review=componentProps(tree,'SellerRecord')?.applicationReview as ReactNode;
-      assert.ok(review);
-      const html=renderToStaticMarkup(review);
-      const props=componentProps(review,'SellerReviewActions');
-      assert.ok(props?.managedIdentityDetailId);
-      await page.goto(origin+'/admin/sellers/'+id);
-      await page.addStyleTag({content:css});
-      await page.locator('main').evaluate((node,content)=>{node.innerHTML=content;},html);
-      await page.evaluate(props=>{Object.assign(window,props);},{reviewProps:props,editProps:componentProps(review,'SellerRequestedChanges')});
-      await page.addScriptTag({content:bundle.outputFiles[0].text});
-      await page.getByText('Voter ID number',{exact:true}).waitFor();
-      await page.getByText('FICTIONAL-ID-777',{exact:true}).waitFor();
-      await page.getByLabel('Review note',{exact:true}).fill('Checked the fictional voter ID number.');
+      async function drawMaker(fixture: typeof f) {
+        const id=await numberOnlyRegistration(fixture);
+        const tree=await record({params:Promise.resolve({id})});
+        const review=componentProps(tree,'SellerRecord')?.applicationReview as ReactNode;
+        assert.ok(review);
+        const html=renderToStaticMarkup(review);
+        const props=componentProps(review,'SellerReviewActions');
+        assert.ok(props?.managedIdentityDetailId);
+        await page.goto(origin+'/admin/sellers/'+id);
+        await page.addStyleTag({content:css});
+        await page.locator('main').evaluate((node,content)=>{node.innerHTML=content;},html);
+        await page.evaluate(props=>{Object.assign(window,props);},{reviewProps:props,editProps:componentProps(review,'SellerRequestedChanges')});
+        await page.addScriptTag({content:bundle.outputFiles[0].text});
+        await page.getByText('Voter ID number',{exact:true}).waitFor();
+        await page.getByText('FICTIONAL-ID-777',{exact:true}).waitFor();
+        await page.getByLabel('Review note',{exact:true}).fill('Checked the fictional voter ID number.');
+        return {id,props};
+      }
+      const {id,props} = await drawMaker(f);
+      const manual = page.getByRole('radio',{name:/^Manual/});
+      const automatic = page.getByRole('radio',{name:/^Automatic/});
+      assert.ok(await manual.isChecked());
+      assert.ok(await automatic.isDisabled());
       const approve={name:'Approve for activation',exact:true};
       await page.getByRole('button',approve).click();
       const dialog=page.getByRole('alertdialog');
@@ -370,9 +386,119 @@ void test('seller review opens with the submitted evidence and saves decisions f
       const response=await saved;
       assert.equal(response.status(),200,await response.text());
       assert.equal(received.at(-1)?.managedIdentityDetailId,props.managedIdentityDetailId);
+      assert.equal(received.at(-1)?.firstOpening, undefined);
       assert.doesNotMatch(JSON.stringify(received.at(-1)),/FICTIONAL-ID-777/);
       assert.equal((await readMakerNumberEvidence(f.db,id,Date.now()))?.reviewed,1);
       assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM seller_documents WHERE seller_id=?').get(id)?.n,0);
+      const company = await companyApprovalFixture();
+      try {
+        const {companyReview} = await company.review();
+        assert.ok(companyReview.scopeDigest);
+        const now = Date.now();
+        await company.run(company.sellerId, 'approve_company', 'approve-fictional-company', {
+          scopeDigest: companyReview.scopeDigest, issuer: 'Fictional reviewer', externalReference: 'TEST-42',
+          issuedAt: now-120000, effectiveFrom: now-60000, validUntil: null,
+          eligibility: 'Individual makers without a registered business.',
+          reason: 'Reviewed the terms kept on file for eligible makers.',
+          originalOnFileConfirmed: true, externalAuthenticityConfirmed: true,
+          individualModelConfirmed: true, invoiceIssuerConfirmed: true,
+        });
+        installReviewForm(company);
+        const seller = await drawMaker(company);
+        assert.ok(seller.props.firstOpening);
+        const checks = page.getByRole('group',{name:/How should this shop open/});
+        const pictures = async (mode: string) => {
+          for (const width of [390,820,1440]) {
+            await page.setViewportSize({width,height:860});
+            assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+            if(process.env.HB_SELLER_REVIEW_SCREENSHOTS)
+              await page.locator('#seller-decision').screenshot({path:resolve(process.env.HB_SELLER_REVIEW_SCREENSHOTS,'opening-'+mode+'-'+width+'.png')});
+          }
+        };
+        assert.ok(await manual.isChecked());
+        assert.ok(await automatic.isEnabled());
+        await pictures('manual');
+        await page.getByRole('button',approve).click();
+        await dialog.getByText(/Manual opening is selected/).waitFor();
+        await dialog.getByRole('button',{name:'Cancel'}).click();
+        await automatic.check();
+        assert.equal(await checks.locator('input[type=checkbox]:checked').count(),0);
+        await page.getByRole('button',approve).click();
+        await page.getByText(/Confirm all three checks/).waitFor();
+        assert.equal(await dialog.count(),0);
+        await manual.check();
+        assert.equal(await checks.getByRole('checkbox').count(),0);
+        await automatic.check();
+        for (const box of await checks.getByRole('checkbox').all()) await box.check();
+        const location = 'Hastabazaar company review file';
+        await checks.getByRole('combobox').selectOption({label: location});
+        assert.equal(await page.getByText(/Confirm all three checks/).count(),0);
+        await pictures('automatic');
+        await page.getByRole('button',approve).click();
+        await dialog.getByText(/Automatic opening is selected/).waitFor();
+        const responsePromise = page.waitForResponse(response=>response.request().method()==='POST');
+        await dialog.getByRole('button',approve).click();
+        const approvalResponse = await responsePromise;
+        assert.equal(approvalResponse.status(),200,await approvalResponse.text());
+        const payload = received.at(-1)!;
+        assert.equal(payload.firstOpening?.termsLocation,location);
+        assert.doesNotMatch(JSON.stringify(payload),/FICTIONAL-ID-777/);
+        const saved = company.sqlite.prepare("SELECT next_json FROM audit_logs WHERE action='seller.application.approved_for_activation' AND subject_id=?").get(seller.id);
+        assert.deepEqual(JSON.parse(String(saved?.next_json)).firstOpening,payload.firstOpening);
+        assert.ok(!String(company.sqlite.prepare('SELECT review_note FROM seller_profiles WHERE id=?').get(seller.id)?.review_note).includes(location));
+        assert.equal((await getSellerParticipationProfile(company.db,seller.id))?.applicationStage,'approved_for_activation');
+        const retry = (change: object) => POST(new Request(approvalResponse.url(),{method:'POST',headers:{origin,'content-type':'application/json'},
+          body:JSON.stringify({...payload,...change})}),{params:Promise.resolve({id:seller.id})});
+        assert.equal((await retry({})).status,200);
+        assert.equal((await retry({firstOpening:undefined})).status,409);
+        assert.equal((await retry({firstOpening:{...payload.firstOpening,termsLocation:'Another file'}})).status,409);
+        assert.equal((await retry({action:'start_review'})).status,400);
+        const waiting=await company.review(seller.id);
+        assert.equal(waiting.opening,'planned');
+        assert.equal(waiting.published,false);
+        // The earlier API did not return an opening plan. Verify both replies.
+        for(const mode of ['before','automatic'] as const){
+          const endpoint=origin+'/api/admin/managed-makers/'+seller.id+'/live';
+          await page.route(endpoint,route=>route.fulfill({json:{review:mode==='before'
+            ? {...waiting,opening:undefined,published:undefined} : waiting}}));
+          await page.evaluate(({id,mode})=>(window as Window & {showOpening?:(id:string,key:string)=>void}).showOpening?.(id,mode),{id:seller.id,mode});
+          const panel=page.getByRole('region',{name:'Open the shop for orders'});
+          await panel.getByText(mode==='before'?'Orders are off. Finish these steps first.':'Automatic opening · Waiting for a product',{exact:true}).waitFor();
+          if(mode==='automatic'){
+            assert.equal(await panel.getByText(/Last step · Turn on orders/).count(),0);
+            await panel.getByText(/Every product still needs review/).waitFor();
+          }
+          for(const width of [390,820,1440]){
+            await page.setViewportSize({width,height:860});
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+            if(process.env.HB_SELLER_REVIEW_SCREENSHOTS)
+              await panel.screenshot({path:resolve(process.env.HB_SELLER_REVIEW_SCREENSHOTS,'pending-'+mode+'-'+width+'.png')});
+          }
+          await page.unroute(endpoint);
+        }
+        for(const table of ['managed_live_clearances','managed_live_activation_decisions','orders','managed_live_invoice_numbers'])
+          assert.equal(company.sqlite.prepare('SELECT COUNT(*) AS n FROM '+table).get()?.n,0);
+        // Carry that exact seller decision through the staff publication endpoint.
+        globalThis.sellerReviewMedia=company.bucket;
+        const product=await submitSecondProduct(company,true,{sellerId:seller.id,userId:seller.id+'-owner'});
+        assert.equal(product.candidate.presentation.firstOpening,'planned');
+        const {POST:publish}=await import('../app/api/admin/product-publications/route');
+        const publishRequest=()=>new Request(origin+'/api/admin/product-publications',{
+          method:'POST',headers:{origin,'content-type':'application/json','X-Hastabazaar-Actor':'reviewer'},
+          body:JSON.stringify({...product.input,requestId:'publish-after-review',expectedRevision:String(product.candidate.revision)}),
+        });
+        for(let attempt=0;attempt<2;attempt++){
+          const response=await publish(publishRequest());
+          assert.equal(response.status,200,await response.text());
+          assert.equal((await company.review(seller.id)).enabled,true);
+          assert.equal((await getPublicOfferSet(company.db,product.candidate.productId))?.orderable,true);
+        }
+        for(const table of ['managed_live_clearances','managed_live_activation_decisions'])
+          assert.equal(company.sqlite.prepare('SELECT COUNT(*) AS n FROM '+table).get()?.n,1);
+        for(const table of ['orders','managed_live_invoice_numbers'])
+          assert.equal(company.sqlite.prepare('SELECT COUNT(*) AS n FROM '+table).get()?.n,0);
+        assert.equal(company.sqlite.prepare('SELECT next_number AS n FROM managed_live_invoice_series LIMIT 1').get()?.n,1);
+      } finally { globalThis.sellerReviewMedia=undefined; company.dispose(); }
       assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
   } finally { f.sqlite.close(); }

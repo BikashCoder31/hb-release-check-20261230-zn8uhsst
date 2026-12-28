@@ -14,6 +14,7 @@ import {
   verifiedPrice,
 } from '@/lib/products/review-choices';
 import type { getProductPublicationReview } from '@/lib/products/publication';
+import { CurrentOrderStatus } from './product-publishing-checks';
 
 type Review = Awaited<ReturnType<typeof getProductPublicationReview>>;
 
@@ -73,7 +74,6 @@ export function SubmissionSummary({
     occasionNames,
   } = view.presentation;
   const published = view.currentVersionId === view.candidate.versionId;
-  const listing = view.presentation.listing;
   const status = published
     ? 'Published'
     : view.caseState === 'waiting_seller'
@@ -145,16 +145,7 @@ export function SubmissionSummary({
               {status}
             </span>
           </div>
-          {view.canManageAvailability && view.currentVersionId && (
-            <div className="space-y-1 text-sm">
-              <p className="font-semibold">{!published && 'Current listing · '}{!listing ? 'Check order status below'
-                : !listing.visible ? 'Hidden from shoppers' : listing.canOrder
-                  ? 'Visible to shoppers · Open for orders' : 'Visible to shoppers · Orders on hold'}</p>
-              {listing && listing.unchecked > 0 && <p>Seller · Check stock for {listing.unchecked} {listing.unchecked === 1 ? 'option' : 'options'}.</p>}
-              {view.presentation.orders === false && <p>Staff · <a className="underline" href={'/admin/sellers/' + encodeURIComponent(view.sellerId) + '#seller-readiness'}>Check what the shop needs to take orders</a>.</p>}
-              {listing && !listing.canOrder && <a className="inline-block py-2 font-semibold underline" href="#current-order-checks">See stock and order checks</a>}
-            </div>
-          )}
+          {!approved && <CurrentOrderStatus view={view} caseId={caseId} compact={compact}/>}
           <p className="text-sm text-muted-foreground">
             {[
               sellerName,

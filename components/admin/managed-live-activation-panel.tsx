@@ -209,6 +209,8 @@ function ReviewAction({blocker,review}:{blocker:Review['blockers'][number];revie
 }
 
 function OrderSteps({review}:{review:Review}){
+ const automatic=review.opening==='planned';
+ const waiting=automatic&&!review.published&&review.blockers.every(step=>step.id==='external_clearance'||step.id==='reviewed_product');
  // Show invoice setup before clearance. Its saved issuer is required for the document review.
  const steps=[...review.blockers.filter(step=>step.id!=='external_clearance'),
   ...review.blockers.filter(step=>step.id==='external_clearance')];
@@ -224,8 +226,12 @@ function OrderSteps({review}:{review:Review}){
    :'Check the business, tax and invoice documents.',
  };
  return <div className="space-y-3 rounded-lg border bg-background p-4 text-sm">
-  <output aria-live="polite" className="block text-base font-semibold">{review.enabled?'Orders are on for this shop.':review.readyForActivation?'Checks passed. You can now turn on orders.':'Orders are off. Finish these steps first.'}</output>
-  {review.enabled?<p>Customers can order published products with available stock when the product and delivery checks pass.</p>:
+  <output aria-live="polite" className="block text-base font-semibold">{review.enabled?'Orders are on for this shop.':waiting?'Automatic opening · Waiting for a product':review.readyForActivation?'Checks passed. You can now turn on orders.':'Orders are off. Finish these steps first.'}</output>
+  {review.opening==='manual'&&<p><strong>Manual opening.</strong> A Super Admin turns on orders after checking the shop.</p>}
+  {review.opening==='recheck'&&<p>The saved opening checks no longer match. A Super Admin needs to check this shop again.</p>}
+  {automatic&&!waiting&&<p>Automatic opening was selected. Orders are still off. Check the steps below.</p>}
+  {waiting?<p>Orders are off until a Super Admin publishes an approved product with stock. If all checks pass, Hastabazaar will apply the company approval and turn on orders. Every product still needs review.</p>:
+   review.enabled?<p>Customers can order published products with available stock when the product and delivery checks pass.</p>:
    review.readyForActivation?openDecision('activate','Go to the final step'):
    <ol className="space-y-2">
     {steps.map((blocker,index)=><li key={blocker.id} className="wrap-anywhere">

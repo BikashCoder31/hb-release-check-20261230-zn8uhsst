@@ -42,7 +42,7 @@ export function SellerDeskProduct({ view, caseId, disabled, reason, setReason, r
     <SubmissionSummary view={view} caseId={caseId} compact actions={unverifiedPriceCount > 0
       ? <UnverifiedDiscountNotice count={unverifiedPriceCount} canOmit={view.canManageAvailability} />
       : undefined}/>
-    <PublishingChecks view={view} canApproveAndPublish={canPublish}/>
+    {view.pendingVersionId===view.candidate.versionId && <PublishingChecks view={view} canApproveAndPublish={canPublish}/>}
     <fieldset disabled={disabled} className="flex min-w-0 flex-wrap items-center gap-2">
       <legend className="sr-only">Approve product</legend>
       <ProductReviewConfirmation checked={reviewedAll} onChange={setReviewedAll} />

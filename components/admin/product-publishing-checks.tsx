@@ -6,12 +6,53 @@ import type { getProductPublicationReview } from '@/lib/products/publication';
 
 type Review = Awaited<ReturnType<typeof getProductPublicationReview>>;
 
+function ShopChecksLink({ view }: { view: Review }) {
+  if (view.presentation.firstOpening === 'ask_admin') {
+    return <>Ask a Super Admin to finish the shop checks and turn on orders.</>;
+  }
+  return (
+    <a className="font-semibold underline" href={'/admin/sellers/' + encodeURIComponent(view.sellerId) + '#seller-live-trading'}>
+      Check what the shop needs to take orders
+    </a>
+  );
+}
+
+export function CurrentOrderStatus({ view, caseId, compact }: { view: Review; caseId: string; compact: boolean }) {
+  if (!view.currentVersionId) return null;
+  const { listing, orders, firstOpening } = view.presentation;
+  const published = view.currentVersionId === view.candidate.versionId;
+  if (!view.canManageAvailability) {
+    return published && firstOpening === 'ask_admin' ? <p className="text-sm"><ShopChecksLink view={view}/></p> : null;
+  }
+  const stockHref = (compact ? '/admin/products/publications/' + encodeURIComponent(caseId) : '') + '#current-order-checks';
+  const status = !listing || orders === null
+    ? 'Order status unavailable'
+    : !listing.visible
+      ? 'Hidden from shoppers'
+      : orders && listing.canOrder
+        ? 'Visible to shoppers · Open for orders'
+        : 'Visible to shoppers · Orders on hold';
+  return (
+    <div className="space-y-1 text-sm">
+      <p className="font-semibold">{!published && 'Current listing · '}{status}</p>
+      {listing && listing.unchecked > 0 && <p>Seller · Check stock for {listing.unchecked} {listing.unchecked === 1 ? 'option' : 'options'}.</p>}
+      {firstOpening && published && orders !== true && <p>
+        {orders === false && 'The shop is still closed for orders. '}<ShopChecksLink view={view}/>
+      </p>}
+      {!firstOpening && orders === false && <p>Staff · <a className="underline" href={'/admin/sellers/' + encodeURIComponent(view.sellerId) + '#seller-readiness'}>Check what the shop needs to take orders</a>.</p>}
+      {(!listing?.canOrder || orders !== true) && <a className="inline-block py-2 font-semibold underline" href={stockHref}>See stock and order checks</a>}
+    </div>
+  );
+}
+
 export function PublishingChecks({
   view,
   canApproveAndPublish,
+  publishOnly = false,
 }: {
   view: Review;
   canApproveAndPublish: boolean;
+  publishOnly?: boolean;
 }) {
   const snapshot = view.candidate.snapshot;
   const { availability, presentation } = view;
@@ -37,8 +78,17 @@ export function PublishingChecks({
     !view.inventoryMapped ||
     view.categoryChanged ||
     presentation.occasionsUnavailable;
-  const shopChecks = view.canManageAvailability && !presentation.orders;
+  const firstOpening = presentation.orders !== true && presentation.firstOpening;
+  const shopChecks = !firstOpening && view.canManageAvailability && !presentation.orders;
+  const automatic = firstOpening === 'planned';
+  const sellable = automatic && view.canReview
+    ? new Set(snapshot.offers.offers.filter(offer => offer.included && !offer.browseOnly).map(offer => offer.id))
+    : null;
+  const missingStock = sellable && !view.operationalStock.some(stock =>
+    sellable.has(stock.offerId) && stock.revision !== null && !stock.needsReconfirmation && !stock.paused && stock.available > 0);
+  const readyToCheck = automatic && !missingStock && !held && !waiting && !ordering.length;
   if (
+    !firstOpening &&
     !waiting &&
     !held &&
     !shopChecks &&
@@ -47,7 +97,24 @@ export function PublishingChecks({
   )
     return null;
   return (
-    <div className="space-y-1.5 rounded-xl border border-[#ebd6a8] bg-[#fff6e3] px-4 py-3 text-sm text-[#704109]">
+    <div className={'space-y-1.5 rounded-xl border px-4 py-3 text-sm ' + (readyToCheck
+      ? 'border-[#d4dff0] bg-[#eef3fb] text-[#1E3566]' : 'border-[#ebd6a8] bg-[#fff6e3] text-[#704109]')}>
+      {firstOpening && (
+        firstOpening === 'ask_admin' ? <p><ShopChecksLink view={view}/></p> :
+        firstOpening === 'recheck' ? <p>A Super Admin needs to check this shop again. <ShopChecksLink view={view}/></p> : <>
+          <p className="font-semibold">{automatic ? 'Automatic shop opening' : 'Manual shop opening'}</p>
+          {readyToCheck ? <p>
+            Publishing confirms the price. If all checks pass, Hastabazaar applies the company approval and opens the shop automatically.
+            {!publishOnly && view.canReview && ' “Approve for later” keeps orders off.'}
+          </p> : <p>
+            {automatic ? 'The shop cannot open yet. ' : 'Publishing leaves orders off. A Super Admin turns them on after the shop checks. '}
+            {missingStock && (sellable.size
+              ? 'Ask the seller to confirm stock for at least one available option. '
+              : 'Ask the seller to offer at least one option for sale. ')}
+            <ShopChecksLink view={view}/>
+          </p>}
+        </>
+      )}
       {view.categoryChanged && (
         <p>
           The category rules changed. Ask the seller to check the new rules and

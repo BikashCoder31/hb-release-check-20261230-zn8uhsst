@@ -20,6 +20,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import type { SellerReviewAction } from '@/lib/db/repositories/seller-applications';
+import type { FirstOpeningConsent, FirstOpeningPreview } from '@/lib/managed-commerce/first-opening';
 import { payoutFixDocumentNames, type ApplicationDocumentProblem } from '@/lib/sellers/payout-fixes';
 import { ConfiguredFields } from '@/components/forms/configured-fields';
 import { usePublishedFormConfig } from '@/components/forms/form-config-client';
@@ -27,7 +28,7 @@ import { configuredJsonPayload, readConfiguredSubmission } from '@/lib/forms/cli
 import { clearSessionAttempt, getOrCreateSessionAttempt, hasSessionAttempt, sessionAttemptKey } from '@/lib/forms/client-attempt';
 
 const FORM_ID = 'staff.seller-review-action';
-const BASE_KEYS = ['action', 'reason', 'payoutAccountReference', 'settlementTermsReference', 'requestId', 'formVersion'];
+const BASE_KEYS = ['action', 'reason', 'payoutAccountReference', 'settlementTermsReference', 'firstOpening', 'requestId', 'formVersion'];
 // Hydrate the absent server snapshot; own attempt mutations rerender the client.
 const subscribeToAttempt = () => () => undefined;
 
@@ -113,6 +114,69 @@ const registrationActivationApproval = {
   description: 'This records maker readiness and allows product submissions for review. Activation, document verification, and publication each require their own review.',
 };
 
+function OpeningChecks({ review, pending, onChange }: { review: FirstOpeningPreview | null; pending: boolean; onChange: () => void }) {
+  const [automatic, setAutomatic] = useState(false);
+  const [other, setOther] = useState(false);
+  const checks = review ? [
+    ['supplierRegistrationTaxAssessmentConfirmed', `I checked that ${review.maker} meets the registration and tax rules above.`],
+    ['ownershipConfirmed', 'The maker owns the goods until the customer buys them. The agreed ownership and risk of loss or damage match the company review.'],
+    ['payoutBeneficiaryConfirmed', `${review.payee} earns 88% of the agreed product value. Hastabazaar keeps 12%.`],
+  ] : [];
+  return <fieldset disabled={pending} onChange={onChange} className="min-w-0 space-y-3 rounded-lg border bg-muted/30 p-4 text-sm leading-6 wrap-anywhere">
+    <legend className="px-1 font-semibold">How should this shop open for orders?</legend>
+    <label className="flex items-start gap-3">
+      <input type="radio" name="openingMode" value="manual" checked={!automatic} className="mt-1 h-4 w-4 shrink-0"
+        onChange={() => {setAutomatic(false); setOther(false);}} />
+      <span><strong>Manual</strong><br/>Approve the application now. A Super Admin checks the terms and turns on orders later.</span>
+    </label>
+    <label className="flex items-start gap-3">
+      <input type="radio" name="openingMode" value="automatic" checked={automatic} disabled={!review}
+        className="mt-1 h-4 w-4 shrink-0" onChange={() => setAutomatic(true)} />
+      <span><strong>Automatic</strong><br/>{review
+        ? 'When a Super Admin publishes the first approved product, use the company approval and open for orders if all checks pass.'
+        : 'Unavailable. Check this maker’s details and the company approval under “Open the shop for orders”.'}</span>
+    </label>
+    <p className="font-medium">A reviewer still checks every product before it goes live.</p>
+    {automatic && review && <>
+    <p className="border-t pt-3"><strong>{review.issuer} · {review.reference}</strong><br/>{review.eligibility}</p>
+    {checks.map(([name, text]) => <label key={name} className="flex items-start gap-3">
+      <input type="checkbox" name={name} className="mt-1 h-4 w-4 shrink-0" />
+      <span>{text}</span>
+    </label>)}
+    <label className="block font-medium">Where are the agreed terms kept?
+      <select name="termsLocation" defaultValue="" onChange={event => setOther(event.target.value === 'other')}
+        className="mt-1 min-h-11 w-full min-w-0 rounded-md border bg-background px-2 font-normal">
+        <option value="">Choose a file location</option>
+        <option>Hastabazaar company review file</option>
+        <option>Separate shop agreement kept by Hastabazaar</option>
+        <option value="other">Another file</option>
+      </select>
+    </label>
+    {other && <label className="block font-medium">File location or reference
+      <input type="text" name="otherTermsLocation" maxLength={240} autoComplete="off"
+        className="mt-1 min-h-11 w-full rounded-md border bg-background px-3 font-normal"/>
+      <span className="block text-xs font-normal">Use 8 to 240 characters. Leave out ID and bank numbers.</span>
+    </label>}
+    </>}
+  </fieldset>;
+}
+
+function readOpeningChecks(form: HTMLFormElement, review: FirstOpeningPreview | null): FirstOpeningConsent | undefined {
+  const data = new FormData(form);
+  if (data.get('openingMode') !== 'automatic') return;
+  if (!review) throw new Error('Automatic opening is unavailable. Review the company approval first.');
+  const registration = data.has('supplierRegistrationTaxAssessmentConfirmed');
+  const ownership = data.has('ownershipConfirmed');
+  const payout = data.has('payoutBeneficiaryConfirmed');
+  const place = data.get('termsLocation');
+  const location = place === 'other' ? data.get('otherTermsLocation') : place;
+  const termsLocation = typeof location === 'string' ? location.trim() : '';
+  if (!registration || !ownership || !payout || termsLocation.length < 8 || termsLocation.length > 240 || /[\p{Cc}<>]/u.test(termsLocation))
+    throw new Error('Confirm all three checks and where the terms are kept, or choose Manual to approve only the application.');
+  return { scopeDigest: review.scopeDigest, approvalId: review.approvalId, termsLocation,
+    supplierRegistrationTaxAssessmentConfirmed: registration, ownershipConfirmed: ownership, payoutBeneficiaryConfirmed: payout };
+}
+
 export function SellerReviewActions({
   sellerId,
   status,
@@ -121,6 +185,7 @@ export function SellerReviewActions({
   registrationIntake = false,
   registrationVersion,
   managedIdentityDetailId,
+  firstOpening,
   canApproveRegistration = false,
   documentProblems = [],
   canApproveWithFixes = false,
@@ -132,6 +197,7 @@ export function SellerReviewActions({
   registrationIntake?: boolean;
   registrationVersion?: number;
   managedIdentityDetailId?: string;
+  firstOpening?: FirstOpeningPreview | null;
   canApproveRegistration?: boolean;
   documentProblems?: readonly ApplicationDocumentProblem[];
   canApproveWithFixes?: boolean;
@@ -145,7 +211,7 @@ export function SellerReviewActions({
   const attemptPresent = useSyncExternalStore(subscribeToAttempt,
     () => hasSessionAttempt(attemptKey), () => false);
   const [reason, setReason] = useState('');
-  const [selected, setSelected] = useState<ActionDefinition | null>(null);
+  const [selected, setSelected] = useState<(ActionDefinition & { firstOpening?: FirstOpeningConsent }) | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -190,6 +256,7 @@ export function SellerReviewActions({
 
   const available = (registrationIntake || numberOnly) && !canApproveRegistration
     ? actions.filter(item => !item.action.startsWith('approve') && item.action !== 'review_maker_number') : actions;
+  const showOpening = available.some(item => item.action === 'approve_for_activation') && firstOpening !== undefined;
   const waitingForSeller = status === 'needs_changes' || (status === 'under_review' && progress?.pendingStatus === 'needs_changes');
   if (waitingForSeller || available.length === 0) {
     return (
@@ -200,10 +267,24 @@ export function SellerReviewActions({
     );
   }
 
-  function prepare(definition: ActionDefinition) {
+  function prepare(definition: ActionDefinition, form: HTMLFormElement | null) {
     setError('');
     if (definition.action !== 'start_review' && reason.trim().length < 8) {
       setError('Add a clear review note of at least 8 characters first.');
+      return;
+    }
+    if (definition.action === 'approve_for_activation' && showOpening) {
+      try {
+        if (!form) throw new Error('Reload the application before reviewing this shop.');
+        const consent = readOpeningChecks(form, firstOpening);
+        const outcome = consent
+          ? 'Automatic opening is selected. When a Super Admin publishes the first approved product, the shop will open for orders if all checks pass.'
+          : 'Manual opening is selected. This approves the application only. Orders will stay off until you turn them on.';
+        setSelected({ ...definition, firstOpening: consent,
+          description: (numberOnly ? 'Confirm that you checked the maker’s ID number. ' : '') + outcome });
+      } catch (problem) {
+        setError(problem instanceof Error ? problem.message : 'Check the shop opening details.');
+      }
       return;
     }
     setSelected(definition);
@@ -217,9 +298,14 @@ export function SellerReviewActions({
     setPending(true);
     setError('');
     try {
+      if (selected.firstOpening && (!firstOpening ||
+        JSON.stringify(readOpeningChecks(formRef.current, firstOpening)) !== JSON.stringify(selected.firstOpening))) {
+        throw new Error('The shop details changed. Review the opening checks again.');
+      }
       const configured = readConfiguredSubmission(formRef.current, catalog.config, BASE_KEYS);
       const payload = {
         action: selected.action, reason, payoutAccountReference, settlementTermsReference,
+        ...(selected.firstOpening ? { firstOpening: selected.firstOpening } : {}),
         ...(numberOnly && ['approve_for_activation','review_maker_number'].includes(selected.action) ? { managedIdentityDetailId } : {}),
         ...(registrationVersion !== undefined && (selected.action.startsWith('approve') || selected.action === 'review_maker_number')
           ? { expectedRegistrationVersion: registrationVersion } : {}),
@@ -256,6 +342,7 @@ export function SellerReviewActions({
       if (selected.action === 'start_review') progress?.confirm('under_review');
       if (selected.action === 'request_changes') progress?.confirm('needs_changes');
       setMessage(selected.action === 'review_maker_number' ? 'ID number checked. Selling and payouts have separate checks.' :
+        selected.firstOpening ? 'Application approved. A Super Admin can now publish the first approved product. Orders will open if all checks pass.' :
         selected.action === 'request_changes' ? 'Review decision saved.' :
         selected.action === 'start_review' ? 'Review started. Check the documents and record the next decision.' : 'Review decision saved. Application approval and activation readiness remain separate.');
       setSelected(null);
@@ -324,7 +411,10 @@ export function SellerReviewActions({
           <p className="text-xs text-muted-foreground">
             The settlement-terms reference is required for approval. New applications may add bank details later in their dashboard; leave the receiving-account reference empty until verified. Payouts remain blocked. Older applications retain their recorded evidence requirements. Do not enter full bank credentials here.
           </p>
-          </> : <p className="text-xs text-muted-foreground">Before this maker can start selling, check the agreement, who sells and issues invoices, and how the maker will be paid.</p>}
+          </> : showOpening ? <OpeningChecks
+            key={[sellerId, registrationVersion, managedIdentityDetailId, firstOpening?.scopeDigest, firstOpening?.approvalId].join(':')}
+            review={firstOpening} pending={pending} onChange={() => setError('')} />
+            : <p className="text-xs text-muted-foreground">Before this maker can start selling, check the agreement, who sells and issues invoices, and how the maker will be paid.</p>}
         </div>
       ) : null}
 
@@ -366,7 +456,7 @@ export function SellerReviewActions({
                   definition.variant === 'destructive' ? 'border border-white/35 bg-transparent text-white hover:bg-white/15' :
                     'bg-[#A8232E] text-white hover:bg-[#8e1d28]')}
               disabled={pending || !catalog.canSubmit}
-              onClick={() => prepare(definition)}
+              onClick={event => prepare(definition, event.currentTarget.closest('form'))}
             >
               <Icon />
               {definition.label}

@@ -17,7 +17,7 @@ import {publicPublicationSnapshot} from '@/lib/products/publication-view';
 import {verifiedPrice} from '@/lib/products/review-choices';
 import {SubmissionSummary} from './product-submission-summary';
 import {DiscountReview} from './product-discount-review';
-import {PublicationHistory, PublishingChecks} from './product-publishing-checks';
+import {CurrentOrderStatus, PublicationHistory, PublishingChecks} from './product-publishing-checks';
 import {ProductIntakeQuestionSummary} from '@/components/seller/product-intake-questions';
 
 import {productPreviewPath} from '@/lib/products/preview-path';
@@ -61,7 +61,7 @@ function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecor
   const decisionNote=approving&&approvalNote.length<10
     ? ['Reviewed all product details and confirmed the cover and offers match the submitted listing.',approvalNote].filter(Boolean).join(' ')
     : reason;
-  await command.run({action,requestId:crypto.randomUUID(),expectedRevision:String(view.revision),caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision),reason:decisionNote,checks:approving?{sameItem:reviewedAll,accurateCover:reviewedAll,eligibilityEvidence:requirements.map(requirement=>({requirement,reference:evidence[requirement]??''}))}:null,...(approving&&omitDiscounts?{omitDiscountOfferIds:unverifiedOfferIds}:{})},action==='approve_and_publish'||action==='publish_approved'?'The exact publication decision is recorded. Review the current availability below.':action==='approve_only'?'The exact version is approved and awaits a separate publishing action.':action==='reject'?'The candidate rejection and next step are recorded.':'The requested corrections are recorded for the owner.');}
+  await command.run({action,requestId:crypto.randomUUID(),expectedRevision:String(view.revision),caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision),reason:decisionNote,checks:approving?{sameItem:reviewedAll,accurateCover:reviewedAll,eligibilityEvidence:requirements.map(requirement=>({requirement,reference:evidence[requirement]??''}))}:null,...(approving&&omitDiscounts?{omitDiscountOfferIds:unverifiedOfferIds}:{})},action==='approve_and_publish'||action==='publish_approved'?'Publication saved. Check the product’s current order status.':action==='approve_only'?'Approved for later. Publish this version when it is ready.':action==='reject'?'The candidate rejection and next step are recorded.':'The requested corrections are recorded for the owner.');}
  // This existing capability is issued only after the server proves Super Admin and product.review.
  const canApproveAndPublish = view.canReview && view.canPublish && view.canManageAvailability;
  async function observePrice(offerId:string,reason:string){if(!view||!view.currentVersionId)return;await command.run({action:'observe_price',requestId:crypto.randomUUID(),expectedRevision:String(view.offerRevision),caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision),publicVersionId:view.currentVersionId,offerId,reason},'The current buyer price was saved for review.');}
@@ -96,7 +96,8 @@ function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecor
     <Eye aria-hidden="true" className="mt-0.5 size-4 shrink-0"/>
     <p>{published?held?'This version was published. Existing listing restrictions still apply.':'This exact version is published.':approved?'Publish this approved version. Existing stock and listing restrictions still apply.':'A current approval is needed to publish this version.'}</p>
    </div>
-   <PublishingChecks view={view} canApproveAndPublish={canApproveAndPublish}/>
+   <CurrentOrderStatus view={view} caseId={caseId} compact/>
+   {approved && <PublishingChecks view={view} canApproveAndPublish={canApproveAndPublish} publishOnly/>}
    {!recordedPricesReady&&<p className="text-sm text-[#A8232E]">The recorded original-price evidence needs review.</p>}
    {view.approvedOmittedDiscountOfferIds.length>0&&<p className="text-sm">The approval leaves out {view.approvedOmittedDiscountOfferIds.length} unverified {view.approvedOmittedDiscountOfferIds.length===1?'discount':'discounts'}.</p>}
    {approved&&<div className="space-y-3.5">
