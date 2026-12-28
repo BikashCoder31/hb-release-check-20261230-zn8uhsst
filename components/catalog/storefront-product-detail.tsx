@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Banknote, Check, MessageCircle, RotateCcw, Star, Store, Truck } from 'lucide-react';
-import { PhoneProductSummary, ProductOfferPrice, ProductOfferProvider } from '@/components/catalog/product-offer-selection';
-import { ProductPromiseSummary } from './product-promises';
+import { PhoneProductSummary, ProductOfferPrice, ProductOfferPromises, ProductOfferProvider } from '@/components/catalog/product-offer-selection';
 import { ProductGallery } from '@/components/catalog/product-gallery';
 import { ProductDelivery } from '@/components/commerce/product-delivery';
 import type { DeliveryRates } from '@/lib/checkout/delivery-rates';
@@ -72,11 +71,16 @@ export function StorefrontProductDetail({ product, deliveryRates, courierRates, 
         {sizeGuide && !preview && <a href="#product-size-guide" className={`${detailLink} underline underline-offset-4`}>See size guide</a>}
         {handmadeVariation && <p className="mt-2 text-sm text-[#46536f]">{handmadeColourNote}</p>}
         {showsDelivery ? <p className="mt-4 flex items-start gap-2 text-sm text-[#1f664b]"><Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{preparationLabel(product)}</p> : null}
-        <ProductPromiseSummary terms={product.offerSet?.details} legacyWarranty={product.warranty}
+        <ProductOfferPromises terms={product.offerSet?.details} legacyWarranty={product.warranty}
           returnable={preview?.seller?.returnKnown === false ? undefined : Boolean(product.returnEligible)}
           days={marketplace.returns.generalRequestWindowDays} enabled={marketplace.returns.changeOfMindEnabled}/>
         {(!preview || draftPreview) ? purchaseActions : null}
         <section className="mt-4" aria-label="Product description">
+          {!preview && product.originDisclosure && (
+            <p className="mb-2 wrap-break-word text-sm leading-6 text-[#46536f]">
+              <strong className="text-[#14213d]">Country of origin</strong> · {product.originDisclosure.replace(/ \(seller declared\)$/, '')}
+            </p>
+          )}
           <p className="whitespace-pre-line wrap-break-word text-base leading-7 text-[#46536f]">{product.descriptionEn}</p>
         </section>
       </div>
@@ -171,7 +175,7 @@ function ProductPurchaseFacts({ product, deliveryRates, courierRates, showsDeliv
 function ProductDetails({ product, showsDelivery, preview, occasionNames }: { product: PublicProductRow; showsDelivery: boolean; preview: boolean; occasionNames?: readonly string[] }) {
   const rows: Array<[string, ReactNode]> = [
     ['Materials', product.materials], ['Dimensions', product.dimensions], ['Size', product.size], ['Colour', colourWithoutHandmadeNote(product.colour ?? '')],
-    ['Variations', product.variations], ['Specifications', product.specifications], ['Country of origin', product.originDisclosure],
+    ['Variations', product.variations], ['Specifications', product.specifications], ['Country of origin', preview && product.originDisclosure],
     ['Care', product.careInstructions], ['Safe use', product.safetyInformation],
     ['Manufactured', product.manufacturedAt == null ? null : formatNepalDateOnly(product.manufacturedAt)],
     ['Expiry', product.expiresAt == null ? null : formatNepalDateOnly(product.expiresAt)],

@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import postcss from 'postcss';
 import { getPublishedProductBySlug } from '../lib/db/repositories/products';
+import { productOriginDisclosure } from '../lib/products/truthful-presentation';
 import { publishedOfferFixture } from './helpers/public-offer-fixture';
 import { stubFixtureImage, stubFixtureLink } from './helpers/browser-fixture-link';
 
@@ -14,6 +15,7 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   t.after(() => fixture.dispose());
   const product = await getPublishedProductBySlug(fixture.db, fixture.slug);
   assert.ok(product?.offerSet);
+  product.originDisclosure = productOriginDisclosure('NP', 'seller_declared');
   const set = product.offerSet;
   set.details = { ...set.details, sizeGuide: 'Small: Holds 100 ml\nMedium: Holds 250 ml\nLarge: Holds 350 ml', unitContents: 'One handmade cup' };
   const medium = set.offers.find(row => row.id === 'medium')!;
@@ -70,6 +72,11 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   }
 
   await visit('?colour=indigo');
+  const description = page.getByRole('region', { name: 'Product description' });
+  await description.getByText('Country of origin', { exact: true }).waitFor();
+  assert.equal(await description.locator('p').first().innerText(), 'Country of origin · Nepal');
+  assert.doesNotMatch(await description.innerText(), /seller declared/i);
+  assert.equal(await page.getByText('Country of origin', { exact: true }).count(), 1);
   const colour = page.getByRole('group', { name: 'Colour', exact: true });
   const size = page.getByRole('group', { name: 'Size', exact: true });
   const price = page.locator('[data-public-offer-price]');
@@ -142,5 +149,110 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   assert.equal(await price.count(), 0);
   await colour.getByRole('button', { name: 'Indigo' }).click();
   assert.equal(await add.isEnabled(), true);
+  // One size costs more. Swaps shown beside the buy buttons must follow the selection.
+  set.details = { ...set.details, exchangeEligible:'yes', exchangeSizes:'all', exchangeColours:'all' };
+  const small = set.offers.find(row => row.id === 'small')!;
+  small.pricePaisa = medium.pricePaisa;
+  await visit('?offer=medium');
+  await page.getByRole('region',{name:'Returns, exchanges and cover'}).getByText('This product · Brick Red / Small (sold out)',{exact:true}).waitFor();
+  small.available = 3;
+  small.orderable = true;
+  small.availability = 'available';
+  for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({width,height:840});
+    await visit('?offer=medium');
+    const policy=page.getByRole('region',{name:'Returns, exchanges and cover'});
+    await policy.getByText('This product · Brick Red / Small',{exact:true}).waitFor();
+    assert.doesNotMatch(await policy.innerText(),/Large|all sizes/i);
+    await colour.getByRole('button',{name:'Brick Red'}).click();
+    await size.getByRole('button',{name:'Large'}).click();
+    await policy.getByText('No exchange for this choice').waitFor();
+    assert.doesNotMatch(await policy.innerText(),/Small|Medium|Pickup and delivery/i);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  set.details.exchangeShopProduct='yes';
+  await visit('?offer=medium');
+  const mixedPolicy=page.getByRole('region',{name:'Returns, exchanges and cover'});
+  await mixedPolicy.getByText(/Another product from this shop at the same price/).waitFor();
+  assert.match(await mixedPolicy.innerText(),/Brick Red \/ Small/);
+  await colour.getByRole('button',{name:'Brick Red'}).click();
+  await size.getByRole('button',{name:'Large'}).click();
+  assert.match(await mixedPolicy.innerText(),/Another product from this shop at the same price/);
+  assert.doesNotMatch(await mixedPolicy.innerText(),/This product|No exchange/);
+
+  // Exercise the full product page, including old details a seller has turned off.
+  const base = { sizeGuide:set.details.sizeGuide, exchangeEligible:'yes', exchangeShopProduct:'yes' };
+  product.warranty = 'Old cover text';
+  for (const width of [390,820,1440]) {
+    await page.setViewportSize({width,height:844});
+    for (const [warrantyOffered, guaranteeOffered, note] of [
+      ['no','no','No warranty or guarantee offered.'], ['yes','no','No guarantee offered.'],
+      ['no','yes','No warranty offered.'], ['yes','yes',''],
+    ]) {
+      set.details = { ...base, warrantyOffered, guaranteeOffered, warrantyDuration:'6 months',
+        warrantyProvider:'Clay Studio', warrantyCoverage:'Loose handles and cracks in the glaze.',
+        warrantyTerms:'Contact support with your order number and a photo.',
+        guaranteeDuration:'30 days', guaranteePromise:'We will replace a cup if the handle comes loose.' };
+      await visit('?offer=medium');
+      await mixedPolicy.waitFor();
+      const dir = process.env.HB_PRODUCT_SCREENSHOTS;
+      const name = dir + '/cover-' + warrantyOffered + '-' + guaranteeOffered + '-' + width;
+      async function capture(suffix:string) {
+        await mixedPolicy.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+        if (width === 390) {
+          const box = await mixedPolicy.boundingBox();
+          const bar = await page.locator('[data-product-mobile-add]').boundingBox();
+          assert.ok(box && bar && box.y >= 0 && box.y + box.height <= bar.y);
+        }
+        if (dir) await mixedPolicy.screenshot({path:name+suffix+'.png',animations:'disabled'});
+      }
+      await capture('');
+      assert.equal(await page.getByRole('region',{name:'Returns, exchanges and cover'}).count(),1);
+      assert.equal(await page.getByText(/^No (warranty|guarantee).*offered\.$/).count(),note ? 1 : 0);
+      if (note) assert.equal(await page.getByText(note,{exact:true}).count(),1);
+      assert.doesNotMatch(await page.locator('body').textContent() ?? '',/Old cover text/);
+      for (const [kind, offered, duration, facts] of [
+        ['Warranty',warrantyOffered,'6 months',['Provided by','Clay Studio','What it covers','Loose handles and cracks in the glaze.',
+          'How to claim','Contact support with your order number and a photo.']],
+        ['Guarantee',guaranteeOffered,'30 days',['Seller’s promise','We will replace a cup if the handle comes loose.']],
+      ] as const) {
+        const summary = mixedPolicy.locator('summary').filter({hasText:kind});
+        const available = offered === 'yes';
+        assert.equal(await summary.count(), available ? 1 : 0);
+        assert.equal(await mixedPolicy.getByText(duration,{exact:true}).isVisible(),available);
+        if (available) {
+          assert.equal(await mixedPolicy.getByText(facts[0],{exact:true}).isVisible(),false);
+          await summary.press('Enter');
+        }
+        for (const text of facts) {
+          const fact = mixedPolicy.getByText(text,{exact:true});
+          assert.equal(await fact.count(),available ? 1 : 0);
+          assert.equal(await fact.isVisible(),available);
+        }
+      }
+      if (!note) await capture('-open');
+      assert.ok(await mixedPolicy.getByText(/wrong, damaged or faulty item/).isVisible());
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      for (const action of [add,buy]) {
+        assert.ok(await action.isEnabled());
+        await action.click({trial:true});
+      }
+    }
+  }
+  set.details = base;
+  await visit('?offer=medium');
+  await mixedPolicy.getByText(/Old cover text/).waitFor();
+  assert.doesNotMatch(await mixedPolicy.innerText(),/No warranty|guarantee/i);
+  product.warranty = null;
+  await visit('?offer=medium');
+  await mixedPolicy.waitFor();
+  assert.doesNotMatch(await mixedPolicy.innerText(),/warranty|guarantee/i);
+  set.details = { ...base, warrantyOffered:'yes', warrantyProvider:'P'.repeat(120),
+    warrantyDuration:'D'.repeat(120), warrantyCoverage:'X'.repeat(1500), warrantyTerms:'T'.repeat(1500) };
+  await page.setViewportSize({width:320,height:700});
+  await visit('?offer=medium');
+  await mixedPolicy.locator('summary').click();
+  assert.ok(await mixedPolicy.getByText('T'.repeat(1500)).isVisible());
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors, []);
 });
