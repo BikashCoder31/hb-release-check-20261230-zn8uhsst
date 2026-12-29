@@ -5,8 +5,9 @@ import { useState, type ReactNode } from 'react';
 import { taskDuration, taskTime } from '@/lib/admin/task-time';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
 import { detailText } from '@/lib/products/category-fields';
+import { productSavings } from '@/lib/products/discount';
 import { unrelatedPhotoCorrection } from '@/lib/products/guided-product-steps';
-import { offerPackedWeightGrams } from '@/lib/products/offer-contracts';
+import { offerMoney, offerPackedWeightGrams } from '@/lib/products/offer-contracts';
 import {
   choiceContents,
   choiceOptions,
@@ -40,6 +41,7 @@ export function SubmissionSummary({
   approved?: boolean;
 }) {
   const snapshot = view.candidate.snapshot;
+  const priceNote = view.canReview ? snapshot.priceRequest?.input.note.trim() : '';
   const {
     answers,
     mediaIds,
@@ -252,6 +254,12 @@ export function SubmissionSummary({
             Prices in NPR per choice
           </p>
         </div>
+        {priceNote && (
+          <p className="border-b px-3 py-2 text-sm">
+            <strong>Seller’s note about this price</strong>
+            <span className="block max-h-32 overflow-y-auto whitespace-pre-wrap">{priceNote}</span>
+          </p>
+        )}
         {firstStockReady && (
           <p className="bg-[#DFECE4] px-3 py-2 text-sm text-[#236548]">
             Stock confirmed. Publishing uses the latest counts. The seller only needs to update them if they change.
@@ -289,6 +297,11 @@ export function SubmissionSummary({
               const reference = omit.includes(row.id)
                 ? null
                 : verifiedPrice(row, view.priceReferences);
+              const proposed = actions && !omit.includes(row.id) && reference === null
+                ? offerMoney(row.compareAt)
+                : null;
+              const savings = prices.buyer === null ? null : productSavings(prices.buyer, reference ?? proposed);
+              const showComparison = proposed !== null || savings !== null;
               const options = axes.length
                 ? choiceOptions(row, axes)
                 : [
@@ -369,7 +382,7 @@ export function SubmissionSummary({
                     </span>
                     {amount(prices.seller)}
                   </td>
-                  <td className="text-muted-foreground">
+                  <td className={showComparison ? 'col-span-2 text-muted-foreground' : 'text-muted-foreground'}>
                     <span className="block text-xs @3xl:hidden">
                       Hastabazaar adds
                     </span>
@@ -377,8 +390,8 @@ export function SubmissionSummary({
                       ? 'Unavailable'
                       : '+' + amount(prices.added)}
                   </td>
-                  <td className="bg-[#f4f8f5] font-bold text-[#19543f]">
-                    <span className="block text-xs font-medium @3xl:hidden">
+                  <td className={'bg-[#f4f8f5] font-bold text-[#19543f]' + (showComparison ? ' col-span-full' : '')}>
+                    <span className={'text-xs font-medium @3xl:hidden ' + (showComparison ? 'mr-1' : 'block')}>
                       Buyer pays
                     </span>
                     {reference !== null &&
@@ -389,6 +402,22 @@ export function SubmissionSummary({
                         </s>
                       )}
                     {amount(prices.buyer)}
+                    {proposed !== null && (
+                      <span className="block text-xs font-medium text-[#704515]">
+                        Old price to check · NPR {amount(proposed)}
+                      </span>
+                    )}
+                    {savings && (
+                      <span className="block text-xs font-medium">
+                        {proposed !== null ? 'If verified · ' : ''}
+                        {savings.label.toUpperCase()} · Save NPR {amount(savings.savedPaisa)}
+                      </span>
+                    )}
+                    {showComparison && !savings && prices.buyer !== null && (
+                      <span className="block text-xs font-medium text-[#704515]">
+                        A discount needs an old price above the buyer price.
+                      </span>
+                    )}
                   </td>
                 </tr>
               );

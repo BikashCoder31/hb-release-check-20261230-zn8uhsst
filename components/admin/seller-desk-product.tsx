@@ -40,7 +40,7 @@ export function SellerDeskProduct({ view, caseId, disabled, reason, setReason, r
   const fullReview='/admin/products/publications/'+encodeURIComponent(caseId);
   return <section aria-label="Product review" className="min-w-0 space-y-3 rounded-xl border border-[#E4DACA] bg-white p-3 md:p-5">
     <SubmissionSummary view={view} caseId={caseId} compact actions={unverifiedPriceCount > 0
-      ? <UnverifiedDiscountNotice count={unverifiedPriceCount} canOmit={view.canManageAvailability} />
+      ? <UnverifiedDiscountNotice count={unverifiedPriceCount} canOmit={view.canManageAvailability} reviewPath={view.canReview ? fullReview : undefined} />
       : undefined}/>
     {view.pendingVersionId===view.candidate.versionId && <PublishingChecks view={view} canApproveAndPublish={canPublish}/>}
     <fieldset disabled={disabled} className="flex min-w-0 flex-wrap items-center gap-2">

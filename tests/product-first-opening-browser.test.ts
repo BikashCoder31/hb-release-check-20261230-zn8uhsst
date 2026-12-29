@@ -96,8 +96,16 @@ void test('first shop opening is explained without skipping product review and r
       if (url.pathname === '/api/admin/product-publications') return route.fulfill({ json: data });
       return route.abort();
     });
-    const open = async (screen: Screen, firstOpening: Opening, stock = 9, paused = false) => {
+    const open = async (screen: Screen, firstOpening: Opening, stock = 9, paused = false, discount?: 'proposed' | 'verified') => {
       data = review(screen, firstOpening, false, stock, false);
+      if (discount) {
+        Object.assign(data.candidate.snapshot.answers, { price: '300', returnEligible: 'no' });
+        Object.assign(data.candidate.snapshot.offers.offers[0], { price: '300', compareAt: '500' });
+        Object.assign(data.candidate.snapshot, { priceRequest: { input: { offerId: 'vase', note: 'See the dated sample catalogue.' } } });
+        if (discount === 'verified') Object.assign(data, {
+          priceReferences: [{ offerId: 'vase', decision: 'approved', sellingPaisa: 30000, comparePaisa: 50000 }],
+        });
+      }
       data.availability.ownerPaused = paused;
       await page.goto('https://product-opening.test/' + screen);
       const button = page.getByRole('button', { name: screen === 'approved' ? 'Publish now' : 'Approve & publish', exact: true });
@@ -150,6 +158,37 @@ void test('first shop opening is explained without skipping product review and r
     await open('desk','recheck');
     assert.match(await body(), /A Super Admin needs to check this shop again/);
     assert.doesNotMatch(await body(), /opens the shop automatically/);
+    for (const screen of ['desk', 'review'] as const) {
+      for (const discount of ['proposed', 'verified'] as const) {
+        const publish = await open(screen, null, 9, false, discount);
+        for (const width of [390, 820, 1440]) {
+          await page.setViewportSize({ width, height: 900 });
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          if (shots) await page.screenshot({ path: shots + '-' + screen + '-' + discount + '-' + width + '.png', fullPage: true });
+        }
+        assert.equal(await publish.isDisabled(), true);
+        assert.match(await body(), /315/);
+        assert.match(await body(), /See the dated sample catalogue\./);
+        const check = page.getByRole('link', { name: 'Check old price', exact: true });
+        if (discount === 'proposed') {
+          assert.match(await body(), /Old price to check · NPR 500/);
+          assert.match(await body(), /If verified · 37% OFF · Save NPR 185/);
+          assert.match(await body(), /Approval leaves out 1 unverified discount/);
+          if (screen === 'desk') {
+            assert.equal(await check.getAttribute('href'), '/admin/products/publications/first#original-price-evidence');
+          }
+          await check.click();
+          await page.getByRole('heading', { name: 'Review prices before discount' }).waitFor();
+          assert.equal(await page.locator('summary:focus').innerText(), 'Check a discount');
+        } else {
+          assert.equal(await check.count(), 0);
+          assert.doesNotMatch(await body(), /If verified|Approval leaves out/);
+          assert.equal(await page.locator('td s').innerText(), '500');
+          assert.match(await body(), /37% OFF · Save NPR 185/);
+        }
+        assert.deepEqual(writes, []);
+      }
+    }
     const approve = await open('desk', 'planned');
     refreshed = review('approved', 'planned', false, 9, false);
     await page.getByRole('checkbox').check();

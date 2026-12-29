@@ -124,7 +124,7 @@ function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecor
   <SubmissionSummary key={view.candidate.versionId} view={view} caseId={caseId}
    photoReview={!disabled&&view.canReview?{note:reason,onChange:note=>{setReason(note);setReviewedAll(false);}}:undefined} actions={
     view.canReview && actionable && unverifiedPriceCount>0
-      ? <UnverifiedDiscountNotice count={unverifiedPriceCount} canOmit={view.canManageAvailability}/> : undefined
+      ? <UnverifiedDiscountNotice count={unverifiedPriceCount} canOmit={view.canManageAvailability} reviewPath=""/> : undefined
   }/>
   {published && <p className="text-sm">{withdrawn?'This version was published. The listing is still withdrawn.':view.availability.ownerPaused?'This version was published. New orders are paused.':'This exact version is published.'}</p>}
   {view.caseState==='resolved'&&!published&&<p className="text-sm">This review is closed. You can still check the original submission and decisions.</p>}

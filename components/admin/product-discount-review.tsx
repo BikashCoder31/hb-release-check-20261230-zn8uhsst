@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { openDiscountReview } from './discount-omission-option';
 import { taskTime } from '@/lib/admin/task-time';
 import { parseNepalDateTime } from '@/lib/commission/rates';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
@@ -58,6 +59,10 @@ export function DiscountReview({
   const [checkedThrough, setCheckedThrough] = useState('');
   const [basis, setBasis] = useState('');
   const snapshot = view.candidate.snapshot;
+  useEffect(() => {
+    // The review is loaded after the browser first tries to follow the link.
+    if (window.location.hash === '#original-price-evidence') openDiscountReview();
+  }, []);
   const matrix = snapshot.offers;
   const claims = matrix.offers.filter((row) => row.included && row.compareAt);
   const choice = claims.find((offer) => offer.id === offerId) ?? claims[0];
