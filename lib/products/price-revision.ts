@@ -3,7 +3,7 @@ import {digestFormRequest} from '../forms/submission';
 import {getProductWorkspace,submitRetainedPriceIntake,type IntakeSnapshot} from './intake-workspace';
 import {publicationHead,publicationHeadGuard} from './publication-candidates';
 import {offerGuard,OfferError} from './offer-support';
-import {offerMoney} from './offer-contracts';
+import {offerMoney,physicalOfferIdentity} from './offer-contracts';
 import {getProductIntakeDraft} from './category-contracts';
 import {applyPackedWeightCorrections} from './packed-weight-corrections';
 
@@ -19,16 +19,28 @@ export async function submitProductPriceRevision(db:D1Database,ctx:CommandContex
  if(receipt.replayed)retained=receipt.result as typeof retained;
  else{
   const publication=work.publication,head=publication?await publicationHead(db,publication.productId):null;
-  if(!publication||!head||!head.currentVersionId||head.currentVersionId!==input.baseVersionId||String(head.revision)!==ctx.expectedRevision||String(work.revision)!==input.expectedDraftRevision)throw new OfferError('Compare the current public version and private draft before submitting this price request.');
+  if(!publication?.current||!head||!head.currentVersionId||publication.currentVersionId!==head.currentVersionId||head.currentVersionId!==input.baseVersionId||String(head.revision)!==ctx.expectedRevision||String(work.revision)!==input.expectedDraftRevision)throw new OfferError('Compare the current public version and private draft before submitting this price request.');
   if(!work.case||input.expectedCaseId!==work.case.caseId||input.expectedCaseRevision!==String(work.case.revision)||input.replaceVersionId!==work.case.versionId)throw new OfferError('The current review case changed. Compare it before choosing which price proposal to submit.');
   const base=await db.prepare('SELECT v.snapshot_json AS snapshot FROM product_publication_candidates c JOIN product_intake_workspace_versions v ON v.id=c.workspace_version_id WHERE c.id=? AND c.product_id=?').bind(input.baseVersionId,publication.productId).first<{snapshot:string}>();
   if(!base)throw new OfferError('An exact accepted public baseline is required. Reconcile this legacy listing before requesting a price-only change.');
   const snapshot=JSON.parse(base.snapshot) as IntakeSnapshot,row=snapshot.offers.offers.find(offer=>offer.id===input.offerId&&offer.included);
   if(!row)throw new OfferError('Choose an included offer from the current public version.',400);
+  // A reviewer may have published the selling price without the earlier
+  // comparison. Start every choice at the accepted price pair, not the
+  // seller's original request. Keep the retained draft and decision intact.
+  const accepted=new Map(publication.current.offers.map(offer=>[offer.id,offer]));
+  for(const choice of snapshot.offers.offers){
+   if(!choice.included)continue;
+   const approved=accepted.get(choice.id);
+   if(!approved||physicalOfferIdentity({...approved,stockIntent:''})!==physicalOfferIdentity(choice))
+    throw new OfferError('The published choices changed. Refresh the product before updating its price.');
+   choice.price=approved.price;
+   choice.compareAt=approved.compareAt;
+  }
   await applyPackedWeightCorrections(db,input.draftId,0,snapshot);
   const price=input.price.trim(),comparison=input.compareAt===undefined?row.compareAt:input.compareAt.trim();
   if(comparison!==''&&(offerMoney(comparison)===null||offerMoney(comparison)!<=offerMoney(price)!))throw new OfferError('The proposed original price must remain higher than the selling price; explicitly remove an inapplicable comparison.',400);
-  if(row.price===price&&row.compareAt===comparison)throw new OfferError('Enter an actual selling or comparison price change.',400);
+  if(offerMoney(row.price)===offerMoney(price)&&offerMoney(row.compareAt)===offerMoney(comparison))throw new OfferError('Enter an actual selling or comparison price change.',400);
   row.price=price;row.compareAt=comparison;
   snapshot.priceRequest={requestId:ctx.requestId,expectedRevision:ctx.expectedRevision,input:structuredClone(input)};
   const versionId=crypto.randomUUID();retained={versionId,draftRevision:work.revision};
