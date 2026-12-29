@@ -12,9 +12,12 @@ import { Button } from '@/components/ui/button';
 import { WhoseTurn, type WhoseTurnStatus } from '@/components/ui/whose-turn';
 import { sendJson } from '@/lib/http/client-request';
 import type { SellerProductRow } from '@/lib/db/repositories/products';
+import type { PricingMode } from '@/lib/products/price-additions';
+import { CataloguePriceChange } from './catalogue-price-change';
 import { canEditSellerInventory, sellerDate, sellerMoney } from '@/lib/seller/presentation';
 
 export type CatalogueRow = SellerProductRow & {
+  priceDraftId?: string;
   workspace?: boolean; request?: 'help' | 'category'; hiddenBy?: 'staff' | 'seller' | null;
   ownerPaused?: boolean; visible?: boolean; orderTask?: {name: string; seller: boolean; href: string};
   offerManaged?: boolean; pendingCounts?: number; orderingEnabled?: boolean;
@@ -63,7 +66,7 @@ function productState(product: CatalogueRow): { status: string; tone: string; tu
   }
 }
 
-export function ProductCatalogue({ rows }: { rows: readonly CatalogueRow[] }) {
+export function ProductCatalogue({ rows, ownerId, pricing }: { rows: readonly CatalogueRow[]; ownerId: string; pricing: PricingMode | null }) {
   const router = useRouter();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
@@ -166,7 +169,15 @@ export function ProductCatalogue({ rows }: { rows: readonly CatalogueRow[] }) {
               <Link className="section-link inline-flex min-h-11 items-center" href={base + '/availability#listing-visibility'}>Hide product…</Link> : null}
             {state.action ? <Link className="inline-flex min-h-11 items-center text-[0.8125rem] font-semibold text-[#A8232E] underline underline-offset-4" href={editHref}>{state.action}</Link> : null}
           </td>
-          <td className="col-start-3 row-start-1 self-start pt-2 text-right font-bold tabular-nums md:col-start-auto md:row-start-auto md:self-center md:pt-0">{product.pricePaisa > 0 ? sellerMoney(product.pricePaisa) : '—'}</td>
+          <td className="col-start-3 row-start-1 min-w-0 self-start pt-2 text-right font-bold tabular-nums md:col-start-auto md:row-start-auto md:self-center md:pt-0">
+            <div className="[overflow-wrap:anywhere]">{product.pricePaisa > 0 ? sellerMoney(product.pricePaisa) : '—'}</div>
+            {product.status === 'published' && (product.priceDraftId ? (
+              <CataloguePriceChange key={product.priceDraftId} ownerId={ownerId} productId={product.id}
+                productName={product.nameEn} draftId={product.priceDraftId} pricing={pricing} />
+            ) : (
+              <Link href={editHref} className="inline-flex min-h-11 items-center text-[0.8125rem] font-semibold text-[#A8232E] underline underline-offset-4">Price &amp; details</Link>
+            ))}
+          </td>
           <td className="col-span-full min-w-0 justify-self-end text-right md:col-span-1">
             {product.workspace ? <span aria-label="Draft stock">—</span> : product.offerManaged ? <div className="text-sm">
               <p className="font-bold tabular-nums">{product.inventoryQuantity || (product.pendingCounts ? 'Check counts' : product.status==='published' ? 0 : '—')}</p>

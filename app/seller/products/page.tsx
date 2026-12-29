@@ -14,6 +14,7 @@ import { productClosureBlockers } from '@/lib/db/repositories/product-closure';
 import { listSellerProducts, type SellerProductRow } from '@/lib/db/repositories/products';
 import { loadQueryPresentationConfig, queryFieldPresentation } from '@/lib/catalog/shop-query';
 import { getSellerReadiness } from '@/lib/sellers/readiness';
+import { variantPricingMode } from '@/lib/products/variant-pricing';
 import { publicProductEligibility, publicProductVisibility } from '@/lib/products/eligibility';
 import { publicCatalogueInventory } from '@/lib/products/public-catalogue-query';
 import { sellerIntakeStateSql } from '@/lib/products/review-queue';
@@ -35,7 +36,7 @@ function matchesStatus(product: CatalogueRow, status: string) {
   const state = product.displayStatus ?? product.status;
   if (status === 'all') return true;
   if (status === 'hidden') return product.status === 'published' && Boolean(product.hiddenBy);
-  if (status === 'published' && product.hiddenBy) return false;
+  if (status === 'published') return product.status === 'published' && !product.hiddenBy;
   if (status === 'pending') return ['submitted', 'under_review', 'approved'].includes(state);
   if (status === 'out_of_stock') return product.status === 'published' && product.inventoryQuantity === 0;
   return state === status;
@@ -55,7 +56,7 @@ export default async function SellerProductsPage({
   const database = requireDatabase(env as unknown as { DB?: D1Database });
   const now = new Date().getTime();
   const { stock, pendingCounts } = publicCatalogueInventory(database);
-  const [listings, presentation, publicShop, sales, workspaces, inventory, readiness] = await Promise.all([
+  const [listings, presentation, publicShop, sales, workspaces, inventory, readiness, pricing] = await Promise.all([
     listSellerProducts(database, sellerId, { search }),
     loadQueryPresentationConfig(database, 'seller.product-filter'),
     getPublicMakerProfile(database, sellerId),
@@ -82,6 +83,7 @@ export default async function SellerProductsPage({
        EXISTS(SELECT 1 FROM product_offer_heads h WHERE h.product_id=products.id AND h.inventory_mapped=1)) AS offerManaged
       FROM products WHERE products.seller_id=?`).bind(sellerId).all<{ id: string; quantity: number; offerManaged: number; pendingCounts: number; eligible: number; ownerPaused: number; visible: number; hiddenBy: 'seller' | 'staff' | null }>(),
     getSellerReadiness(database, sellerId, now).catch(() => null),
+    variantPricingMode(database).catch(() => null),
   ]);
   const searchField = queryFieldPresentation('seller.product-filter', presentation.config, 'q', {
     label: 'Search products', placeholder: 'Search by name or code',
@@ -111,6 +113,7 @@ export default async function SellerProductsPage({
     const state = product.status === 'archived' ? undefined : displayStatus(draft?.state);
     return {
       ...product,
+      priceDraftId: product.status === 'published' ? draft?.id : undefined,
       displayStatus: state,
       hiddenBy: availableStock.get(product.id)?.hiddenBy,
       ownerPaused: Boolean(availableStock.get(product.id)?.ownerPaused),
@@ -189,7 +192,7 @@ export default async function SellerProductsPage({
       </div>
       {searchField.helpText ? <p id="seller-product-search-help" className="text-sm text-muted-foreground">{searchField.helpText}</p> : null}
       {presentation.unavailable ? <output className="block text-sm text-muted-foreground">Search presentation is unavailable. Standard search remains available.</output> : null}
-      {rows.length ? <ProductCatalogue key={JSON.stringify([activeStatus, search])} rows={rows} /> : (
+      {rows.length ? <ProductCatalogue key={JSON.stringify([seller.userId, activeStatus, search])} rows={rows} ownerId={seller.userId} pricing={pricing} /> : (
         <SellerEmpty icon={PackagePlus}
           title={search || activeStatus !== 'all' ? 'No products match this view' : 'Add your first product'}
           description={search || activeStatus !== 'all' ? 'Change the search or status filter to see other listings.' : 'Add photos, price and details, then send your product for review.'}
