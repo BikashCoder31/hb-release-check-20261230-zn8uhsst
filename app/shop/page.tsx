@@ -6,7 +6,7 @@ import { MessageCircle, PackageOpen, Search } from 'lucide-react';
 
 import { CatalogueFilters } from '@/components/catalog/catalog-filters';
 import { MobileCatalogFilters } from '@/components/catalog/mobile-catalog-filters';
-import { ProductDiscount } from '@/components/catalog/product-discount';
+import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { SearchSuggestionField } from '@/components/catalog/search-suggestion-field';
 import { ShopSort } from '@/components/catalog/shop-sort';
 import { HomepageBanner } from '@/components/homepage/homepage-banner';
@@ -312,8 +312,8 @@ function ShopProductGrid({ products, sponsored = false }: { products: readonly P
                 <span className="block">{product.legalSellerName ? `Sold and invoiced by ${product.legalSellerName}` : 'Seller and invoice identity require review'}</span>
               </> : <><span className="sr-only">Sold by </span>{product.tradingName}<span className="sr-only"> · Through Hastabazaar</span></>}
             </p>
-            <p className="mt-2 font-semibold">{product.pricePaisa === null ? 'Price unavailable' : `${product.priceFrom ? 'From ' : ''}${money(product.pricePaisa)}`}</p>
-            <ProductDiscount pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} />
+            <p className="mt-2 font-semibold">{product.pricePaisa === null ? 'Price unavailable'
+              : <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />}</p>
             {!product.purchasable || product.inventoryQuantity < 1 ? <p className="mt-1 text-xs text-[#675b4e]">Currently unavailable to order</p> : null}
           </Link>
         );

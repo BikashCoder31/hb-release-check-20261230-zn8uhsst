@@ -13,6 +13,7 @@ import type { PublicOfferSet } from '@/lib/products/public-offers';
 import { packedWeightLabel } from '@/lib/shipping/packed-weight';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
 import { ProductDiscount } from './product-discount';
+import { StorefrontPrice } from './storefront-price';
 import { ProductPromiseSummary } from './product-promises';
 import { matchingExchange } from '@/lib/products/product-promises';
 
@@ -210,14 +211,16 @@ function ScopedProductOfferProvider({ productId, offerSet, children, preview = f
   );
 }
 
-export function PhoneProductSummary({ name, pricePaisa, from, purchasable }: {
-  name: string; pricePaisa: number | null; from?: boolean; purchasable: boolean;
+export function PhoneProductSummary({ name, pricePaisa, compareAtPricePaisa, from, purchasable }: {
+  name: string; pricePaisa: number | null; compareAtPricePaisa?: number | null; from?: boolean; purchasable: boolean;
 }) {
   const context = useProductOfferSelection();
-  const price = context?.set || context?.missing ? context.display.pricePaisa : pricePaisa;
+  const display = context?.set || context?.missing ? context.display : null;
+  const price = display ? display.pricePaisa : pricePaisa;
   return <div className="mb-3 space-y-1 lg:hidden">
     <h1 className="wrap-anywhere font-heading text-2xl font-semibold">{name}</h1>
-    {price !== null && <p className="text-xl font-bold">{(context?.set ? context.display.from : from) ? 'From ' : ''}{money(price)}</p>}
+    {price !== null && <StorefrontPrice variant="phone" pricePaisa={price}
+      originalPaisa={display ? display.compareAtPricePaisa : compareAtPricePaisa} from={display ? display.from : from} />}
     <p className="text-sm font-medium">{context?.guidance ?? (purchasable ? 'Available to order' : 'This item can’t be ordered right now.')}</p>
   </div>;
 }
@@ -264,11 +267,13 @@ export function ProductOfferPrice({ pricePaisa, compareAtPricePaisa, priceFrom, 
       </fieldset>
     )}
     <div className="mt-2 space-y-2 text-sm" aria-live="polite" aria-atomic="true">
-      {price !== null ? (
+      {price !== null ? preview ? (
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <p className="wrap-break-word text-3xl font-bold tracking-tight text-[#14213d] sm:text-4xl" data-public-offer-price>{(display ? display.from : priceFrom) ? 'From ' : ''}{money(price)}</p>
           <ProductDiscount pricePaisa={price} originalPaisa={comparison} />
         </div>
+      ) : (
+        <StorefrontPrice variant="detail" pricePaisa={price} originalPaisa={comparison} from={display ? display.from : priceFrom} />
       ) : !context?.missing ? <p className="text-muted-foreground">{preview ? 'Price not provided.' : 'No current offer price is available.'}</p> : null}
       {measures && <p className="wrap-anywhere"><strong>{sizeName}</strong> · {measures}</p>}
       {selected && (!preview || selected.unitsPerOffer > 0) && <p className="text-muted-foreground">Each purchase includes {selected.unitsPerOffer} {selected.baseUnit}{selected.unitsPerOffer === 1 ? '' : 's'}.</p>}

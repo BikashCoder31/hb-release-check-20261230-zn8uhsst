@@ -48,7 +48,7 @@ export function StorefrontProductDetail({ product, deliveryRates, courierRates, 
     <ProductOfferProvider productId={product.id} offerSet={product.offerSet} preview={Boolean(preview)}
       initialOfferId={preview ? preview.offerId : initialChoice?.offer} initialColourId={preview ? undefined : initialChoice?.colour} phonePreview={phonePreview}>
       <div className="min-w-0">
-        {!preview && <PhoneProductSummary name={product.nameEn} pricePaisa={product.pricePaisa} from={product.priceFrom}
+        {!preview && <PhoneProductSummary name={product.nameEn} pricePaisa={product.pricePaisa} from={product.priceFrom} compareAtPricePaisa={product.compareAtPricePaisa}
           purchasable={Boolean(product.purchasable && product.inventoryQuantity > 0)} />}
         <ProductGallery key={product.id} media={product.media} productName={product.nameEn} phonePreview={phonePreview} />
       </div>

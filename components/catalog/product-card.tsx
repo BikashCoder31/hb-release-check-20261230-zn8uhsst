@@ -1,4 +1,4 @@
-import { ProductDiscount } from '@/components/catalog/product-discount';
+import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { SellerDisclosure } from '@/components/commerce/seller-disclosure';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -54,11 +54,11 @@ export function ProductCard({
           </p>
         ) : null}
         {product.tradingName ? <SellerDisclosure managed={product.participationRoute==='managed_maker'} supplierName={product.makerName??product.tradingName} legalSellerName={product.legalSellerName}/> : null}
-        <p className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-primary">
-          {product.price?`${product.priceFrom?'From ':''}NPR ${product.price}`:'Price unavailable'}
-          <ArrowUpRight className="size-4 shrink-0" />
+        <p className="mt-2 flex items-start justify-between gap-2 text-sm font-semibold text-primary">
+          {product.pricePaisa != null ? <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />
+            : product.price?`${product.priceFrom?'From ':''}NPR ${product.price}`:'Price unavailable'}
+          <ArrowUpRight className="mt-0.5 size-4 shrink-0" />
         </p>
-        {product.pricePaisa ? <ProductDiscount pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} /> : null}
         {product.purchasable === false ? <p className="mt-1 text-sm text-muted-foreground">Not available to order yet</p> : null}
       </div>
     </Link>
