@@ -5,9 +5,11 @@ import { normalizeDistrict } from './nepal-address';
 export const DELIVERY_ESTIMATE_NOTICE =
   'This estimate uses the current district rate. It does not confirm delivery availability at your address. Delivery is available only to an address accepted for your order.';
 
-export function explainShopDelivery(shopCount: number) {
+export function explainShopDelivery(shopCount: number, fee: 'per-shop' | 'combined-price' | 'pending' = 'per-shop') {
   if (shopCount < 1) return '';
   if (shopCount === 1) return 'Items from the same shop share one delivery fee.';
+  if (fee !== 'per-shop') return `Your items come from ${shopCount} shops. Each shop sends its own parcel. ${fee === 'pending'
+    ? 'Check the full delivery price at checkout.' : 'One delivery fee covers all the parcels.'}`;
   return `Your items come from ${shopCount} shops. Each shop sends its own parcel, so there are ${shopCount} delivery fees even when all parcels go to the same address.`;
 }
 

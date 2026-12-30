@@ -1,4 +1,5 @@
 import { bookingRoleBlock } from '../delivery/booking-choice';
+import { returnTimes } from '../returns/windows';
 import type { LedgerReadiness } from '../operations/ledger-readiness';
 import type { ReviewFundingStatus } from '../incentives/review-reward-funding';
 import {
@@ -15,6 +16,7 @@ import {
 // evidence, account identifiers or inventory commit guards to the browser.
 export type OperationsSetup = {
   analytics?: boolean;
+  giftSeasonRecords?: boolean;
   deliveryFunding?: { orders: number; spentPaisa: number } | null;
   conversions: boolean;
   practiceRegistrations?: boolean;
@@ -133,7 +135,8 @@ export function controlStatus(
       parent: limited.find((k) => k !== key),
       detail: features[limited[0]].name + ' is limited to selected shops.',
     };
-  return { status: 'Allowed', detail: features[key].on };
+  const windows = rule(key).returnWindows;
+  return { status: 'Allowed', detail: windows ? returnTimes(windows) : features[key].on };
 }
 
 // Compare both choices at the same time, including scheduled parent rules.
@@ -169,6 +172,15 @@ export function affectedShops(
   return { changed, packing };
 }
 
+export const missingSetup = {
+  warehouseCustody:
+    'Set up an open site and bin in Parcel storage first. You can add a bin while storage is off.',
+  parcelHandover:
+    'Ask the service owner to check parcel weight records before sellers record pickup receipts.',
+  seasonalGifts:
+    'Ask the service owner to check gift season records. You can still edit the list of occasions.',
+};
+
 export function setupNote(
   key: Feature,
   setup?: Partial<OperationsSetup>,
@@ -176,6 +188,15 @@ export function setupNote(
   rule?: Rule,
 ) {
   if (!setup) return null;
+  if (key === 'seasonalGifts' && setup.giftSeasonRecords === false)
+    return missingSetup.seasonalGifts;
+  if (key === 'warehouseCustody' && setup.station?.openBins === 0)
+    return missingSetup.warehouseCustody;
+  if (
+    key === 'parcelHandover' &&
+    (setup.shipping?.weights ?? setup.station?.weightsReady) === false
+  )
+    return missingSetup.parcelHandover;
   if (
     (key === 'shopAnalytics' || key === 'discoveryReports') &&
     setup.analytics === false
@@ -281,8 +302,7 @@ export function setupNote(
     const station = setup.station;
     if (station.stage === 'problem')
       return 'The last equipment or courier check failed. Start a new check in Warehouse stock before taking in more items.';
-    if (!station.openBins)
-      return 'Set up an open site and bin in Parcel storage first.';
+    if (!station.openBins) return missingSetup.warehouseCustody;
     if (
       !station.ready ||
       !station.expires ||

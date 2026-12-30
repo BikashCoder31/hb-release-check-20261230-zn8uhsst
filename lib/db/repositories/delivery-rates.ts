@@ -1,6 +1,6 @@
 import { recordStaffAuthorizationOutcome } from '../../operations/authorization-audit';
 import { operationalBusinessNotificationStatements } from '../../operations/business-notifications';
-import {validateDeliveryRates,type DeliveryRates} from '../../checkout/delivery-rates';
+import {DEFAULT_ADDITIONAL_SHOP_PERCENT,validateDeliveryRates,type DeliveryRates} from '../../checkout/delivery-rates';
 import {buildFormAnswerInsert} from './form-answers';
 import type {FormAnswerSnapshot} from '../../forms/types';
 export class DeliveryRateConflictError extends Error {}
@@ -33,6 +33,10 @@ export async function saveDeliveryRates(db:D1Database,o:{actorId:string;expected
    return;
   }
  }
+ // Older forms do not submit this field. They must never silently reset a custom charge.
+ if (config.additionalShopPercent === undefined &&
+     ((await getDeliveryRates(db)).additionalShopPercent ?? DEFAULT_ADDITIONAL_SHOP_PERCENT) !== DEFAULT_ADDITIONAL_SHOP_PERCENT)
+   throw new DeliveryRateConflictError('Refresh delivery charges and check the price for each extra shop.');
  const id=crypto.randomUUID(),guard=crypto.randomUUID();
  try{await db.batch([
  db.prepare("UPDATE delivery_rate_current SET version_id=version_id WHERE id='default'"),

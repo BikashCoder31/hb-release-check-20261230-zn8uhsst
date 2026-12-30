@@ -83,6 +83,17 @@ const groups: { title: string; tools: Tool[] }[] = [
     title: 'Warehouse, printer and courier',
     tools: [
       {
+        key: 'warehouseCustody',
+        instructions:
+          'Super Admin can add a bin before turning on storage. You can still release a stored parcel while storage is paused.',
+      },
+      {
+        key: 'parcelHandover',
+        instructions:
+          'Keep packing slips and parcel codes on for the same shop. The seller checks the saved weight and tracking number at pickup.',
+        link: ['Check booked pickups', '/admin/orders/dispatch'],
+      },
+      {
         key: 'warehouseInventory',
         instructions:
           'Set up a site and bins in Parcel storage. Print and scan a sample. Record a courier check before moving stock.',
@@ -123,6 +134,29 @@ const groups: { title: string; tools: Tool[] }[] = [
       },
     ],
   },
+  {
+    title: 'Gift seasons and reports',
+    tools: [
+      {
+        key: 'seasonalGifts',
+        instructions:
+          'Choose an occasion in the catalogue. Open Group and gift season to set the dates in Nepal time. Pausing keeps the dates.',
+        link: [
+          'Edit gift seasons',
+          '/admin/catalog?view=occasions#gift-seasons',
+        ],
+      },
+      {
+        key: 'discoveryReports',
+        instructions:
+          'Check that visits are counted. The report hides small groups to protect shoppers.',
+        link: [
+          'View gift reports',
+          '/admin/catalog?view=occasions#gift-seasons',
+        ],
+      },
+    ],
+  },
 ];
 
 export function SetupFacts({
@@ -137,6 +171,19 @@ export function SetupFacts({
   if (!setup) return null;
   const { station, funding, recovery, shipping } = setup;
   const notes: string[] = [];
+  if (feature === 'warehouseCustody' && station)
+    return (
+      <p className="text-sm">
+        Open bins · {station.openBins}.{' '}
+        <Link className="underline" href="/admin/orders/custody#locations">
+          Manage sites and bins
+        </Link>
+      </p>
+    );
+  if (feature === 'parcelHandover' && shipping?.weights)
+    notes.push(
+      'Parcel weight records are ready. Each parcel still needs its own weight and a booked pickup.',
+    );
   if (
     (feature === 'shopAnalytics' || feature === 'discoveryReports') &&
     setup.analytics !== undefined
@@ -357,7 +404,10 @@ export function SetupChecks({
                 : { on: 'On', off: 'Off', paused: 'Paused' }[rule.mode];
             const parents = controlDependencies(key);
             const access = controlStatus(panel.settings, key, now, setup);
-            const note = setupNote(key, setup, now, rule);
+            const note =
+              access.status === 'Check setup'
+                ? access.detail
+                : setupNote(key, setup, now, rule);
             return (
               <div
                 key={key}

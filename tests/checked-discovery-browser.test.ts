@@ -27,7 +27,18 @@ const runtime = {
 Object.assign(globalThis, { discoveryRuntime: runtime });
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier.endsWith('.css'))
+      return {
+        url: 'data:text/javascript,export default {}',
+        shortCircuit: true,
+      };
     const stubs: Record<string, string> = {
+      '@/lib/auth/customer':
+        'export async function getCustomerReadContext(){return {customer:null,authenticated:false}}',
+      '@/app/auth':
+        'export function signInPath(path){return "/sign-in?returnTo="+encodeURIComponent(path)}',
+      'next/navigation':
+        'export function useRouter(){return {refresh(){}}} export function usePathname(){return "/products"} export function useSearchParams(){return new URLSearchParams()} export function notFound(){throw Error("Missing product")}',
       'cloudflare:workers': 'export const env=globalThis.discoveryRuntime',
       '@/lib/auth/staff':
         'export class StaffAuthorizationError extends Error{};export async function requireStaffApi(){return {id:"reviewer",role:"super_admin"}}',
@@ -58,10 +69,11 @@ registerHooks({
 });
 
 void test(
-  'Super Admin checks facts and edits bilingual gift advice for signed-out buyers at both widths',
+  'Super Admin checks facts and edits gift advice, filter labels, order and product suggestions at both widths',
   { timeout: 130000 },
   async (t) => {
     const { default: Shop } = await import('../app/shop/page');
+    const { default: Product } = await import('../app/products/[slug]/page');
     const suggestions = await import('../app/api/search/suggestions/route');
     const publication =
       await import('../app/api/admin/product-publications/route');
@@ -79,7 +91,9 @@ void test(
       import { CatalogueFilters } from './components/catalog/catalog-filters';
       import { MobileCatalogFilters } from './components/catalog/mobile-catalog-filters';
       const data=window.data;
-      if (location.pathname==='/shop') {
+      if (location.pathname.startsWith('/products/')) {
+        // Product suggestions are server rendered.
+      } else if (location.pathname==='/shop') {
         if(data.search) createRoot(document.getElementById('suggest')).render(<SearchSuggestionField {...data.search}/>);
         if(data.gift) createRoot(document.getElementById('gift')).render(<GiftFinder {...data.gift}/>);
         if(data.sheet) createRoot(document.getElementById('filters')).render(
@@ -115,7 +129,7 @@ void test(
       await postcss([tailwind()]).process(
         (await readFile('app/globals.css', 'utf8')).replace(
           "@import 'tailwindcss';",
-          "@import 'tailwindcss' source(none);\n@source '../components';\n@source '../app/shop';",
+          "@import 'tailwindcss' source(none);\n@source '../components';\n@source '../app/shop';\n@source '../app/products';",
         ),
         { from: 'app/globals.css' },
       )
@@ -183,7 +197,15 @@ void test(
           if (!req.isNavigationRequest()) return route.abort();
           let html = '<main style="padding:12px"></main>';
           let data: unknown;
-          if (url.pathname === '/shop') {
+          if (url.pathname.startsWith('/products/')) {
+            const slug = decodeURIComponent(
+              url.pathname.slice('/products/'.length),
+            );
+            html = renderToStaticMarkup(
+              await Product({ params: Promise.resolve({ slug }) }),
+            );
+            data = {};
+          } else if (url.pathname === '/shop') {
             const params: Record<string, string | string[]> = {};
             for (const key of url.searchParams.keys()) {
               const values = url.searchParams.getAll(key);
@@ -212,7 +234,7 @@ void test(
           return route.fulfill({
             contentType: 'text/html',
             body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-          <style>${css}${url.pathname === '/shop' ? '' : admin}</style>${html}
+          <style>${css}${url.pathname.startsWith('/admin/') ? admin : ''}</style>${html}
           <script>window.data=${JSON.stringify(data).replaceAll('<', '\\u003c')}</script><script src="/bundle.js"></script>`,
           });
         } catch (error) {
@@ -342,6 +364,86 @@ void test(
         assert.equal(suggestionUrl.searchParams.get('verifiedOrigin'), '1');
         await page.getByRole('option', { name: 'Fictional new cup' }).waitFor();
         await fits();
+        const filters = await edit('Shop filters and counts');
+        await filters
+          .getByText('Search and sort names', { exact: true })
+          .click();
+        await filters
+          .getByRole('group', { name: 'Search', exact: true })
+          .getByLabel('English name')
+          .fill('Look in this shop');
+        await filters
+          .getByRole('group', { name: 'Sort', exact: true })
+          .getByLabel('English name')
+          .fill('Arrange results');
+        await filters
+          .locator('summary')
+          .filter({ hasText: 'Category' })
+          .click();
+        await filters
+          .getByRole('group', { name: 'Category', exact: true })
+          .getByLabel('English name')
+          .fill('Kind of craft');
+        await filters
+          .getByRole('group', { name: 'Category', exact: true })
+          .getByLabel('Nepali name')
+          .fill('शिल्पको प्रकार');
+        await filters
+          .getByRole('button', { name: 'Move Verified origin up' })
+          .click();
+        await filters
+          .locator('summary')
+          .filter({ hasText: 'Verified origin' })
+          .click();
+        const group = filters.getByRole('group', {
+          name: 'Verified origin',
+          exact: true,
+        });
+        await group
+          .getByLabel('English name')
+          .fill('Place of origin checked by staff');
+        await group.getByLabel('Nepali name').fill('उत्पत्तिको ठाउँ जाँचिएको');
+        await filters
+          .locator('summary')
+          .filter({ hasText: 'Ready to dispatch' })
+          .click();
+        await filters
+          .getByRole('group', { name: 'Ready to dispatch', exact: true })
+          .getByLabel('English name')
+          .fill('R'.repeat(48));
+        await fits();
+        await save('Shop filters and counts');
+        await page.goto(shared);
+        const quick = page.locator('[aria-label="Quick filters"]');
+        await page
+          .getByRole('combobox', { name: 'Look in this shop' })
+          .waitFor();
+        await page.getByLabel('Arrange results').waitFor();
+        await quick.getByText('Kind of craft', { exact: true }).waitFor();
+        assert.match(
+          await quick.locator(':scope > a').first().innerText(),
+          /^Place of origin checked by staff \(1\)/,
+        );
+        await fits();
+        await page.getByRole('button', { name: /More filters/ }).click();
+        assert.equal(
+          await sheet
+            .locator('input[type=checkbox]')
+            .first()
+            .getAttribute('name'),
+          'verifiedOrigin',
+        );
+        assert.equal(
+          await sheet.getByLabel(/उत्पत्तिको ठाउँ जाँचिएको/).isChecked(),
+          true,
+        );
+        await sheet
+          .getByRole('group', { name: 'Kind of craft · शिल्पको प्रकार' })
+          .waitFor();
+        await sheet.getByLabel('Arrange results').waitFor();
+        await sheet.getByLabel('Look in this shop').waitFor();
+        assert.equal(await sheet.getByLabel('Clay (1)').isChecked(), true);
+        await fits();
         for (const name of [
           'Shop filters and counts',
           'Gift ideas by recipient',
@@ -352,6 +454,10 @@ void test(
           await save(name);
         }
         await page.goto(shared);
+        assert.equal(
+          await page.getByText(/Place of origin checked by staff/).count(),
+          0,
+        );
         await page.getByText('Find a gift', { exact: true }).click();
         assert.equal(await page.getByLabel('Who is it for?').count(), 0);
         assert.equal(
@@ -364,6 +470,53 @@ void test(
         );
         await page.getByText('Fictional new cup', { exact: true }).waitFor();
         await fits();
+        const slug = String(
+          f.sqlite
+            .prepare('SELECT slug FROM products WHERE id=?')
+            .get(f.productId)!.slug,
+        );
+        for (let index = 0; index < 6; index++) {
+          const id = 'other-piece-' + index;
+          f.sqlite
+            .prepare(`INSERT INTO products(id,seller_id,category_id,slug,sku,name_en,description_en,price_paisa,
+            inventory_quantity,producer,materials,status,created_at,updated_at,published_at)
+            VALUES(?,'registered','cups',?,?,?,'Fictional bowl',20000,1,'Maker','Clay','published',1,1,?)`)
+            .run(id, id, id, 'Bowl ' + index, index);
+          // The newest item has no public photo. It must not displace an eligible card.
+          if (index === 5) continue;
+          f.sqlite
+            .prepare(`INSERT INTO product_media(id,product_id,object_key,original_name,mime_type,
+            size_bytes,alt_en,sort_order,created_at) VALUES(?,?,?,'fixture','image/webp',100,'Fictional bowl',0,1)`)
+            .run(id + '-photo', id, 'private/' + id);
+        }
+        const productPage = origin + '/products/' + encodeURIComponent(slug);
+        const cards = page.locator('#more-from-shop a[href^="/products/"]');
+        await page.goto(productPage);
+        assert.equal(await cards.count(), 4);
+        const related = await edit('More from this shop');
+        await related.getByLabel('Other products per page').selectOption('5');
+        await save('More from this shop');
+        await page.goto(productPage);
+        assert.equal(await cards.count(), 5);
+        assert.equal(await cards.filter({ hasText: 'Bowl 5' }).count(), 0);
+        assert.equal(
+          await cards.filter({ hasText: 'Fictional new cup' }).count(),
+          0,
+        );
+        await fits();
+        const pause = await edit('More from this shop');
+        await pause.getByLabel('Availability').selectOption('paused');
+        await save('More from this shop');
+        await page.goto(productPage + '?relatedLimit=6');
+        assert.equal(
+          await page
+            .locator('#more-from-shop, a[href="#more-from-shop"]')
+            .count(),
+          0,
+        );
+        await page
+          .getByRole('heading', { name: 'Fictional new cup', exact: true })
+          .waitFor();
       } finally {
         await page.close();
         assert.deepEqual(errors, []);

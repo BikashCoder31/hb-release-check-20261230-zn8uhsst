@@ -15,6 +15,11 @@ export const examples: Record<
     'Add a tip for someone choosing a gift for a friend.',
     'साथीलाई उपहार छान्न सल्लाह थप्नुहोस्।',
   ],
+  relatedListings: [
+    'यही पसलका अरू सामान',
+    'Show up to four other pieces from the same shop below a cup.',
+    'कपको तल यही पसलका अरू चारवटासम्म सामान देखाउनुहोस्।',
+  ],
   shopStories: [
     'निर्माताको परिचय',
     'See who made the pottery after browsing the pieces.',
@@ -299,6 +304,11 @@ export const examples: Record<
     'अर्डर खोज्ने',
     'A customer can find orders sent in several parcels or payments that need a check.',
     'ग्राहकले धेरै पोका भएका अर्डर वा जाँच गर्नुपर्ने भुक्तानी खोज्न सक्छन्।',
+  ],
+  returnExtensions: [
+    'सामान फिर्ता गर्न थप समय',
+    'Give buyers ten days to ask for a return on new orders.',
+    'नयाँ अर्डरमा सामान फिर्ता माग्न दस दिन दिनुहोस्।',
   ],
   orderChanges: [
     'प्याकिङ फेर्न अनुरोध',

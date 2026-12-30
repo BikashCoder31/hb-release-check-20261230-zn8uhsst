@@ -174,7 +174,7 @@
       "deployment/babal/mariadb-product-variations.sql": "71423771debebf1cfd8918ebf337afac6240f015e0c47a7f8f112c43249477d7",
       "deployment/babal/mariadb-referral-offer-fifty.sql": "3bc8c05aa2efb1709ec6e624f985337316c4d8a95b22d10e8dd02ed2d6643dee",
       "lib/homepage/hero-slides.ts": "5358182041e4bafc572b9f5604cb5d67578ce810b5cdc02c595b10fec9eb2c41",
-      "lib/checkout/delivery-rates.ts": "de27683b2e48164311298db3d5f7be83546f11673a26dd6ad9458368973e2748"
+      "lib/checkout/delivery-rates.ts": "fa8a2a79031dbcb23fd33792f7bfce861fdc643640f1eed986824012f4c35334"
     },
     "tables": [
       {

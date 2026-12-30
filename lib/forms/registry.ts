@@ -415,7 +415,7 @@ const STAFF_OPERATION_KEYS = Object.freeze({
   'staff.governance-incident-create': GOVERNANCE_KEYS,
   'staff.governance-incident-update': GOVERNANCE_KEYS,
   'staff.governance-backup-verify': GOVERNANCE_KEYS,
-  'staff.delivery-rate': ['rates', 'valley', 'terai', 'nationwide', 'districts', 'expectedVersion', 'reason', 'requestId', 'formVersion', 'customAnswers'],
+  'staff.delivery-rate': ['rates', 'valley', 'terai', 'nationwide', 'districts', 'additionalShopPercent', 'expectedVersion', 'reason', 'requestId', 'formVersion', 'customAnswers'],
   'staff.payout-1': ['sellerId', 'note', 'amount', 'amountPaisa', 'destinationReference', 'idempotencyKey', 'requestId', 'formVersion', 'customAnswers'],
   'staff.payout-2': ['payoutId', 'action', 'note', 'providerReference', 'amount', 'amountPaisa', 'idempotencyKey', 'requestId', 'formVersion', 'customAnswers'],
   'staff.referral-settings': ['enabled', 'discount', 'reward', 'minimum', 'days', 'friendDiscountPaisa', 'rewardPaisa', 'minimumSubtotalPaisa', 'returnWindowDays', 'reason', 'requestId', 'expectedUpdatedAt', 'formVersion', 'customAnswers'],

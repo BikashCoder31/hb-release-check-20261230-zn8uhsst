@@ -177,6 +177,7 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
                           ),
                           showSetup: url.searchParams.get('view') === 'setup',
                           showUsage: url.searchParams.get('view') === 'usage',
+                          showDirectory: url.searchParams.get('view') === 'settings',
                           proofStatus: 'local',
                           setup: await operationalSetup(f.db, {
                             HASTABAZAAR_RUNTIME_ENV: 'local_staging',
@@ -270,7 +271,23 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             assert.deepEqual(errors, []);
             assert.equal(await page.title(), 'Order controls');
             assert.equal(page.url(), origin + '/admin/control-centre');
-            await button('Manage Seller packing checklist').waitFor();
+            const packingButton = button('Manage Seller packing checklist');
+            const packingDialog = page.getByRole('dialog', {
+              name: 'Seller packing checklist',
+            });
+            for (const dismiss of ['Escape', 'Close', 'Cancel']) {
+              await packingButton.press('Enter');
+              await packingDialog.waitFor();
+              if (dismiss === 'Escape') await page.keyboard.press('Escape');
+              else await button(dismiss).press('Enter');
+              await packingDialog.waitFor({ state: 'hidden' });
+              assert.ok(
+                await packingButton.evaluate(
+                  (el) => el === document.activeElement,
+                ),
+                dismiss + ' should return focus to Manage',
+              );
+            }
             await fit();
             await button('Usage and costs').click();
             assert.equal(new URL(page.url()).searchParams.get('view'), 'usage');
@@ -387,7 +404,7 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               0,
             );
             const groups = setup.locator('summary');
-            assert.equal(await groups.count(), 6);
+            assert.equal(await groups.count(), 7);
             await groups.first().focus();
             await page.keyboard.press('Enter');
             await setup
@@ -403,7 +420,7 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             await page.screenshot({
               path: screenshot('hb-setup-reviewed', width),
             });
-            for (let index = 1; index < 6; index++)
+            for (let index = 1; index < 7; index++)
               await groups.nth(index).click();
             await setup
               .getByText(/Set up an open site and bin/)
@@ -428,7 +445,19 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               .waitFor();
             assert.equal(
               await setup.getByRole('button', { name: /^Manage / }).count(),
-              13,
+              17,
+            );
+            assert.equal(
+              await setup
+                .getByRole('link', { name: 'Manage sites and bins' })
+                .getAttribute('href'),
+              '/admin/orders/custody#locations',
+            );
+            assert.equal(
+              await setup
+                .getByRole('link', { name: 'Edit gift seasons' })
+                .getAttribute('href'),
+              '/admin/catalog?view=occasions#gift-seasons',
             );
             assert.equal(
               await setup
@@ -450,6 +479,8 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             for (const name of [
               'Protect older documents',
               'Registered shop activation',
+              'Parcel storage',
+              'Record a pickup receipt',
               'Warehouse stock',
               'Send parcels together',
             ]) {
@@ -559,6 +590,13 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               .waitFor();
             await fit();
             await button('Preview').click();
+            await page
+              .getByRole('article')
+              .filter({
+                has: page.getByRole('heading', { name: 'Gift seasons' }),
+              })
+              .getByText(/check gift season records/)
+              .waitFor();
             await page.getByLabel('Preview as').selectOption('Super Admin');
             await page
               .getByText('Private seller documents', { exact: true })
@@ -597,7 +635,22 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             await button('Back').click();
             await button('Cancel').click();
             assert.equal((await readControl(f.db, 'orders')).enabled, true);
+            await button('Features').click();
+            await updates.selectOption('11');
             await button('All settings').click();
+            await page.reload();
+            assert.equal(await updates.inputValue(), '11');
+            await page.getByText('Settings by area').waitFor();
+            const rateLink = page.getByRole('link', { name: 'Delivery charges', exact: true });
+            for (const term of ['additional shop', 'ढुवानी शुल्क']) {
+              await page.getByLabel('Search settings').fill(term);
+              await rateLink.waitFor();
+              assert.equal(await rateLink.getAttribute('href'), '/admin/delivery-rates');
+              await fit();
+            }
+            await updates.selectOption('4');
+            assert.equal(await rateLink.count(), 0);
+            await updates.selectOption('');
             await page.getByLabel('Search settings').fill('Find a gift');
             await page.getByRole('button', { name: /Find a gift/ }).click();
             await page.getByRole('dialog', { name: 'Find a gift' }).waitFor();
@@ -825,6 +878,10 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               false,
             );
             await button('History').click();
+            await page.getByLabel('Search changes').fill('Check readiness');
+            await page.getByText(/^Requested by /).first().waitFor();
+            await page.getByText(/^Approved by /).first().waitFor();
+            await page.getByText(/Checked existing data/).first().waitFor();
             const approvalHistory = await compare(
               'Registered seller readiness review',
             );

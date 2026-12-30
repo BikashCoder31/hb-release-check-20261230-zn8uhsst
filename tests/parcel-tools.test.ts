@@ -244,15 +244,15 @@ void test('a pickup receipt needs the current checked parcel, a booked courier a
   const inspect = { action: 'scan', code };
   const scan = () => read<ParcelScan>(inspect);
   assert.equal((await scan()).handover, null);
-  await saveControl(f.database, 'owner', {
-    key: 'parcelHandover',
-    revision: null,
-    currentStart: null,
-    starts: null,
-    reason: 'Collect pickup evidence in this shop.',
-    rule: { mode: 'selected', shops: ['seller-a'], checks: [] },
-  });
-  assert.equal((await scan()).handover, null);
+  const allowReceipts = () =>
+    saveControl(f.database, 'owner', {
+      key: 'parcelHandover',
+      revision: null,
+      currentStart: null,
+      starts: null,
+      reason: 'Collect pickup evidence in this shop.',
+      rule: { mode: 'selected', shops: ['seller-a'], checks: [] },
+    });
   // Legacy isolated fixtures omit the optional weight columns. Use the same
   // in-memory shape as the seller's existing packed-weight browser test.
   assert.ok(
@@ -261,13 +261,17 @@ void test('a pickup receipt needs the current checked parcel, a booked courier a
       .all()
       .every((row) => row.file === ''),
   );
-  if (!(await packedWeightSchemaAvailable(f.database)))
+  if (!(await packedWeightSchemaAvailable(f.database))) {
+    await assert.rejects(allowReceipts(), /parcel weight records/);
     f.sqlite.exec(
       await readFile(
         new URL('../drizzle/0168_packed_parcel_weight.sql', import.meta.url),
         'utf8',
       ),
     );
+  }
+  await allowReceipts();
+  assert.equal((await scan()).handover, null);
   const prepare = {
     orderId: f.orderId,
     actorId: 'user-a',

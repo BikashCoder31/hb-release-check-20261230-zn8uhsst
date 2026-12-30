@@ -21,6 +21,7 @@ type Role = (typeof roles)[number];
 export const audience: Record<Feature, Role[]> = {
   discoveryFilters: ['Customer'],
   recipientIdeas: ['Customer'],
+  relatedListings: ['Customer'],
   shopStories: ['Customer'],
   mediaZoom: ['Customer'],
   buyerCollections: ['Customer'],
@@ -62,6 +63,7 @@ export const audience: Record<Feature, Role[]> = {
   twoStepSetup: [...roles],
   accountProtection: [...roles],
   orderFilters: ['Customer'],
+  returnExtensions: ['Customer', 'Seller', 'Staff', 'Super Admin'],
   orderChanges: ['Customer', 'Seller'],
   reviewReminders: ['Customer'],
   reviewTags: ['Customer'],

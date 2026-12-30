@@ -5,7 +5,10 @@ import { FormGuide } from '@/components/forms/form-guide';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import type { DeliveryRates } from '@/lib/checkout/delivery-rates';
+import {
+  DEFAULT_ADDITIONAL_SHOP_PERCENT, deliveryChargeForStores, validAdditionalShopPercent, type DeliveryRates,
+} from '@/lib/checkout/delivery-rates';
+import { formatPaisaExact } from '@/lib/marketplace/money-display';
 import { DISTRICTS_BY_PROVINCE } from '@/lib/checkout/nepal-address';
 import { ConfiguredFields } from '@/components/forms/configured-fields';
 import { usePublishedFormConfig } from '@/components/forms/form-config-client';
@@ -13,7 +16,7 @@ import { configuredJsonPayload, readConfiguredSubmission } from '@/lib/forms/cli
 import { clearSessionAttempt, getOrCreateSessionAttempt, hasSessionAttempt, sessionAttemptKey } from '@/lib/forms/client-attempt';
 
 const districts = Object.values(DISTRICTS_BY_PROVINCE).flat().sort();
-const baseKeys = ['expectedVersion', 'rates', 'reason', 'requestId', 'formVersion', 'customAnswers'];
+const baseKeys = ['expectedVersion', 'rates', 'additionalShopPercent', 'reason', 'requestId', 'formVersion', 'customAnswers'];
 
 export function DeliveryRateSettings({ rates }: { rates: DeliveryRates }) {
   const router = useRouter();
@@ -26,6 +29,9 @@ export function DeliveryRateSettings({ rates }: { rates: DeliveryRates }) {
   const [overrides, setOverrides] = useState(Object.keys(rates.districts));
   const [district, setDistrict] = useState('');
   const [message, setMessage] = useState('');
+  const currentPercent = rates.additionalShopPercent ?? DEFAULT_ADDITIONAL_SHOP_PERCENT;
+  const [extraPercent, setExtraPercent] = useState(String(currentPercent));
+  const percent = extraPercent.trim() ? Number(extraPercent) : NaN;
 
   async function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,11 +50,31 @@ export function DeliveryRateSettings({ rates }: { rates: DeliveryRates }) {
     const zones = { valley: amount('valley'), terai: amount('terai'), nationwide: amount('nationwide') };
     const districtRates = Object.fromEntries(overrides.map((name) => [name, amount(`district-${name}`)]));
     setMessage(''); setError('');
+    if (!validAdditionalShopPercent(percent)) {
+      setError('Enter a whole number from 0 to 100 for each extra shop.');
+      return;
+    }
+    const changes: string[] = [];
+    if (percent !== currentPercent) changes.push(`Each extra shop changes from ${currentPercent}% to ${percent}% of the first price.`);
+    const price = (value: number | undefined) => value === undefined ? 'zone price' : formatPaisaExact(value);
+    function checkPrice(name: string, previous: number | undefined, next: number | undefined) {
+      if (previous !== next) changes.push(`${name} changes from ${price(previous)} to ${price(next)}.`);
+    }
+    checkPrice('Kathmandu Valley', rates.zones.valley, zones.valley);
+    checkPrice('Terai', rates.zones.terai, zones.terai);
+    checkPrice('Other districts', rates.zones.nationwide, zones.nationwide);
+    for (const name of new Set([...overrides, ...Object.keys(rates.districts)])) {
+      checkPrice(name, rates.districts[name], districtRates[name]);
+    }
+    if (changes.length && !await askBeforeChange([
+      ...changes,
+      'This starts now for new manual orders at all shops. Buyers with an old price must check it again. Existing orders and Nepal Can Move prices stay the same.',
+    ].join('\n'), 'Save delivery charges')) return;
     setPending(true); setRetry(true);
     try {
       const requestId = getOrCreateSessionAttempt(attemptKey);
       const response = await fetch('/api/admin/delivery-rates', { method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ expectedVersion: rates.version, rates: { zones, districts: districtRates }, reason: fields.get('reason'), ...configured, requestId }) });
+        body: JSON.stringify({ expectedVersion: rates.version, rates: { zones, districts: districtRates, additionalShopPercent: percent }, reason: fields.get('reason'), ...configured, requestId }) });
       const result = await response.json().catch(() => null) as { saved?: boolean; error?: string; code?: string } | null;
       if (result?.code === 'stale_version') catalog.handleSubmissionResponse(response, result.code);
       if (!response.ok) throw new Error(result?.error ?? 'Delivery rates could not be saved. Retry the same request.');
@@ -77,6 +103,18 @@ export function DeliveryRateSettings({ rates }: { rates: DeliveryRates }) {
         {field('nationwide', 'Other Nepal districts', rates.zones.nationwide)}
       </div>
       <p className="text-sm">Delivery usually takes 1–3 days in Kathmandu, Bhaktapur and Lalitpur, 2–5 days in priority Terai districts and 3–7 days elsewhere.</p>
+      <div className="space-y-2">
+        <label htmlFor="rate-extra-shop" className="block font-semibold">Each extra shop (%) <span aria-hidden="true">*</span></label>
+        <p id="extra-shop-help" className="text-sm">Use part of the first shop’s price. Enter 0 for no extra charge or 100 for the full price. The default is {DEFAULT_ADDITIONAL_SHOP_PERCENT}%.</p>
+        <input id="rate-extra-shop" name="additionalShopPercent" type="number" required min="0" max="100" step="1"
+          value={extraPercent} onChange={(event) => setExtraPercent(event.target.value)}
+          aria-describedby="extra-shop-help extra-shop-example" className="block min-h-11 w-full max-w-40 rounded-lg border bg-background p-2" />
+        <p id="extra-shop-example" aria-live="polite" className="text-sm">
+          {validAdditionalShopPercent(percent)
+            ? `If one shop costs Rs 100, two shops cost ${formatPaisaExact(deliveryChargeForStores(10000, 2, percent))} and three cost ${formatPaisaExact(deliveryChargeForStores(10000, 3, percent))}.`
+            : 'Enter a whole number from 0 to 100.'}
+        </p>
+      </div>
       <h2 className="font-semibold">Set a price for a district</h2>
       <p className="text-sm text-muted-foreground">A district price replaces the zone price until you choose “Use zone rate” and save.</p>
       <div className="flex flex-wrap items-end gap-3">

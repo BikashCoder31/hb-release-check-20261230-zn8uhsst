@@ -9,11 +9,13 @@ import type { DeliveryRates } from '@/lib/checkout/delivery-rates';
 import { formatNepalDateOnly } from '@/lib/dates/nepal-calendar';
 import type { PublicProductRow } from '@/lib/db/repositories/products';
 import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import type { ReturnWindows } from '@/lib/returns/windows';
 import type { RequestedChoice } from '@/lib/products/buyer-offer-selection';
 import { buyerPreparationLabel, colourWithoutHandmadeNote, handmadeColourNote, readSizeMeasurements } from '@/lib/products/guided-product-details';
 import { productReturnDisclosure } from '@/lib/returns/presentation';
 
 interface StorefrontProductDetailProps {
+  returnWindows?: ReturnWindows;
   product: PublicProductRow & { media: readonly { id: string; altEn: string; mimeType?: string; src?: string }[] };
   deliveryRates: DeliveryRates | null;
   courierRates?: boolean;
@@ -36,7 +38,7 @@ function preparationLabel({ madeToOrder, preparationDays }: PublicProductRow) {
   return time;
 }
 
-export function StorefrontProductDetail({ product, zoom, deliveryRates, courierRates, purchaseActions, newOrdersPaused, hasReviews, rating, preview, initialChoice }: StorefrontProductDetailProps) {
+export function StorefrontProductDetail({ returnWindows = marketplace.returns, product, zoom, deliveryRates, courierRates, purchaseActions, newOrdersPaused, hasReviews, rating, preview, initialChoice }: StorefrontProductDetailProps) {
   const sellerName = product.makerName ?? product.tradingName;
   const sellerLabel = !product.companyOwned && product.participationRoute === 'managed_maker' ? 'Supplied by' : 'Sold by';
   const sellerHref = `/makers/${encodeURIComponent(product.sellerId)}`;
@@ -78,7 +80,7 @@ export function StorefrontProductDetail({ product, zoom, deliveryRates, courierR
         {showsDelivery ? <p className="mt-4 flex items-start gap-2 text-sm text-[#1f664b]"><Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{preparationLabel(product)}</p> : null}
         <ProductOfferPromises terms={product.offerSet?.details} legacyWarranty={product.warranty}
           returnable={preview?.seller?.returnKnown === false ? undefined : Boolean(product.returnEligible)}
-          days={marketplace.returns.generalRequestWindowDays} enabled={marketplace.returns.changeOfMindEnabled}/>
+          days={returnWindows.generalRequestWindowDays} enabled={marketplace.returns.changeOfMindEnabled}/>
         {(!preview || draftPreview) ? purchaseActions : null}
         <section className="mt-4" aria-label="Product description">
           {!preview && product.originDisclosure && (
@@ -92,7 +94,7 @@ export function StorefrontProductDetail({ product, zoom, deliveryRates, courierR
       <section className={'mt-4 min-w-0 border-t border-[#d9c8ae] pt-7 '+(phonePreview?'':'md:col-span-2 md:mt-10 md:pt-10')}>
         <div className={'grid min-w-0 items-start gap-6 '+(phonePreview?'':'lg:grid-cols-2 lg:gap-12')}>
           <ProductDetails product={product} showsDelivery={showsDelivery} preview={Boolean(preview)} occasionNames={preview?.seller?.occasionNames} />
-          <ProductPurchaseFacts product={product} courierRates={courierRates} deliveryRates={showsDelivery ? deliveryRates : null} showsDelivery={showsDelivery} preview={Boolean(preview)}
+          <ProductPurchaseFacts returnWindows={returnWindows} product={product} courierRates={courierRates} deliveryRates={showsDelivery ? deliveryRates : null} showsDelivery={showsDelivery} preview={Boolean(preview)}
             draftPreview={draftPreview} returnKnown={preview?.seller?.returnKnown??true} />
         </div>
         <div className={'mt-7 grid min-w-0 items-start gap-6 '+(phonePreview || !product.originStory ? '' : 'lg:grid-cols-2 lg:gap-12')}>
@@ -128,7 +130,7 @@ export function StorefrontProductDetail({ product, zoom, deliveryRates, courierR
   );
 }
 
-function ProductPurchaseFacts({ product, deliveryRates, courierRates, showsDelivery, preview, draftPreview, returnKnown }: {
+function ProductPurchaseFacts({ returnWindows, product, deliveryRates, courierRates, showsDelivery, preview, draftPreview, returnKnown }: {
   product: PublicProductRow;
   deliveryRates: DeliveryRates | null;
   courierRates?: boolean;
@@ -136,8 +138,9 @@ function ProductPurchaseFacts({ product, deliveryRates, courierRates, showsDeliv
   preview: boolean;
   draftPreview: boolean;
   returnKnown: boolean;
+  returnWindows: ReturnWindows;
 }) {
-  const returns = productReturnDisclosure(Boolean(product.returnEligible), product.returnConditions, marketplace.returns);
+  const returns = productReturnDisclosure(Boolean(product.returnEligible), product.returnConditions, { ...marketplace.returns, ...returnWindows });
   const eligible = Boolean(product.returnEligible) && marketplace.returns.changeOfMindEnabled;
   return (
       <section aria-label="Delivery and returns" className={`${box} min-w-0 divide-y divide-[#e2d6c2] text-sm`}>
@@ -163,7 +166,7 @@ function ProductPurchaseFacts({ product, deliveryRates, courierRates, showsDeliv
         <div>
           <h2 className="flex items-center gap-3 px-4 py-3 font-semibold">
             <RotateCcw className="size-4 shrink-0 text-[#a8232e]" aria-hidden="true" />
-            {!returnKnown?'Return eligibility still to add':eligible ? `${marketplace.returns.generalRequestWindowDays} days to ask for a return` : 'Not eligible for change-of-mind returns'}
+            {!returnKnown?'Return eligibility still to add':eligible ? `${returnWindows.generalRequestWindowDays} days to ask for a return` : 'Not eligible for change-of-mind returns'}
           </h2>
           <div className="space-y-2 px-4 pb-3 leading-6 text-[#46536f]">
             {returnKnown&&<p className="font-medium">{returns.eligibility}</p>}

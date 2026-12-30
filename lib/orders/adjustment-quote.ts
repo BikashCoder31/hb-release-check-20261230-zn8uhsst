@@ -7,6 +7,7 @@ import { MAX_ITEM_QUANTITY } from '../cart/storage';
 import { readDeliveryPricingSnapshot } from '../checkout/delivery-rates';
 import { readCheckoutPaymentCapabilities } from '../checkout/payment-capabilities';
 import { getCheckoutPolicyContext } from '../checkout/policy-context';
+import { purchaseWindows } from '../returns/purchase-windows';
 import type { ReviewedCheckoutQuote } from '../checkout/reviewed-quote';
 import { matchesSavedDeliveryAddress } from '../checkout/saved-address';
 import {
@@ -305,7 +306,7 @@ async function price(
     }),
     getDeliveryRates(db),
     quoteCustomerServiceFee(db, now),
-    getCheckoutPolicyContext(),
+    purchaseWindows(db, row.orderId).then(({ windows }) => getCheckoutPolicyContext(windows)),
     listCustomerAddresses(db, row.buyerId),
     resolvePublishedForm(db, 'commerce.checkout'),
     resolvePublishedForm(db, 'commerce.order-cancellation'),

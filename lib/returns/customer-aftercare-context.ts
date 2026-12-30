@@ -28,7 +28,7 @@ export interface CustomerRequestPhoto {
 
 export interface CustomerAftercareContext {
   paymentMode: string;
-  policy: { generalDays: number; sealedDays: number; changeOfMindEnabled: boolean } | null;
+  policy: { generalDays: number; sealedDays: number; damageHours?: number; changeOfMindEnabled: boolean } | null;
   items: readonly { id: string; deliveredAt: number | null; photoId: string | null; exchange?: ExchangePreview | null }[];
   events: readonly CustomerRequestEvent[];
   photos: readonly CustomerRequestPhoto[];
@@ -79,7 +79,7 @@ export async function readCustomerAftercareContext(db: D1Database, scope: {
     try {
       const recorded = parseReturnPolicySnapshot(order.policyJson);
       policy = { generalDays: recorded.generalRequestWindowDays, sealedDays: recorded.sealedGoodsWindowDays,
-        changeOfMindEnabled: recorded.changeOfMindEnabled };
+        damageHours: recorded.deliveryDamageEvidenceWindowHours, changeOfMindEnabled: recorded.changeOfMindEnabled };
     } catch {
       // Old or incomplete receipts still support case entry without an invented deadline.
     }

@@ -1,10 +1,12 @@
 import { ProductQuestions } from '@/components/commerce/product-questions';
 import { questionCard } from '@/lib/products/question-source';
 import { holidayMessage } from '@/lib/sellers/holiday-mode';
+import { otherShopProducts } from '@/lib/catalog/related-listings';
 import { showControl } from '@/lib/control-centre/access';
 import './product-page.module.css';
 import { ComparePicker } from '@/components/catalog/compare-picker';
 import { ProductCard } from '@/components/catalog/product-card';
+import { displayWindows } from '@/lib/returns/purchase-windows';
 import { StorefrontProductDetail } from '../../../components/catalog/storefront-product-detail';
 import { readCartLimits } from '@/lib/cart/limits';
 import {OfferAddToCart} from '@/components/commerce/offer-add-to-cart';
@@ -29,7 +31,7 @@ import { cache } from 'react';
 import { requireDatabase } from '@/lib/db/d1';
 import { PublicCatalogueRequest } from '@/lib/products/public-catalogue-query';
 import { productForBuyer } from '@/lib/products/public-offers';
-import { getPublishedProductBySlug, getUnavailablePublishedProductBySlug, listPublishedProducts } from '@/lib/db/repositories/products';
+import { getPublishedProductBySlug, getUnavailablePublishedProductBySlug } from '@/lib/db/repositories/products';
 import { getCustomerReadContext } from '@/lib/auth/customer';
 import {
   getReviewableOrderItem,
@@ -121,14 +123,14 @@ export default async function ProductPage({
     showControl(database,'reviews'), showControl(database,'orders'),
     showControl(database,'productCompare'), showControl(database,'mediaZoom',product.sellerId),
   ]);
-  const [{reviews, rating}, saved, reviewable, myReview, relatedListings] = await Promise.all([
+  const [{reviews, rating}, saved, reviewable, myReview, related] = await Promise.all([
     publishedReviewPage(database, product.id),
     customer ? isWishlisted(database, customer.userId, product.id) : false,
     customer && reviewsOpen
       ? getReviewableOrderItem(database, customer.userId, product.id)
       : null,
     customer ? database.prepare('SELECT status FROM product_reviews WHERE customer_id=? AND product_id=? ORDER BY created_at DESC LIMIT 1').bind(customer.userId,product.id).first<{status:string}>() : null,
-    listPublishedProducts(database, { sellerId: product.sellerId, limit: 5 }, catalogue),
+    otherShopProducts(database, product, catalogue),
   ]);
   const reviewIds = reviews.map(review => review.id);
   const [questions, extras, gallery, votes, helpfulOpen, reviewOptions] = await Promise.all([
@@ -143,7 +145,6 @@ export default async function ProductPage({
   if (typeof query?.offer === 'string') selection?.set('offer', query.offer);
   if (typeof query?.colour === 'string') selection?.set('colour', query.colour);
   const galleryPath = '/products/' + encodeURIComponent(product.slug) + (selection?.size ? '?' + selection.toString() : '');
-  const related = relatedListings.filter(item => item.id !== product.id && item.primaryMediaId).slice(0, 4);
   return (
     <div className="min-h-screen bg-[#f5efe3] text-[#14213d]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{__html:safeJsonLd(productStructuredData(ordersOpen ? product : { ...product, purchasable: false }, rating))}} />
@@ -156,7 +157,7 @@ export default async function ProductPage({
           <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="wrap-break-word">{product.categoryName}</span>
         </nav>
-        <StorefrontProductDetail
+        <StorefrontProductDetail returnWindows={await displayWindows(database)}
           product={purchase}
           zoom={zoom}
           newOrdersPaused={!ordersOpen || product.shopPaused}

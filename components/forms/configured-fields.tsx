@@ -60,9 +60,18 @@ function ConfiguredFieldControl({ field, error, idPrefix, values, showOptionalLa
         max={field.integerOnly && field.max !== undefined ? Math.floor(field.max) : field.max}
         step={field.integerOnly ? 1 : 'any'} />;
   }
+  const label = <>{field.label}{field.required ? <span aria-hidden="true"> *</span> :
+    showOptionalLabel ? <span className="font-normal text-muted-foreground"> (optional)</span> : null}</>;
   return <div className="min-w-0 space-y-2 break-words" data-configured-field={field.id}>
-    <label htmlFor={id} className="block min-w-0 break-words font-medium">{field.label}{field.required ? <span aria-hidden="true"> *</span> : showOptionalLabel ? <span className="font-normal text-muted-foreground"> (optional)</span> : null}</label>
-    {control}
+    {field.type === 'checkbox' ? (
+      <label htmlFor={id} className="choice-row min-h-11 cursor-pointer gap-3 font-medium">
+        {control}
+        <span>{label}</span>
+      </label>
+    ) : <>
+      <label htmlFor={id} className="block min-w-0 break-words font-medium">{label}</label>
+      {control}
+    </>}
     {field.helpText ? <p id={helpId} className="min-w-0 break-words text-sm text-muted-foreground">{field.helpText}</p> : null}
     {error ? <p id={errorId} role="alert" className="min-w-0 break-words text-sm text-destructive">{error}</p> : null}
   </div>;

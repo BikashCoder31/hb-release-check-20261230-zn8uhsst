@@ -1,7 +1,7 @@
 import {staffMutationGuard,staffReadGuard} from '../db/repositories/staff-mutation-guard';
 import {listPayoutRequests,type PayoutRequestRow} from '../db/repositories/payouts';
-import {getPayoutFinanceWorkspace,payoutFinanceScopeGuards,type PayoutPacketSummary} from '../payments/payout-workspace';
-import {getRefundFinanceWorkspace} from '../payments/refund-workspace';
+import {readPayoutWorkSummary,payoutFinanceScopeGuards,type PayoutWorkPacket} from '../payments/payout-workspace';
+import {readRefundWorkSummary} from '../payments/refund-workspace';
 import {getRefundObligation,refundIndependence} from '../payments/refund-obligations';
 import {effectiveRefundBindingDeadlineSql} from '../payments/refund-deadlines';
 import {readRefundCurrentProgress} from '../payments/refund-current-progress';
@@ -86,7 +86,7 @@ export async function readFinanceWorkItems(db:D1Database,actorId:string,environm
  }catch{unavailable(['payout_request'],requestGuards);}
  const payoutGuards=guards.length;
  try{
-  const authority=await staffMutationGuard(db,actorId,'payout.prepare',FinanceScopeError),workspace=await getPayoutFinanceWorkspace(db,actorId,environment,{limit:perFamily});guards.push(...authority.statements);
+  const authority=await staffMutationGuard(db,actorId,'payout.prepare',FinanceScopeError),workspace=await readPayoutWorkSummary(db,actorId,environment,{limit:perFamily});guards.push(...authority.statements);
   set('payout_candidate',workspace.coverage.candidatesComplete);set('payout_packet',workspace.coverage.packetsComplete);
   for(const row of workspace.candidates){
    const privacy=await payoutFinanceScopeGuards(db,actorId,row.model,row.id,row.sellerId,undefined,undefined,row.ownSellerPayout);if(!privacy)continue;guards.push(...privacy);
@@ -106,7 +106,7 @@ export async function readFinanceWorkItems(db:D1Database,actorId:string,environm
  }catch{unavailable(['payout_candidate','payout_packet'],payoutGuards);}
  const refundGuards=guards.length;
  try{
-  const authority=await staffMutationGuard(db,actorId,'refund.approve.standard',FinanceScopeError),workspace=await getRefundFinanceWorkspace(db,actorId,undefined,undefined,{limit:perFamily,workOnly:true});guards.push(...authority.statements);
+  const authority=await staffMutationGuard(db,actorId,'refund.approve.standard',FinanceScopeError),workspace=await readRefundWorkSummary(db,actorId,undefined,{limit:perFamily,workOnly:true});guards.push(...authority.statements);
   set('refund_obligation',!workspace.pages.obligations.nextCursor,workspace.pages.obligations.nextCursor??undefined);set('refund_source',!workspace.pages.sources.nextCursor,workspace.pages.sources.nextCursor??undefined);
   for(const row of workspace.obligations){
    let source;try{source=await refundScope(db,actorId,row.id,authority.role==='super_admin');}catch(error){if(!personalDenial(error))set('refund_obligation',false);continue;}
@@ -154,11 +154,11 @@ export async function readFinanceWorkItems(db:D1Database,actorId:string,environm
   const historyLimit=Math.min(10,perFamily),scalar=(db as D1Database&{dialect?:string}).dialect==='mariadb'?'JSON_VALUE':'json_extract';
   const events=await db.prepare(`SELECT a.id,a.actor_id actorId,a.subject_id sourceId,a.created_at createdAt,CASE WHEN a.reason='outcome' THEN ${scalar}(a.next_json,'$.input.outcome') ELSE a.reason END outcome
    FROM audit_logs a WHERE a.actor_id=? AND ${exact(db,'a.action',"'payout.transfer.event'")} AND ${exact(db,'a.subject_type',"'payout_transfer'")} AND a.command_key IS NULL ORDER BY a.created_at DESC,a.id DESC LIMIT ?`).bind(actorId,historyLimit).all<{id:string;actorId:string;sourceId:string;createdAt:number;outcome:string}>();
-  const cache=new Map<string,{packet:PayoutPacketSummary;guards:D1PreparedStatement[]}|null>();
+  const cache=new Map<string,{packet:PayoutWorkPacket;guards:D1PreparedStatement[]}|null>();
   for(const event of events.results){
    if(!['prepared','approved','started','voided','funding_blocked','paid','failed','uncertain'].includes(event.outcome)||authority.role!=='super_admin'&&event.outcome!=='prepared')continue;
    if(!cache.has(event.sourceId)){
-    const workspace=await getPayoutFinanceWorkspace(db,actorId,environment,{packetId:event.sourceId}),packet=workspace.packets.find(row=>row.id===event.sourceId),snapshot=packet?await db.prepare('SELECT source_snapshot_json snapshot FROM payout_transfer_packets WHERE id=?').bind(packet.id).first<{snapshot:string}>():null;
+    const workspace=await readPayoutWorkSummary(db,actorId,environment,{packetId:event.sourceId}),packet=workspace.packets.find(row=>row.id===event.sourceId),snapshot=packet?await db.prepare('SELECT source_snapshot_json snapshot FROM payout_transfer_packets WHERE id=?').bind(packet.id).first<{snapshot:string}>():null;
     const privacy=packet&&snapshot?await payoutFinanceScopeGuards(db,actorId,packet.model,packet.payoutId,packet.sellerId,packet.accountVersionId,{id:packet.id,snapshot:snapshot.snapshot},packet.ownSellerPayout):null;
     cache.set(event.sourceId,packet&&privacy?{packet,guards:[...privacy,...paymentGuard(db,'EXISTS(SELECT 1 FROM payout_transfer_packets WHERE id=? AND state=? AND revision=?)',[packet.id,packet.state,packet.revision])]}:null);
    }
@@ -194,7 +194,7 @@ export async function readFinanceWorkSourceState(db:D1Database,actorId:string,en
     if(key.sourceKind!==undefined){if(!['registered','managed','fixed'].includes(key.sourceKind))return null;model=key.sourceKind as PayoutModel;}
     else{const matches=await db.prepare("SELECT 'registered' model FROM payouts WHERE id=? UNION ALL SELECT 'managed' model FROM managed_payouts WHERE id=? UNION ALL SELECT 'fixed' model FROM managed_supplier_payments WHERE id=?").bind(key.id,key.id,key.id).all<{model:PayoutModel}>();if(matches.results.length!==1)return null;model=matches.results[0].model;}
    }
-   const workspace=await getPayoutFinanceWorkspace(db,actorId,environment,key.family==='payout_packet'?{packetId:key.id}:{model,payoutId:key.id});
+   const workspace=await readPayoutWorkSummary(db,actorId,environment,key.family==='payout_packet'?{packetId:key.id}:{model,payoutId:key.id});
    const candidate=workspace.candidates.find(row=>row.id===key.id&&row.model===model);
    if(candidate){
     const privacy=await payoutFinanceScopeGuards(db,actorId,candidate.model,candidate.id,candidate.sellerId,undefined,undefined,candidate.ownSellerPayout);if(!privacy)return null;
@@ -219,7 +219,7 @@ export async function readFinanceWorkSourceState(db:D1Database,actorId:string,en
    if(!sourceKind){const matches=await db.prepare("SELECT 'return_refund' kind FROM refunds WHERE id=? UNION ALL SELECT 'receipt_return' kind FROM company_money_receipts WHERE id=? UNION ALL SELECT 'service_fee' kind FROM lawful_fee_refund_authorizations WHERE id=? UNION ALL SELECT 'cancellation' kind FROM cancellation_refund_sources WHERE id=?").bind(key.id,key.id,key.id,key.id).all<{kind:string}>();if(matches.results.length!==1)return null;sourceKind=matches.results[0].kind;}
    const opened=await db.prepare('SELECT id FROM refund_obligations WHERE source_kind=? AND source_id=?').bind(sourceKind,key.id).first<{id:string}>();obligationId=opened?.id;
    if(!obligationId){
-    const workspace=await getRefundFinanceWorkspace(db,actorId,undefined,undefined,{search:key.id}),source=workspace.sources.find(row=>row.sourceId===key.id&&row.kind===sourceKind);if(!source)return null;
+    const workspace=await readRefundWorkSummary(db,actorId,undefined,{search:key.id}),source=workspace.sources.find(row=>row.sourceId===key.id&&row.kind===sourceKind);if(!source)return null;
     const sql=source.kind==='receipt_return'?'SELECT payer_user_id customerId,NULL orderId,id receiptId FROM company_money_receipts WHERE id=?':source.kind==='return_refund'?'SELECT o.customer_id customerId,r.order_id orderId,NULL receiptId FROM refunds r JOIN orders o ON o.id=r.order_id WHERE r.id=?':source.kind==='service_fee'?'SELECT customer_id customerId,order_id orderId,NULL receiptId FROM lawful_fee_refund_authorizations WHERE id=?':'SELECT customer_id customerId,order_id orderId,NULL receiptId FROM cancellation_refund_sources WHERE id=?';
     const party=await db.prepare(sql).bind(source.sourceId).first<{customerId:string;orderId:string|null;receiptId:string|null}>();if(!party?.customerId)return null;
     await db.batch([...authority.statements,...await refundIndependence(db,actorId,party.customerId,party.orderId,party.receiptId,authority.role==='super_admin'),...paymentGuard(db,'NOT EXISTS(SELECT 1 FROM refund_obligations WHERE source_kind=? AND source_id=?)',[sourceKind,key.id])]);
@@ -227,7 +227,7 @@ export async function readFinanceWorkSourceState(db:D1Database,actorId:string,en
    }
   }
   if(!obligationId)return null;
-  const workspace=await getRefundFinanceWorkspace(db,actorId,undefined,obligationId),row=workspace.obligations.find(value=>value.id===obligationId);if(!row||key.family==='refund_obligation'&&sourceKind!==undefined&&row.sourceKind!==sourceKind)return null;
+  const workspace=await readRefundWorkSummary(db,actorId,obligationId),row=workspace.obligations.find(value=>value.id===obligationId);if(!row||key.family==='refund_obligation'&&sourceKind!==undefined&&row.sourceKind!==sourceKind)return null;
   const scope=await refundScope(db,actorId,row.id,authority.role==='super_admin'),target='/admin/payments/refunds?obligation='+encodeURIComponent(row.id);
   if(key.family==='refund_source'){
    if(row.sourceKind!==sourceKind||row.sourceId!==key.id)return null;

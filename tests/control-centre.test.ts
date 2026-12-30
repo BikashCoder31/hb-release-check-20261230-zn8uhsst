@@ -62,6 +62,9 @@ function makeDatabase() {
       subject_id TEXT,reason TEXT,previous_json TEXT,next_json TEXT,created_at INTEGER);
     CREATE TABLE orders(id TEXT PRIMARY KEY,status TEXT);
     CREATE TABLE product_reviews(id TEXT PRIMARY KEY);
+    CREATE TABLE products(packed_weight_grams INTEGER);
+    CREATE TABLE seller_parcel_weights(order_id,seller_id,weight_grams,item_count,recorded_by,request_id,recorded_at);
+    CREATE TABLE occasion_discovery(occasion_id,group_name,group_sort_order,season_starts_at,season_ends_at);
     CREATE TABLE order_items(order_id TEXT,seller_id TEXT,fulfillment_status TEXT);
     INSERT INTO orders VALUES ('active','packing'),('past','delivered');
     INSERT INTO order_items VALUES ('active','one','packing'),('active','one','packing'),('past','two','delivered');
@@ -69,7 +72,9 @@ function makeDatabase() {
     INSERT INTO seller_profiles VALUES ('one','Sunrise'),('two','Sunset');
     INSERT INTO users VALUES ('owner','owner','owner@example.test','Owner','active',0),
       ('operator','operator','admin@example.test','Operator','active',0);
-    INSERT INTO user_roles VALUES ('owner','super_admin'),('operator','admin');`);
+    INSERT INTO user_roles VALUES ('owner','super_admin'),('operator','admin');
+    INSERT INTO marketplace_settings VALUES ('storage:parcel-bins',
+      '{"revision":"sample","bins":[{"id":"one","site":"North","bin":"A1","enabled":true}]}','owner',1);`);
   context.db = f.db;
   return f;
 }
@@ -186,8 +191,11 @@ void test('the directory covers updates 1–13 and links to existing tools witho
     false,
   );
   for (const group of directory)
-    for (const [, url] of group.links)
+    for (const [, url, keywords, updates] of group.links) {
       assert.ok(routes.has(url.split('?')[0]), url);
+      assert.match(keywords, /[\u0900-\u097F]/);
+      assert.ok(updates.length && updates.every((u) => group.updates.includes(u)), url);
+    }
   assert.deepEqual(
     new Set(directory.flatMap((group) => group.updates)),
     new Set(Array.from({ length: 13 }, (_, i) => i + 1)),
@@ -1088,6 +1096,11 @@ void test('approval requests freeze the change, survive a refused decision and c
     assert.equal(done.requests.length, 0);
     assert.equal(done.history.length, 1);
     assert.equal(done.history[0].actor, 'Operator');
+    assert.equal(done.history[0].reason, answer.reason);
+    assert.deepEqual(done.history[0].request, {
+      actor: 'Owner', at: now, reason: enable.reason,
+    });
+    assert.equal(Object.hasOwn(done.settings.upgradeReview, 'request'), false);
     assert.equal(
       (await readControl(f.db, 'upgradeReview', 'one')).enabled,
       true,

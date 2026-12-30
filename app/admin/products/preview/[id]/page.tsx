@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { getAuthenticatedUser } from '@/app/auth';
+import { displayWindows } from '@/lib/returns/purchase-windows';
 import { StorefrontProductDetail } from '@/components/catalog/storefront-product-detail';
 import { requireDatabase } from '@/lib/db/d1';
 import { DeliveryRateConflictError, getDeliveryRates } from '@/lib/db/repositories/delivery-rates';
@@ -64,7 +65,7 @@ export default async function ProductPreviewPage({ params, searchParams }: {
         </div>
       </header>
       <main id="main-content" tabIndex={-1} className="shell pb-12 pt-24 [overflow-wrap:anywhere] sm:pt-20">
-        <StorefrontProductDetail
+        <StorefrontProductDetail returnWindows={await displayWindows(db)}
           product={product}
           deliveryRates={rates}
           preview={{ offerId: typeof query.offer === 'string' ? query.offer : undefined, preparationRecorded: preview.preparationRecorded }}

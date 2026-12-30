@@ -338,10 +338,12 @@ export function LegalPolicyPage({
   policyKey,
   document,
   currentDetails,
+  currentAnswer,
 }: {
   policyKey: PublicLegalPolicyKey;
   document?: string;
   currentDetails?: ReactNode;
+  currentAnswer?: string;
 }) {
   const policy = publicLegalPolicies[policyKey];
   const summary = publicLegalPolicySummaries[policyKey];
@@ -376,7 +378,7 @@ export function LegalPolicyPage({
                 <h2 id="policy-key-answer-title" className="font-semibold">
                   {summary.title}
                 </h2>
-                <p className="mt-2 text-muted-foreground">{summary.answer}</p>
+                <p className="mt-2 text-muted-foreground">{currentAnswer ?? summary.answer}</p>
                 <a
                   href={summary.detailsHref}
                   className="mt-2 inline-block py-1 font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"

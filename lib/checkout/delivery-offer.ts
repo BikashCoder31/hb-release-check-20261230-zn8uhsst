@@ -13,7 +13,7 @@ type ShopRate = { sellerId: string; amountPaisa: number };
 // exact remainder once, so later returns and cancellations cannot reprice it.
 export function priceDeliveryOffer(
   offer: DeliveryOffer | undefined,
-  estimate: { chargePaisa: number; baseChargePaisa: number },
+  estimate: { chargePaisa: number; baseChargePaisa: number; additionalShopPercent?: number },
   sellerIds: readonly string[],
   courierRates?: readonly ShopRate[],
 ) {
@@ -21,7 +21,7 @@ export function priceDeliveryOffer(
   if (!offer || !grossPaisa) return;
   const rates =
     courierRates ??
-    shopDeliveryAmounts([...new Set(sellerIds)].sort(), basePaisa);
+    shopDeliveryAmounts([...new Set(sellerIds)].sort(), basePaisa, estimate.additionalShopPercent);
   const amountPaisa = Math.min(offer.capPaisa, grossPaisa);
   const parts = splitOriginalPaisa(
     amountPaisa,

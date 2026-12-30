@@ -1582,6 +1582,7 @@ export interface PublicCatalogueFilters {
   collectionCategory?: string;
   productIds?: readonly string[];
   sellerId?: string;
+  withPhoto?: boolean;
   categorySlugs?: readonly string[];
   occasionSlugs?: readonly string[];
   minimumPricePaisa?: number;
@@ -2189,6 +2190,8 @@ async function publishedFilters(database: D1Database, filters: PublicCatalogueFi
     conditions.push('products.seller_id = ?');
     bindings.push(filters.sellerId);
   }
+  // Count only rows that can supply a card before applying the page limit.
+  if (filters.withPhoto) conditions.push(searchPhotoSql(database) + ' IS NOT NULL');
   if (search.query) {
     conditions.push(search.predicate);
     bindings.push(...search.bindings);

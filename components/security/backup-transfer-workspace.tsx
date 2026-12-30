@@ -539,12 +539,11 @@ export function BackupTransferWorkspace({ heading }: { heading?: ReactNode } = {
             Choose at least 16 characters. Losing the passphrase can make this
             package unusable. Do not use your account password.
           </p>
-          <label className="flex min-h-11 items-start gap-3 text-sm leading-6">
+          <label className="choice-row min-h-11 gap-3 text-sm leading-6">
             <input
               type="checkbox"
               checked={saved}
               onChange={(event) => setSaved(event.target.checked)}
-              className="mt-1 size-4 shrink-0"
               required
               disabled={busy}
             />
@@ -635,12 +634,11 @@ export function BackupTransferWorkspace({ heading }: { heading?: ReactNode } = {
               disabled={busy}
             />
           </div>
-          <label className="flex min-h-11 items-start gap-3 text-sm leading-6">
+          <label className="choice-row min-h-11 gap-3 text-sm leading-6">
             <input
               type="checkbox"
               checked={keySaved}
               onChange={(event) => setKeySaved(event.target.checked)}
-              className="mt-1 size-4 shrink-0"
               required
               disabled={busy}
             />

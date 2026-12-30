@@ -1,9 +1,10 @@
+import { displayWindows } from '@/lib/returns/purchase-windows';
 import { showControl } from '@/lib/control-centre/access';
 import type { Metadata } from 'next';
 import { env } from 'cloudflare:workers';
 import { requireDatabase } from '@/lib/db/d1';
 import { getPlatformServiceFee } from '@/lib/db/repositories/platform-service-fee';
-import { getCustomerUser } from '@/lib/auth/customer';
+import { getShoppingPageCustomer } from '@/lib/cart/shopping-page-customer';
 import { splitAddressChoices } from '@/lib/cart/split-checkout';
 import { listCustomerAddresses, listWishlist } from '@/lib/db/repositories/customers';
 import { getWallet } from '@/lib/db/repositories/wallet';
@@ -18,7 +19,7 @@ export const metadata: Metadata = { title: 'Your cart' };
 export const dynamic = 'force-dynamic';
 export default async function CartPage() {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
-  const [serviceFee, customer] = await Promise.all([getPlatformServiceFee(database), getCustomerUser()]);
+  const [serviceFee, customer] = await Promise.all([getPlatformServiceFee(database), getShoppingPageCustomer()]);
   const [ordersOpen, selectionEnabled, splitEnabled] = await Promise.all([
     showControl(database, 'orders'), showControl(database, 'cartSelection'), showControl(database, 'splitCheckout'),
   ]);
@@ -44,7 +45,7 @@ export default async function CartPage() {
           <span aria-hidden="true">/</span><span aria-current="page">Your cart</span>
         </nav>
         <h1 className="mb-1 font-heading text-4xl tracking-tight sm:text-5xl">Your cart</h1>
-        <CartView selectionEnabled={selectionEnabled} ordersOpen={ordersOpen} splitEnabled={splitEnabled} splitChoices={splitChoices} key={customer?.userId ?? 'guest'} serviceFee={serviceFee} customerId={customer?.userId} savedProducts={savedProducts} walletBalancePaisa={wallet?.balancePaisa} />
+        <CartView returns={await displayWindows(database)} selectionEnabled={selectionEnabled} ordersOpen={ordersOpen} splitEnabled={splitEnabled} splitChoices={splitChoices} key={customer?.userId ?? 'guest'} serviceFee={serviceFee} customerId={customer?.userId} savedProducts={savedProducts} walletBalancePaisa={wallet?.balancePaisa} />
       </main>
       <SiteFooter compact />
     </div>

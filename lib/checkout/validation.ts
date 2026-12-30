@@ -1,4 +1,4 @@
-import {DEFAULT_DELIVERY_RATES,DELIVERY_PRICING_POLICY,deliveryChargeForStores,type DeliveryRates} from './delivery-rates';
+import {DEFAULT_DELIVERY_RATES,manualDeliveryRule,deliveryChargeForStores,type DeliveryRates} from './delivery-rates';
 import {parseLocation} from '@/lib/delivery/validation';
 import type { NepalAddress } from '@/lib/shipping/provider';
 import { parseReviewedCheckoutQuote, type ReviewedCheckoutQuote } from './reviewed-quote';
@@ -215,14 +215,14 @@ const TERAI_DISTRICTS = new Set([
 const VALLEY_DISTRICTS = new Set(['bhaktapur', 'kathmandu', 'lalitpur']);
 
 // The destination rate is the first-store base. Each additional distinct store
-// adds half of that base. Preparation runs in parallel; use the slowest item.
+// adds the saved percentage of that base. Preparation runs in parallel; use the slowest item.
 export function getDeliveryEstimate(district: string, preparationDays: readonly number[], rates:DeliveryRates=DEFAULT_DELIVERY_RATES, storeCount=1) {
   if (!normalizeDistrict(district)) return null;
   const base = getManualDeliveryQuote(district);
   const canonical=normalizeDistrict(district)!;
   const override=rates.districts[canonical];
   const baseChargePaisa=override??rates.zones[base.zone];
-  const transit={...base,chargePaisa:deliveryChargeForStores(baseChargePaisa,storeCount),baseChargePaisa,storeCount,pricingPolicy:DELIVERY_PRICING_POLICY,rateVersion:rates.version,rateBand:override!==undefined?canonical:base.zone};
+  const transit={...base,chargePaisa:deliveryChargeForStores(baseChargePaisa,storeCount,rates.additionalShopPercent),storeCount,...manualDeliveryRule(baseChargePaisa,rates.additionalShopPercent),rateVersion:rates.version,rateBand:override!==undefined?canonical:base.zone};
   const preparation = Math.max(0, ...preparationDays);
   return {
     ...transit,

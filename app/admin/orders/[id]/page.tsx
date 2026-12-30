@@ -1,3 +1,4 @@
+import { DEFAULT_ADDITIONAL_SHOP_PERCENT } from '@/lib/checkout/delivery-rates';
 import {packingHelp} from '@/lib/orders/packing-help';
 import {PackingHelp} from '@/components/commerce/packing-help';
 import { logDatabaseFailure } from '@/lib/db/safe-error';
@@ -890,9 +891,9 @@ export default async function AdminOrderPage({
                   </dl>
                   <p className="mt-3 text-xs leading-5 text-muted-foreground">
                     {order.shopDeliveryFees?.length
-                      ? 'Nepal Can Move delivery by shop · ' + order.shopDeliveryFees.map(fee => fee.shop + ' ' + money(fee.amountPaisa)).join(' · ')
+                      ? 'Delivery by shop · ' + order.shopDeliveryFees.map(fee => fee.shop + ' ' + money(fee.amountPaisa)).join(' · ')
                       : order.deliveryPricing
-                      ? `Saved delivery pricing · ${money(order.deliveryPricing.baseChargePaisa)} for the first store, plus half that base for each additional store. ${order.deliveryPricing.currentStoreCount} of ${order.deliveryPricing.originalStoreCount} stores remain.`
+                      ? `Saved delivery pricing · ${money(order.deliveryPricing.baseChargePaisa)} for the first store, plus ${order.deliveryPricing.additionalShopPercent ?? DEFAULT_ADDITIONAL_SHOP_PERCENT}% of that price for each additional store. ${order.deliveryPricing.currentStoreCount} of ${order.deliveryPricing.originalStoreCount} stores remain.`
                       : 'Historical delivery pricing is retained exactly as recorded for this order.'}
                   </p>
                 </section>

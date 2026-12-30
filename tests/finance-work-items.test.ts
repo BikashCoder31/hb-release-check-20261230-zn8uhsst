@@ -65,10 +65,60 @@ void test('Finance projection final authority fence suppresses sources after acc
  }finally{f.dispose();}
 });
 
-void test('a newly personal payout is not exposed after the protected workspace read completed',async()=>{
+void test('a newly personal payout is not exposed after the protected summary read completed',async()=>{
  const {readFinanceWorkItems}=await import('../lib/admin/finance-work-items');const f=await payoutTransferFixture();try{
-  let privateRead=false,changed=false;const db=fixtureWithOverrides(f.db, {prepare:(sql:string)=>{if(sql.includes("'payout.transfer.private_review'"))privateRead=true;return f.db.prepare(sql);},batch:async<T>(statements:D1PreparedStatement[])=>{const result=await f.db.batch<T>(statements);if(privateRead&&!changed){changed=true;f.sqlite.prepare('UPDATE seller_profiles SET user_id=? WHERE id=?').run('reviewer',f.sellerId);}return result;}}) as D1Database;
+  let summaryRead=false,changed=false;const db=fixtureWithOverrides(f.db, {prepare:(sql:string)=>{if(sql.includes('p.source_snapshot_json AS snapshot'))summaryRead=true;return f.db.prepare(sql);},batch:async<T>(statements:D1PreparedStatement[])=>{const result=await f.db.batch<T>(statements);if(summaryRead&&!changed){changed=true;f.sqlite.prepare('UPDATE seller_profiles SET user_id=? WHERE id=?').run('reviewer',f.sellerId);}return result;}}) as D1Database;
   // Hostile persisted ownership between read phases: not a claim that raw SQL is a supported handoff.
   const result=await readFinanceWorkItems(db,'reviewer',environment);assert.equal(changed,true);assert.ok(!result.items.some(row=>row.origin.payoutId===f.payoutId));
+ }finally{f.dispose();}
+});
+
+void test('sidebar, recent decisions and continuation use finance metadata while explicit reviews read and audit bank details',async()=>{
+ const {readAdminSidebarCounts,readAdminJobs}=await import('../components/admin/admin-review-data');
+ const {readFinanceWorkSourceState}=await import('../lib/admin/finance-work-items');
+ const {getPayoutFinanceWorkspace}=await import('../lib/payments/payout-workspace');
+ const {getRefundFinanceWorkspace}=await import('../lib/payments/refund-workspace');
+ const f=await payoutTransferFixture();
+ try{
+  const receipts=()=>f.sqlite.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='payout.transfer.private_review'").get()!.n;
+  const initial=receipts();
+  const refundReceipts=()=>f.sqlite.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='refund.destination.private_review'").get()!.n;
+  const initialRefund=refundReceipts();
+  let detailReads=0,refundDetailReads=0;
+  const db=fixtureWithOverrides(f.db,{prepare:(sql:string)=>{
+   if(/\bseller_beneficiary_versions\b/i.test(sql)&&/\b(details_json|transaction_identity|evidence_reference)\b/i.test(sql))detailReads++;
+   if(/\brefund_destination_versions\b/i.test(sql)&&/\b(details_json|customer_authorization|evidence_reference)\b/i.test(sql))refundDetailReads++;
+   return f.db.prepare(sql);
+  }}) as D1Database;
+  const staff={id:'reviewer',role:'super_admin' as const},bindings={HASTABAZAAR_RUNTIME_ENV:'test',NODE_ENV:'test'};
+  async function menu(){
+   const request=new Headers();
+   const counts=await readAdminSidebarCounts(db,staff,'/admin/orders',bindings,request);
+   const jobs=await readAdminJobs(db,staff,'/admin/orders',bindings,request);
+   assert.ok(counts.money?.value);assert.ok(jobs.finance);
+   return jobs.finance;
+  }
+  const before=await menu();
+  assert.ok(before.items.some(item=>item.family==='payout_candidate'&&item.id===f.payoutId&&item.actionRequired));
+  const packet=await preparePayoutTransfer(f.db,f.ctx('finance-menu-packet'),{model:'registered',payoutId:f.payoutId,accountVersionId:f.accountVersionId,reason:'Prepare the original fictional instruction for the finance menu.'});
+  const after=await menu();
+  assert.ok(after.items.some(item=>item.family==='payout_packet'&&item.id===packet.id&&item.actionRequired));
+  assert.ok(after.recentDecisions.some(item=>item.sourceId===packet.id&&item.action==='payout.transfer.prepared'));
+  const state=await readFinanceWorkSourceState(db,staff.id,environment,{family:'payout_packet',id:packet.id,sourceKind:'registered'});
+  assert.equal(state?.status,'prepared');assert.equal(state?.actionRequired,true);
+  const refund=after.items.find(item=>item.family==='refund_obligation'&&item.id===f.obligationId);
+  assert.ok(refund?.actionRequired);assert.equal(refund.blocked,false);
+  const refundState=await readFinanceWorkSourceState(db,staff.id,environment,{family:'refund_obligation',id:f.obligationId});
+  assert.equal(refundState?.nextActor,refund.nextActor);assert.equal(refundState?.actionRequired,true);
+  const credit=after.items.find(item=>item.family==='refund_source'&&item.sourceKind==='receipt_return');
+  assert.ok(credit);
+  const creditState=await readFinanceWorkSourceState(db,staff.id,environment,{family:'refund_source',id:credit.id,sourceKind:credit.sourceKind});
+  assert.equal(creditState?.status,'authorized_unregistered');
+  assert.equal(refundDetailReads,0);assert.equal(refundReceipts(),initialRefund);
+  const refundReview=await getRefundFinanceWorkspace(db,staff.id,undefined,f.obligationId);
+  assert.ok(refundReview.destinations[0].privateReview);assert.ok(refundDetailReads>0);assert.equal(refundReceipts(),Number(initialRefund)+1);
+  assert.equal(detailReads,0);assert.equal(receipts(),initial);
+  const review=await getPayoutFinanceWorkspace(db,staff.id,environment,{packetId:packet.id});
+  assert.ok(review.packets[0].privateBeneficiary);assert.ok(detailReads>0);assert.equal(receipts(),Number(initial)+1);
  }finally{f.dispose();}
 });

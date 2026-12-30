@@ -30,8 +30,7 @@ import type { OrderStatus } from '@/lib/marketplace/types';
 import { buildEarningsAccrualStatements } from '@/lib/db/repositories/payouts';
 import { savedShopFees } from '@/lib/checkout/delivery-receipt';
 import {
-  readDeliveryPricingSnapshot, type ShopDeliveryFee,
-  type DeliveryPricingSnapshot,
+  savedManualDeliveryPricing, type ShopDeliveryFee,
 } from '@/lib/checkout/delivery-rates';
 import { buildFormAnswerInsert } from './form-answers';
 import { digestFormRequest } from '@/lib/forms/submission';
@@ -111,12 +110,7 @@ export interface FulfillmentOrderDetail {
   history: readonly OrderTimelineEvent[];
   shipmentHistory: readonly ShipmentTimelineEvent[];
   shopDeliveryFees?: ShopDeliveryFee[];
-  deliveryPricing:
-    | (Pick<DeliveryPricingSnapshot, 'pricingPolicy' | 'baseChargePaisa'> & {
-        originalStoreCount: number;
-        currentStoreCount: number;
-      })
-    | null;
+  deliveryPricing: ReturnType<typeof savedManualDeliveryPricing>;
 }
 
 type FulfillmentOrderBase = Omit<
@@ -125,6 +119,7 @@ type FulfillmentOrderBase = Omit<
 > & {
   addressJson: string;
   deliveryRateSnapshotJson: string | null;
+  originalDeliveryPaisa: number;
   originalStoreCount: number;
   currentStoreCount: number;
 };
@@ -139,7 +134,7 @@ async function loadOrderBase(
       .prepare(
         `SELECT orders.id, orders.order_number AS orderNumber, orders.status,
           orders.customer_email AS customerEmail, orders.customer_phone AS customerPhone,
-          orders.shipping_address_json AS addressJson, orders.delivery_rate_snapshot_json AS deliveryRateSnapshotJson,
+          orders.shipping_address_json AS addressJson, orders.delivery_rate_snapshot_json AS deliveryRateSnapshotJson, orders.delivery_charge_paisa AS originalDeliveryPaisa,
           (SELECT COUNT(DISTINCT original_items.seller_id) FROM order_items original_items WHERE original_items.order_id=orders.id) AS originalStoreCount,
           (SELECT COUNT(DISTINCT current_items.seller_id) FROM order_items current_items WHERE current_items.order_id=orders.id AND current_items.fulfillment_status<>'cancelled') AS currentStoreCount,
           COALESCE(orders.current_subtotal_paisa,orders.item_subtotal_paisa) AS itemSubtotalPaisa,
@@ -230,15 +225,12 @@ export async function getOperationsOrderDetail(
     loadItems(database, base.id),
     loadHistory(database, base.id),
   ]);
-  const pricing = readDeliveryPricingSnapshot(
-    base.deliveryRateSnapshotJson,
-    base.deliveryChargePaisa,
-  );
   const {
     addressJson,
     deliveryRateSnapshotJson: _deliveryRateSnapshotJson,
-    originalStoreCount,
-    currentStoreCount,
+    originalDeliveryPaisa: _originalDeliveryPaisa,
+    originalStoreCount: _originalStoreCount,
+    currentStoreCount: _currentStoreCount,
     ...safeBase
   } = base;
   return {
@@ -247,15 +239,7 @@ export async function getOperationsOrderDetail(
     items,
     ...timelines,
     shopDeliveryFees: savedShopFees(base.deliveryRateSnapshotJson, items, base.deliveryChargePaisa),
-    deliveryPricing:
-      pricing.kind === 'current'
-        ? {
-            pricingPolicy: pricing.snapshot.pricingPolicy,
-            baseChargePaisa: pricing.snapshot.baseChargePaisa,
-            originalStoreCount,
-            currentStoreCount,
-          }
-        : null,
+    deliveryPricing: savedManualDeliveryPricing(base),
   };
 }
 
@@ -267,6 +251,7 @@ export type SellerOrderDetail = Pick<FulfillmentOrderDetail,
 
 type SellerOrderBase = Omit<SellerOrderDetail, 'items' | 'shopDeliveryFees' | 'deliveryPricing'> & {
   deliveryRateSnapshotJson: string | null;
+  originalDeliveryPaisa: number;
   originalStoreCount: number;
   currentStoreCount: number;
 };
@@ -284,7 +269,7 @@ export async function getSellerOrderDetail(
       shipments.status AS shipmentStatus, ${publicTrackingReferenceSql('orders.id', 'shipments.tracking_code')} AS trackingCode,
       shipments.estimated_min_days AS estimatedMinDays, shipments.estimated_max_days AS estimatedMaxDays,
       COALESCE(orders.current_delivery_paisa,orders.delivery_charge_paisa) AS deliveryChargePaisa,
-      orders.delivery_rate_snapshot_json AS deliveryRateSnapshotJson,
+      orders.delivery_rate_snapshot_json AS deliveryRateSnapshotJson, orders.delivery_charge_paisa AS originalDeliveryPaisa,
       (SELECT COUNT(DISTINCT i.seller_id) FROM order_items i WHERE i.order_id=orders.id) AS originalStoreCount,
       (SELECT COUNT(DISTINCT i.seller_id) FROM order_items i WHERE i.order_id=orders.id AND i.fulfillment_status<>'cancelled') AS currentStoreCount
     FROM orders INNER JOIN shipments ON shipments.order_id=orders.id
@@ -294,7 +279,6 @@ export async function getSellerOrderDetail(
     ) LIMIT 1`).bind(orderId, sellerId).first<SellerOrderBase>();
   if (!base) return null;
   const items = await loadItems(database, base.id, sellerId);
-  const pricing = readDeliveryPricingSnapshot(base.deliveryRateSnapshotJson, base.deliveryChargePaisa);
   return {
     id: base.id,
     orderNumber: base.orderNumber,
@@ -311,14 +295,7 @@ export async function getSellerOrderDetail(
     deliveryChargePaisa: base.deliveryChargePaisa,
     items,
     shopDeliveryFees: savedShopFees(base.deliveryRateSnapshotJson, items),
-    deliveryPricing: pricing.kind === 'current'
-      ? {
-          pricingPolicy: pricing.snapshot.pricingPolicy,
-          baseChargePaisa: pricing.snapshot.baseChargePaisa,
-          originalStoreCount: base.originalStoreCount,
-          currentStoreCount: base.currentStoreCount,
-        }
-      : null,
+    deliveryPricing: savedManualDeliveryPricing(base),
   };
 }
 

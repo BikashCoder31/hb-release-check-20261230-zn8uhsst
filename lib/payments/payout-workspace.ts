@@ -48,7 +48,29 @@ export async function payoutFinanceScopeGuards(db:D1Database,actorId:string,mode
  if(!await db.prepare('SELECT 1 WHERE '+predicate+retained).bind(...bindings).first())return null;
  return paymentGuard(db,predicate+retained,bindings);
 }
-export async function getPayoutFinanceWorkspace(db:D1Database,actorId:string,environment:RuntimeEnvironment,selection:PayoutFinanceSelection={}){
+type PayoutWorkCandidate=Pick<PayoutCandidate,'id'|'model'|'recordKind'|'sellerId'|'sellerName'|'status'|'createdAt'|'blocker'|'ownSellerPayout'>;
+export type PayoutWorkPacket=Pick<PayoutPacketSummary,'id'|'model'|'recordKind'|'payoutId'|'sellerId'|'sellerName'|'state'|'revision'|'accountVersionId'|'blocker'|'ownSellerPayout'>;
+interface PayoutWorkSummary {
+  coverage:{candidatesComplete:boolean;packetsComplete:boolean};
+  superAdmin:boolean;simulationAllowed:boolean;
+  candidates:PayoutWorkCandidate[];packets:PayoutWorkPacket[];
+}
+export interface PayoutFinanceWorkspace extends PayoutWorkSummary {
+  candidates:PayoutCandidate[];packets:PayoutPacketSummary[];funding:PayoutFundingSummary[];
+}
+
+// Only the explicit review page needs bank details. Keep the projection choice
+// outside request selections and reuse all eligibility and commit-time checks.
+export function getPayoutFinanceWorkspace(db:D1Database,actorId:string,environment:RuntimeEnvironment,selection:PayoutFinanceSelection={}){
+  return readPayoutProjection(db,actorId,environment,selection,'review');
+}
+export function readPayoutWorkSummary(db:D1Database,actorId:string,environment:RuntimeEnvironment,selection:PayoutFinanceSelection){
+  return readPayoutProjection(db,actorId,environment,selection,'work');
+}
+function readPayoutProjection(db:D1Database,actorId:string,environment:RuntimeEnvironment,selection:PayoutFinanceSelection,view:'review'):Promise<PayoutFinanceWorkspace>;
+function readPayoutProjection(db:D1Database,actorId:string,environment:RuntimeEnvironment,selection:PayoutFinanceSelection,view:'work'):Promise<PayoutWorkSummary>;
+async function readPayoutProjection(db:D1Database,actorId:string,environment:RuntimeEnvironment,selection:PayoutFinanceSelection,view:'work'|'review'){
+  const workOnly=view==='work';
   const authority=await staffMutationGuard(db,actorId,'payout.prepare',AccessError);
   const readLimit=selection.limit??100;
   if(!Number.isSafeInteger(readLimit)||readLimit<1||readLimit>100||selection.packetId&&(selection.payoutId||selection.model)||Boolean(selection.payoutId)!==Boolean(selection.model)||selection.model!==undefined&&!['registered','managed','fixed'].includes(selection.model)||[selection.payoutId,selection.packetId].some(id=>id!==undefined&&(typeof id!=='string'||!id||id.length>191)))throw new PayoutTransferError('Use an exact original payout or instruction.');
@@ -60,23 +82,21 @@ export async function getPayoutFinanceWorkspace(db:D1Database,actorId:string,env
     privacyGuards.push(...guards);return true;
   }
   let simulationAllowed=false;try{assertSimulationAllowed(environment);simulationAllowed=true;}catch{}
+  const candidateDetails=workOnly?'':',p.amount_paisa AS amountPaisa,p.destination_reference AS destination';
   const original=await db.prepare(`SELECT source.*,HEX(scope_seller.user_id)=HEX(?) AS ownSellerPayout FROM (
-    SELECT p.id,'registered' AS model,'live' AS recordKind,p.seller_id AS sellerId,p.status,p.amount_paisa AS amountPaisa,p.created_at AS createdAt,p.destination_reference AS destination FROM payouts p
-    UNION ALL SELECT p.id,'managed',p.record_kind,p.seller_id,p.status,p.amount_paisa,p.created_at,p.destination_reference FROM managed_payouts p
-    UNION ALL SELECT p.id,'fixed','simulation',o.seller_id,p.status,p.amount_paisa,p.created_at,p.destination_reference FROM managed_supplier_payments p JOIN managed_supplier_obligations o ON o.id=p.obligation_id
+    SELECT p.id,'registered' AS model,'live' AS recordKind,p.seller_id AS sellerId,p.status,p.created_at AS createdAt${candidateDetails} FROM payouts p
+    UNION ALL SELECT p.id,'managed',p.record_kind,p.seller_id,p.status,p.created_at${candidateDetails} FROM managed_payouts p
+    UNION ALL SELECT p.id,'fixed','simulation',o.seller_id,p.status,p.created_at${candidateDetails} FROM managed_supplier_payments p JOIN managed_supplier_obligations o ON o.id=p.obligation_id
   ) source JOIN seller_profiles scope_seller ON scope_seller.id=source.sellerId
     WHERE source.status IN('prepared','scheduled','approved','failed') ${sourceFilter} AND NOT EXISTS(
     SELECT 1 FROM payout_transfer_packets packet WHERE packet.payout_model=source.model
       AND COALESCE(packet.registered_payout_id,packet.managed_payout_id,packet.supplier_payment_id)=source.id AND packet.state NOT IN('failed','void'))
     ORDER BY source.createdAt DESC,source.id LIMIT ?`).bind(actorId,...selection.payoutId?[selection.model!,selection.payoutId]:[],readLimit+1).all<{id:string;model:PayoutModel;recordKind:'live'|'simulation';sellerId:string;status:string;amountPaisa:number;createdAt:number;destination:string;ownSellerPayout:number}>();
   const candidatesComplete=original.results.length<=readLimit;original.results=original.results.slice(0,readLimit);
-  const candidates:PayoutCandidate[]=[];
+  const candidates:PayoutCandidate[]=[],workCandidates:PayoutWorkCandidate[]=[];
   for(const row of original.results){
     if(!await eligible(row.model,row.id,row.sellerId,Boolean(row.ownSellerPayout)))continue;
     const seller=await db.prepare('SELECT trading_name AS name FROM seller_profiles WHERE id=?').bind(row.sellerId).first<{name:string}>();
-    const bank=await db.prepare("SELECT id,details_json AS details FROM seller_beneficiary_versions WHERE seller_id=? AND id=substr(?,13) AND substr(?,1,12)='BENEFICIARY:'")
-      .bind(row.sellerId,row.destination,row.destination).first<{id:string;details:string}>();
-    const details:BeneficiaryDetails|null=bank?JSON.parse(bank.details):null;
     let blocker:string|null=null;
     if(row.recordKind==='simulation'&&!simulationAllowed)blocker='This route remains limited to approved local simulation.';
     else try{
@@ -85,14 +105,24 @@ export async function getPayoutFinanceWorkspace(db:D1Database,actorId:string,env
         OR EXISTS(SELECT 1 FROM seller_payout_review_blocks WHERE payout_model=? AND payout_id=?)`).bind(row.sellerId,row.model,row.id).first();
       if(hold)blocker='A protected identity or bank review is holding this payout. Resolve the original review first.';
     }catch(error){if(error instanceof PayoutTransferError&&error.status===403)continue;blocker=error instanceof PayoutTransferError?error.message:'Review the original earnings, eligibility and retained payment instructions.';}
+    if(workOnly){
+      workCandidates.push({id:row.id,model:row.model,recordKind:row.recordKind,sellerId:row.sellerId,sellerName:seller?.name??'Seller record needs review',
+        status:row.status,createdAt:row.createdAt,ownSellerPayout:Boolean(row.ownSellerPayout),blocker});
+      continue;
+    }
+    const bank=await db.prepare("SELECT id,details_json AS details FROM seller_beneficiary_versions WHERE seller_id=? AND id=substr(?,13) AND substr(?,1,12)='BENEFICIARY:'")
+      .bind(row.sellerId,row.destination,row.destination).first<{id:string;details:string}>();
+    const details:BeneficiaryDetails|null=bank?JSON.parse(bank.details):null;
     const {destination:_,...safe}=row;
     candidates.push({...safe,ownSellerPayout:Boolean(row.ownSellerPayout),sellerName:seller?.name??'Seller record needs review',beneficiaryVersionId:bank?.id??null,beneficiaryLabel:beneficiaryLabel(details),blocker,
       ...(superAdmin&&details?{privateBeneficiary:details}:{})});
   }
+  const packetDetails=workOnly?'':`p.amount_paisa AS amountPaisa,p.prepared_at AS preparedAt,p.started_at AS startedAt,p.bank_at AS bankAt,
+    p.funding_statement_id AS fundingStatementId,p.beneficiary_version_id AS beneficiaryVersionId,
+    p.transaction_identity AS transactionIdentity,p.evidence_reference AS evidenceReference,b.details_json AS beneficiaryDetails,v.details_json AS sourceDetails,`;
   const records=await db.prepare(`SELECT p.id,p.payout_model AS model,CASE WHEN p.payout_model='registered' THEN 'live' WHEN p.payout_model='managed' THEN managed.record_kind ELSE 'simulation' END AS recordKind,COALESCE(p.registered_payout_id,p.managed_payout_id,p.supplier_payment_id) AS payoutId,
-    p.seller_id AS sellerId,s.trading_name AS sellerName,p.state,p.revision,p.amount_paisa AS amountPaisa,p.prepared_at AS preparedAt,p.started_at AS startedAt,p.bank_at AS bankAt,
-    p.account_version_id AS accountVersionId,p.funding_statement_id AS fundingStatementId,p.beneficiary_version_id AS beneficiaryVersionId,
-    p.transaction_identity AS transactionIdentity,p.evidence_reference AS evidenceReference,p.source_snapshot_json AS snapshot,b.details_json AS beneficiaryDetails,v.details_json AS sourceDetails,HEX(s.user_id)=HEX(?) AS ownSellerPayout
+    p.seller_id AS sellerId,s.trading_name AS sellerName,p.state,p.revision,p.account_version_id AS accountVersionId,
+    ${packetDetails}p.source_snapshot_json AS snapshot,HEX(s.user_id)=HEX(?) AS ownSellerPayout
     FROM payout_transfer_packets p JOIN seller_profiles s ON s.id=p.seller_id
     LEFT JOIN managed_payouts managed ON managed.id=p.managed_payout_id
     JOIN seller_beneficiary_versions b ON b.id=p.beneficiary_version_id AND b.seller_id=p.seller_id
@@ -101,12 +131,22 @@ export async function getPayoutFinanceWorkspace(db:D1Database,actorId:string,env
     ORDER BY CASE WHEN p.state IN('paid','failed','void') THEN 1 ELSE 0 END,COALESCE(p.started_at,p.approved_at,p.prepared_at) DESC,p.id LIMIT ?`).bind(actorId,...selection.packetId?[selection.packetId]:selection.payoutId?[selection.model!,selection.payoutId]:[],readLimit+1)
     .all<Omit<PayoutPacketSummary,'beneficiaryLabel'|'sourceLabel'|'privateBeneficiary'|'ownSellerPayout'|'blocker'>&{snapshot:string;beneficiaryDetails:string;sourceDetails:string;ownSellerPayout:number}>();
   const packetsComplete=records.results.length<=readLimit;records.results=records.results.slice(0,readLimit);
-  const packets:PayoutPacketSummary[]=[];for(const {snapshot,beneficiaryDetails,sourceDetails,ownSellerPayout,...row} of records.results){
+  const packets:PayoutPacketSummary[]=[],workPackets:PayoutWorkPacket[]=[];
+  for(const {snapshot,beneficiaryDetails,sourceDetails,ownSellerPayout,...row} of records.results){
     if(!await eligible(row.model,row.payoutId,row.sellerId,Boolean(ownSellerPayout),row.accountVersionId,{id:row.id,snapshot}))continue;
     let blocker:string|null=null;
     if(['prepared','approved'].includes(row.state))try{await readPayoutSource(db,row.model,row.payoutId,actorId,Date.now());}catch(error){if(error instanceof PayoutTransferError&&error.status===403)continue;blocker=error instanceof PayoutTransferError?error.message:'Review the retained original payout source.';}
+    if(workOnly){
+      workPackets.push({id:row.id,model:row.model,recordKind:row.recordKind,payoutId:row.payoutId,sellerId:row.sellerId,sellerName:row.sellerName,
+        state:row.state,revision:row.revision,accountVersionId:row.accountVersionId,ownSellerPayout:!!ownSellerPayout,blocker});
+      continue;
+    }
     const details:BeneficiaryDetails=JSON.parse(beneficiaryDetails);
     packets.push({...row,blocker,ownSellerPayout:!!ownSellerPayout,beneficiaryLabel:beneficiaryLabel(details),sourceLabel:companyLabel(sourceDetails),...(superAdmin?{privateBeneficiary:details}:{})});
+  }
+  if(workOnly){
+    await db.batch([...authority.statements,...privacyGuards]);
+    return {coverage:{candidatesComplete,packetsComplete},superAdmin,simulationAllowed,candidates:workCandidates,packets:workPackets};
   }
   const accounts=await db.prepare(`SELECT v.id AS versionId,v.account_id AS accountId,v.details_json AS details,a.statement_id AS statementId,s.as_of AS asOf,${fundingAvailableSql()} AS availablePaisa
     FROM company_payment_account_versions v JOIN company_payment_accounts h ON h.latest_version_id=v.id
@@ -118,4 +158,3 @@ export async function getPayoutFinanceWorkspace(db:D1Database,actorId:string,env
     VALUES(?,?,'payout.transfer.private_review','payout_transfer','workspace',?,${checkoutCommitClock(db)})`).bind(crypto.randomUUID(),actorId,JSON.stringify({beneficiaryVersionIds:privateVersions}))]:[])]);
   return {coverage:{candidatesComplete,packetsComplete},superAdmin,simulationAllowed,candidates,packets,funding};
 }
-export type PayoutFinanceWorkspace=Awaited<ReturnType<typeof getPayoutFinanceWorkspace>>;

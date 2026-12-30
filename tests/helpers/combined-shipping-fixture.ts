@@ -139,8 +139,8 @@ export async function combinedFixture(prepaid = true) {
           reason: 'Reviewed the isolated controls.',
         });
     };
-    await setup(true, 'warehouseCustody');
     await f.add('North warehouse', 'A1');
+    await setup(true, 'warehouseCustody');
     await f.store(await f.receive());
     await f.store({ ...(await f.receive()), reference: 'IN-11' });
     const read = (actor = 'owner') => combinedWorkspace(db, actor);

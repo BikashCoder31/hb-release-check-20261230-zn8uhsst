@@ -38,7 +38,7 @@ import { visibleHomepageBanners } from '@/lib/homepage/banner-storefront';
 import { CURRENT_HERO_RECOVERY_SLIDES, hasHomepageHeroMinimum } from '@/lib/homepage/hero-slides';
 import { CURRENT_OCCASION_RECOVERY_SLIDES } from '@/lib/homepage/occasion-slides';
 import { mediaFrameClass, mediaObjectClass } from '@/lib/media/responsive-media';
-import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import { displayWindows } from '@/lib/returns/purchase-windows';
 import { brandStructuredData, storefrontPreview } from '@/lib/seo/brand';
 import { safeJsonLd } from '@/lib/seo/discovery';
 import { managedMakerDisplayName, type CraftExperienceBand } from '@/lib/sellers/participation';
@@ -158,7 +158,7 @@ export default async function Home() {
       <SiteHeader />
       <main tabIndex={-1} id="main-content">
         <h1 className="sr-only">Hastabazaar — Products, gifts and crafts from makers and sellers in Nepal</h1>
-        <HomepageHeroCarousel slides={heroSlides} returnDays={phaseOneMarketplacePolicy.value.returns.generalRequestWindowDays} />
+        <HomepageHeroCarousel slides={heroSlides} returnDays={(await displayWindows(database)).generalRequestWindowDays} />
         {banners.length ? <section aria-label="Homepage banners" className={`${styles.shell} my-5 grid gap-4`}>
           {banners.map(slide => <HomepageBanner key={slide.id} slide={slide} />)}
         </section> : null}

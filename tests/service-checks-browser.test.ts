@@ -80,6 +80,7 @@ void test(
       const page = await browser.newPage({ viewport: { width, height: 920 } });
       const errors: string[] = [];
       let denied = false;
+      let hosted = false;
       const posted: string[] = [];
       page.setDefaultTimeout(9000);
       page.on('pageerror', (e) => errors.push(e.message));
@@ -104,7 +105,17 @@ void test(
               '<!doctype html><title>Control Centre</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>' +
               css +
               '</style><main class="mx-auto max-w-5xl p-4"></main><script>window.fixture=' +
-              JSON.stringify({ actor: f.actor, initial, view }).replaceAll(
+              JSON.stringify({
+                actor: f.actor,
+                initial,
+                view: hosted
+                  ? {
+                      ...view,
+                      local: false,
+                      setup: { ...view.setup, practiceRegistrations: false },
+                    }
+                  : view,
+              }).replaceAll(
                 '<',
                 '\\u003c',
               ) +
@@ -153,12 +164,23 @@ void test(
           ),
         );
       };
+      hosted = true;
+      await page.goto(origin + path);
+      await page
+        .getByText('Registration is unavailable here.', { exact: false })
+        .waitFor();
+      assert.equal(await page.getByText(/Practice only[.]/).count(), 0);
+      assert.equal(await button('Test payment').count(), 0);
+      assert.equal(await button('Test email').count(), 0);
+      await fits();
+      hosted = false;
       await page.goto(origin + '/admin/control-centre?view=setup');
       await link('Open service checks').click();
       await page
         .getByRole('heading', { name: 'Service checks', exact: true })
         .waitFor();
       assert.equal(page.url(), origin + path);
+      await page.getByText(/Practice only[.]/).waitFor();
       assert.equal(await page.getByRole('region').count(), 4);
       assert.equal(
         await page.getByText('Update missing', { exact: true }).count(),

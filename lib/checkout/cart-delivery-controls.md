@@ -14,7 +14,11 @@ Saved carts keep their contents. Customers can reduce quantities or choose fewer
 
 ## How much delivery costs
 
-Use [Delivery charges](/admin/delivery-rates) for district and zone prices. The first shop uses the district rate or its zone rate. Each extra shop adds half the same rate. The connected Nepal Can Move service uses its own route price for each shop. A missing route or weight check stops checkout with that service. Check [courier settings](/admin/orders/delivery-partners) first. Selecting a weight price does not connect a courier.
+Use [Delivery charges](/admin/delivery-rates) for district and zone prices. The first shop uses the district rate or its zone rate. A Super Admin can set the share of this price added for each extra shop, across all shops. Use a whole number from 0% (no extra charge) to 100% (the full price). The default is 50%. The total rounds once to the nearest paisa, with half a paisa rounded up.
+
+Review the prices and enter a reason before saving. The new rate starts at once for new manual orders. A buyer with an older quote must review checkout again. Earlier orders, cancellations, returns and invoices keep the agreed rates. Check Rate history in Nepal time and save an earlier value again to undo a change.
+
+The connected Nepal Can Move service uses its own route price for each shop. A missing route or weight check stops checkout with that service. Check [courier settings](/admin/orders/delivery-partners) first. Selecting a weight price does not connect a courier.
 
 For example, a route costs Rs 100 for the first 1,000 grams. The extra price is 40% per kg. A 1,500 gram parcel costs Rs 120. Check the actual courier agreement before approving a change. Staff check the packed weight again before pickup. A new quote never raises the amount on a buyer’s receipt.
 

@@ -1,3 +1,4 @@
+import { DEFAULT_ADDITIONAL_SHOP_PERCENT } from '../checkout/delivery-rates';
 import { getManualDeliveryQuote } from '../checkout/validation';
 import { phaseOneMarketplacePolicy } from '../marketplace/policy';
 import { companyDetails, companyPublicContacts, companySlogan } from './company-details';
@@ -168,7 +169,7 @@ export const publicPages = {
           `Kathmandu, Lalitpur and Bhaktapur: ${rate('Kathmandu')}.`,
           `Configured Terai delivery districts, including Dhanusha: ${rate('Dhanusha')}.`,
           `Other Nepal districts: ${rate('Dolpa')}.`,
-          'Each shop sends a separate parcel to your address. Nepal Can Move gives a price for each shop’s route. Items from one shop share a fee. When we use manual district rates instead, the first parcel costs the full rate and each additional store adds 50% of the base. Check the total before you order. Any Platform service fee is shown separately at checkout, once per order. It is non-refundable except where required by law. Orders keep their saved fee and terms when settings change.',
+          `Each shop sends a separate parcel to your address. Nepal Can Move gives a price for each shop’s route. Items from one shop share a fee. When we use manual district rates instead, the first parcel costs the full rate. By default, each additional store adds ${DEFAULT_ADDITIONAL_SHOP_PERCENT}% of the base. This can change. Check the total before you order. Any Platform service fee is shown separately at checkout, once per order. It is non-refundable except where required by law. Orders keep their saved fee and terms when settings change.`,
         ],
       },
       {

@@ -1,4 +1,5 @@
 'use client';
+import { isManualDeliveryPolicy } from '@/lib/checkout/delivery-rates';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import {useOwnedFormScope} from '@/components/forms/use-owned-form-scope';
 import {ACTOR_INTENT_HEADER} from '@/lib/http/actor-intent';
@@ -40,7 +41,7 @@ function validPreview(value: unknown): value is Preview {
     && (preview.reviewRequired || preview.collected <= preview.total)
     && [preview.walletRestored, preview.discountRemoved, preview.delivery, preview.total, preview.collected]
       .every((amount) => typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0)
-    && (preview.deliveryPricingPolicy === null || preview.deliveryPricingPolicy === 'base_plus_half_per_additional_store_v1' || preview.deliveryPricingPolicy === 'seller_shipment_equal_units_v2');
+    && (preview.deliveryPricingPolicy === null || isManualDeliveryPolicy(preview.deliveryPricingPolicy) || preview.deliveryPricingPolicy === 'seller_shipment_equal_units_v2');
 }
 const bordered = 'inline-flex min-h-11 items-center justify-center rounded-[9px] border border-[#D4C1A6] px-4 text-center text-sm font-semibold text-[#14213D] hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14213D] disabled:opacity-55';
 const action = 'inline-flex min-h-11 items-center justify-center rounded-[9px] bg-[#A8232E] px-4 text-center text-sm font-semibold text-white hover:bg-[#8f1e27] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14213D] disabled:opacity-55';

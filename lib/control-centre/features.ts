@@ -14,6 +14,11 @@ import {
   type RecipientIdea,
 } from '../catalog/recipient-ideas';
 import {
+  catalogField,
+  catalogSettings,
+  type CatalogSettings,
+} from '../catalog/display-options';
+import {
   fulfilmentFields,
   isFulfilmentField,
   type FulfilmentFields,
@@ -21,6 +26,7 @@ import {
   type ExtraStep,
 } from './packing';
 import { parsePackingExamples, type PackingExample } from './packing-examples';
+import { parseReturnWindows, standardWindows, type ReturnWindows } from '../returns/windows';
 // Shared by the settings editor and the server. Register only working controls.
 // A switch grants no authority. Each workflow still checks its own permissions.
 export const defaultChecks = [
@@ -191,6 +197,16 @@ export const features = {
       'Help customers find payments to check and orders split across shops.',
     on: 'Show two more filters in My orders. Customers see each shop’s parcel separately.',
     off: 'Use the standard order filters. Payment tasks, tracking, returns and refunds stay available.',
+  },
+  returnExtensions: {
+    update: 9,
+    area: 'Returns & refunds',
+    name: 'Extra time for returns',
+    enabled: false,
+    shops: false,
+    description: 'Give buyers more time for returns, exchanges and damage reports on new orders.',
+    on: 'Use the saved times for all shops. Older orders and replacements keep their original times. Payout dates stay the same.',
+    off: `Use ${standardWindows.generalRequestWindowDays} days for eligible returns, ${standardWindows.sealedGoodsWindowDays} days for sealed items and ${standardWindows.deliveryDamageEvidenceWindowHours} hours for damage reports on new orders. Keep earlier promises.`,
   },
   orderChanges: {
     update: 9,
@@ -683,9 +699,9 @@ export const features = {
     enabled: true,
     shops: false,
     description:
-      'Show matching totals and let shoppers choose verified origin and checked materials.',
-    on: 'Buyers can check matches before narrowing the list.',
-    off: 'Hide the extra counts and origin filter. Ignore material and origin choices in old links.',
+      'Choose filter names and order. Show counts, verified origin and checked materials.',
+    on: 'Buyers see your filter names and order. They can check matches before choosing.',
+    off: 'Use the usual names and order. Hide extra counts, origin and materials. Ignore those two choices in old links.',
   },
   recipientIdeas: {
     update: 4,
@@ -697,6 +713,16 @@ export const features = {
       'Choose the names and tips people see when looking for a gift.',
     on: 'Shoppers can choose who the gift is for or skip this step.',
     off: 'Skip the recipient question. Other gift choices stay available.',
+  },
+  relatedListings: {
+    update: 12,
+    area: 'Products & catalogue',
+    name: 'More from this shop',
+    enabled: true,
+    shops: true,
+    description: 'Choose how many other products to show on a product page.',
+    on: 'Show other published products with photos from the same shop.',
+    off: 'Hide these suggestions. People can still visit the shop. Orders and saved items stay the same.',
   },
   shopStories: {
     update: 12,
@@ -990,6 +1016,7 @@ function parseReviewOffer(value: Rule): Partial<ReviewOffer> {
 }
 
 export type Rule = Partial<ReviewOffer> &
+  CatalogSettings &
   FulfilmentFields &
   CartSettings &
   ReviewSettings & {
@@ -1003,6 +1030,7 @@ export type Rule = Partial<ReviewOffer> &
     batchLimit?: number;
     allowMultiShop?: boolean;
     responseHours?: number;
+    returnWindows?: ReturnWindows;
     mode: 'on' | 'off' | 'paused' | 'selected';
     shops: string[];
     checks: string[];
@@ -1018,6 +1046,7 @@ export type Change = {
   at: number;
   actor: string;
   reason: string;
+  request?: { actor: string; at: number; reason: string };
   before: Rule;
   after: Rule;
   starts: number | null;
@@ -1025,6 +1054,7 @@ export type Change = {
   replaced?: Planned;
 };
 export const protectedControls: Feature[] = [
+  'returnExtensions',
   'warehouseBilling',
   'deliverySubsidy',
   'ncmWeights',
@@ -1057,6 +1087,7 @@ export function requiresIndependentReview(
       'warehouseBilling',
       'packingPhotos',
       'assistedPacking',
+      'returnExtensions',
     ].includes(key) && needsConfirmation(key, rule, starts)
   );
 }
@@ -1113,6 +1144,8 @@ export function initialRule(key: Feature): Rule {
     ...fulfilmentFields(key),
     ...cartSettings(key),
     ...reviewSettings(key),
+    ...catalogSettings(key),
+    ...(key === 'returnExtensions' ? { returnWindows: { ...standardWindows } } : {}),
     ...(key === 'recipientIdeas'
       ? { recipientIdeas: recipientDefaults.map((item) => ({ ...item })) }
       : {}),
@@ -1172,6 +1205,8 @@ export function parseRule(key: Feature, value: unknown): Rule {
         !isFulfilmentField(key, k) &&
         !cartField(key, k) &&
         !reviewField(key, k) &&
+        !catalogField(key, k) &&
+        !(key === 'returnExtensions' && k === 'returnWindows') &&
         !(key === 'recipientIdeas' && k === 'recipientIdeas') &&
         !(
           key === 'bulkBooking' && ['batchLimit', 'superAdminOnly'].includes(k)
@@ -1288,6 +1323,8 @@ export function parseRule(key: Feature, value: unknown): Rule {
     ...fulfilmentFields(key, value as Rule),
     ...cartSettings(key, value as Rule),
     ...reviewSettings(key, value as Rule),
+    ...catalogSettings(key, value as Rule),
+    ...(key === 'returnExtensions' ? { returnWindows: parseReturnWindows((value as Rule).returnWindows) } : {}),
     ...(key === 'recipientIdeas'
       ? { recipientIdeas: parseRecipientIdeas((value as Rule).recipientIdeas) }
       : {}),

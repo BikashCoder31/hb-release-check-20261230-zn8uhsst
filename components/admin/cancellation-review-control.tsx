@@ -1,4 +1,5 @@
 'use client';
+import { isManualDeliveryPolicy } from '@/lib/checkout/delivery-rates';
 import {useOwnedFormScope} from '@/components/forms/use-owned-form-scope';
 import {ACTOR_INTENT_HEADER} from '@/lib/http/actor-intent';
 import { FormGuide } from '@/components/forms/form-guide';
@@ -28,7 +29,7 @@ function validPreview(value: unknown): value is ReviewPreview {
     && [preview.total, preview.walletRestored, preview.delivery]
       .every((amount) => typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0)
     && (preview.cancellationCause == null || Boolean(readCancellationCause(preview.cancellationCause)))
-    && (preview.deliveryPricingPolicy === null || preview.deliveryPricingPolicy === 'base_plus_half_per_additional_store_v1' || preview.deliveryPricingPolicy === 'seller_shipment_equal_units_v2');
+    && (preview.deliveryPricingPolicy === null || isManualDeliveryPolicy(preview.deliveryPricingPolicy) || preview.deliveryPricingPolicy === 'seller_shipment_equal_units_v2');
 }
 const actions=['approve','reject'];
 type Props={reviewId:string;actorId:string;canDecide?:boolean};
@@ -152,7 +153,7 @@ function ScopedCancellationReviewControl({reviewId,actorId,isCurrent,canDecide=t
           </p>
           <p className="text-sm text-muted-foreground">{preview.deliveryPricingPolicy === 'seller_shipment_equal_units_v2'
             ? 'Each shop still sending a parcel keeps its original delivery fee.'
-            : preview.deliveryPricingPolicy?'Delivery is recalculated from the remaining store count under the saved 50%-increment policy.':'This historical order retains its recorded single-fee cancellation policy.'}</p>
+            : preview.deliveryPricingPolicy?'We use the saved rate and the number of shops left to work out delivery.':'This historical order retains its recorded single-fee cancellation policy.'}</p>
           {preview.cancellationCause !== undefined ? <CancellationCauseField inferred={preview.cancellationCause} required={false} /> : null}
           <button
             type="button"

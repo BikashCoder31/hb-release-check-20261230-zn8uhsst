@@ -89,6 +89,25 @@ void test('active controls connect labels, help, and required cues without treat
   assert.match(html, /name="formVersion" value="3"/);
 });
 
+void test('configured checkboxes keep their text, markers and saved answer in one label', () => {
+  const gift = field({ id: 'gift', key: 'gift', type: 'checkbox', label: 'Wrap as a gift',
+    helpText: 'We will leave out the price.' });
+  const html = renderToStaticMarkup(createElement(ConfiguredFields, {
+    config: config([gift]), baseKeys: [], defaultAnswers: { 'custom.gift': ['on'] }, errors: { gift: 'Check this choice.' },
+  }));
+  const id = controlId(html, 'gift');
+  assert.ok(html.includes(`<label for="${id}" class="choice-row `));
+  assert.match(html, /<label[^>]*><input[^>]*type="checkbox"[^>]*\/><span>Wrap as a gift<span aria-hidden="true"> \*<\/span><\/span><\/label>/);
+  assert.match(html, /checked=""/);
+  assert.match(html, /required=""/);
+  assert.ok(html.includes(`aria-describedby="${id}-help ${id}-error"`));
+  assert.ok(html.includes(`id="${id}-help"`));
+  assert.ok(html.includes(`id="${id}-error" role="alert"`));
+  const optional = render(config([{ ...gift, required: false }]));
+  assert.match(optional, /Wrap as a gift<span[^>]*> \(optional\)<\/span><\/span><\/label>/);
+  assert.doesNotMatch(optional, /checked=""|required=""/);
+});
+
 void test('a form can place individual custom fields in DOM order with one version control', () => {
   const published = config([field({ id: 'first', key: 'first', order: 0 }), field({ id: 'second', key: 'second', order: 1 })]);
   const first = renderToStaticMarkup(createElement(ConfiguredFields, { config: published, baseKeys: [], fieldIds: ['first'] }));

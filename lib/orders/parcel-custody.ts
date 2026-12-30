@@ -106,7 +106,10 @@ export async function locations(db: D1Database) {
           'NOT EXISTS(SELECT 1 FROM marketplace_settings WHERE `key`=?)',
           [locationKey],
         );
-  return { data, guard, raw: row?.value };
+  const openBins = data.bins.filter(
+    (b) => b.enabled === true && b.id && b.site && b.bin,
+  ).length;
+  return { data, guard, raw: row?.value, openBins };
 }
 
 // The open handoff holds are the current custody record. All items in the

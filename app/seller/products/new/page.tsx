@@ -20,6 +20,7 @@ import { packedWeightSchemaAvailable } from '@/lib/shipping/packed-weight-storag
 import { ncmRateCheckout } from '@/lib/delivery/ncm-checkout';
 import { readNcmWeights } from '@/lib/delivery/ncm-weight-control';
 import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import { displayWindows } from '@/lib/returns/purchase-windows';
 import { usesGuidedProductEditor } from '@/lib/products/guided-product-steps';
 import { listOwnerGiftOccasions } from '@/lib/products/seller-gift-occasions';
 import { variantPricingMode } from '@/lib/products/variant-pricing';
@@ -105,7 +106,7 @@ export default async function NewProductPage({ searchParams }: {
     if (error instanceof DeliveryRateConflictError) return null;
     throw error;
   }) : null;
-  const returnPolicy = phaseOneMarketplacePolicy.value.returns;
+  const returnWindows = await displayWindows(database);
   // Only the parcel limit is needed in the seller editor. Keep the rate settings on the server.
   let maxPackedWeightGrams: number | null | undefined;
   if (packedWeightAvailable && ncmRateCheckout(env)) {
@@ -119,7 +120,7 @@ export default async function NewProductPage({ searchParams }: {
   return <ProductIntakeWorkspace actorId={owner.userId} key={owner.userId + ':' + (initial?.id ?? 'new')}
     categories={categories} occasions={[...occasions, ...sellerOccasions]} materialSuggestions={materialSuggestions} initial={initial}
     initialOfferId={offer} initialCategoryModel={initialCategoryModel} studio guided={guided}
-    returnWindowDays={returnPolicy.generalRequestWindowDays} returnPolicyEnabled={returnPolicy.changeOfMindEnabled}
+    returnWindows={returnWindows} returnPolicyEnabled={phaseOneMarketplacePolicy.value.returns.changeOfMindEnabled}
     pricing={pricing} launchPricing={launchPricing} profitHelperEnabled={profitHelper.value}
     listingAiEnabled={listingAi?.value === true} listingHelp={listingHelp ?? !initial?.helpPaused} listingGuides={listingGuides} sizeChartImages={sizeChartImages} sizeGuideLibrary={sizeGuideLibrary}
     brandOptions={brandNames?.filter(group=>!group.hidden).map(group=>group.name)}

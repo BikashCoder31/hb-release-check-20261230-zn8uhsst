@@ -1,4 +1,5 @@
 import { getEffectiveBusinessSetting } from '../db/repositories/business-settings';
+import { hasDiscoveryStorage } from '../catalog/gift-seasons';
 import { readDeliveryFunding } from '../checkout/delivery-funding';
 import { packingPhotoStorageReady } from '../orders/packing-photos';
 import { reviewFundingStatus } from '../incentives/review-reward-funding';
@@ -19,6 +20,7 @@ import { conversionStorageReady } from '../managed-commerce/conversion-storage';
 import { getVerifiedCompanyReceivingAccount } from '../payments/company-accounts';
 import { checkoutBankAccount } from '../checkout/payment-capabilities';
 import { warehouseReadiness } from '../orders/warehouse-inventory';
+import { locations } from '../orders/parcel-custody';
 import { combinedCourierCount } from '../orders/combined-shipping';
 import { deliveryFailureSchemaAvailable } from '../shipping/delivery-failure';
 import { packedWeightSchemaAvailable } from '../shipping/packed-weight-storage';
@@ -78,6 +80,7 @@ export async function operationalSetup(
     pointRecords,
     funding,
     packingPhotoRecords,
+    giftSeasonRecords,
     analytics,
     deliveryFunding,
   ] = await Promise.all([
@@ -91,6 +94,7 @@ export async function operationalSetup(
     records(db, 'reviews'),
     reviewFundingStatus(db),
     packingPhotoStorageReady(db),
+    hasDiscoveryStorage(db).catch(() => false),
     getEffectiveBusinessSetting(db, 'first_party_analytics_policy', Date.now())
       .then((p) => p.value.enabled)
       .catch(() => false),
@@ -101,6 +105,7 @@ export async function operationalSetup(
   return {
     ...fees,
     analytics,
+    giftSeasonRecords,
     deliveryFunding,
     bankOrders,
     registrationUploads: conversionStorageReady(bindings),
@@ -115,8 +120,12 @@ export async function operationalSetup(
       ready: !!station?.ready,
       checked: !!station?.checked,
       expires: station?.expires ?? null,
-      openBins: station?.openBins ?? 0,
-      weightsReady: !!station?.weightsReady,
+      // A failed printer check does not prevent storage in a verified bin.
+      openBins:
+        station?.openBins ??
+        (await locations(db).catch(() => null))?.openBins ??
+        0,
+      weightsReady: shipping.weights,
       stage: station?.stage ?? 'none',
       due: station?.due ?? null,
       verification: station?.verification ?? 'none',

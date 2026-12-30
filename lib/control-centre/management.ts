@@ -3,6 +3,7 @@ import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import { offerGuard } from '../products/offer-support';
 import { checkoutCommitClock } from '../checkout/commit-policy-guards';
 import { readControl, storageKey, unpack } from './access';
+import { missingSetup } from './operational-status';
 import {
   needsConfirmation,
   currentSetting,
@@ -91,6 +92,9 @@ export async function controlPanel(
   // the two audit entries were written in the same millisecond.
   const cancelled = new Set<string>();
   const history: (Change & { revision: string | null })[] = [];
+  // Approval details belong to the exact audit entry, never to the live rule.
+  // Older changes have no joined request. Keep those as originally recorded.
+  const senders = new Set<string>();
   for (const row of changes.results) {
     if (!isFeature(row.feature)) continue;
     // The original defaults have no persisted revision.
@@ -101,8 +105,11 @@ export async function controlPanel(
       : null;
     if (replaced && previous.revision) cancelled.add(previous.revision);
     const after = unpack(row.feature, row.updated);
+    const { request } = JSON.parse(row.updated) as Pick<Change, 'request'>;
+    if (request) senders.add(request.actor);
     history.push({
       key: row.feature,
+      ...(request && { request }),
       revision: after.revision,
       ...(replaced && { replaced }),
       at: row.at,
@@ -112,6 +119,25 @@ export async function controlPanel(
       after: after.planned?.rule ?? after.rule,
       starts: after.planned?.at ?? null,
     });
+  }
+  if (senders.size) {
+    const names = await db
+      .prepare(
+        'SELECT id, display_name AS name FROM users WHERE id IN (' +
+          [...senders].map(() => '?').join(',') + ')',
+      )
+      .bind(...senders)
+      .all<{ id: string; name: string }>();
+    const people = new Map(names.results.map((row) => [row.id, row.name]));
+    for (const entry of history) {
+      const request = entry.request;
+      if (request)
+        entry.request = {
+          actor: people.get(request.actor) ?? 'Former staff member',
+          at: request.at,
+          reason: request.reason,
+        };
+    }
   }
   if (!volume) throw new Error('Could not check the current workload.');
   const counts = new Map(
@@ -205,6 +231,25 @@ export async function saveControl(
   if (environmentIssue && ['selected', 'on'].includes(rule.mode)) {
     const message = await environmentIssue(key);
     if (message) throw new ControlConflict(message);
+  }
+  if (rule.mode === 'on' || rule.mode === 'selected') {
+    if (key === 'warehouseCustody') {
+      const { locations } = await import('../orders/parcel-custody');
+      const directory = await locations(db).catch(() => null);
+      if (!directory?.openBins) throw new ControlConflict(missingSetup[key]);
+      guards.push(...directory.guard());
+    }
+    if (key === 'parcelHandover') {
+      const { packedWeightSchemaAvailable } =
+        await import('../shipping/packed-weight-storage');
+      if (!(await packedWeightSchemaAvailable(db).catch(() => false)))
+        throw new ControlConflict(missingSetup[key]);
+    }
+    if (key === 'seasonalGifts') {
+      const { hasDiscoveryStorage } = await import('../catalog/gift-seasons');
+      if (!(await hasDiscoveryStorage(db).catch(() => false)))
+        throw new ControlConflict(missingSetup[key]);
+    }
   }
   if (key === 'deliverySubsidy' && ['selected', 'on'].includes(rule.mode)) {
     const { readDeliveryFunding } =
@@ -374,7 +419,7 @@ export async function saveControl(
         key,
         reason.trim(),
         JSON.stringify(before),
-        raw,
+        decision ? JSON.stringify({ ...updated, request: decision.request }) : raw,
         now,
       ),
   ]);

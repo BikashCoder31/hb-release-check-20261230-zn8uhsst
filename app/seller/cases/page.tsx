@@ -8,7 +8,8 @@ import { requireSellerCenterPage } from '@/lib/auth/seller-center';
 import { requireDatabase } from '@/lib/db/d1';
 import { listReturnsForSeller } from '@/lib/db/repositories/returns';
 import { listComplaintsForSeller } from '@/lib/db/repositories/complaints';
-import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import { displayWindows } from '@/lib/returns/purchase-windows';
+import { returnTimes } from '@/lib/returns/windows';
 import { sellerDate } from '@/lib/seller/presentation';
 import { sellerTaskTimestamp } from '@/lib/seller/task-presentation';
 import { SellerReturnDetail, returnTurn } from './return-detail';
@@ -57,7 +58,7 @@ export default async function SellerCasesPage({ searchParams }: { searchParams: 
           <p className="font-semibold">No returns yet</p>
           <p className="mt-1 text-sm text-muted-foreground">Return requests for your items will appear here.</p>
         </div>}
-        <p className="text-xs leading-relaxed text-muted-foreground">Eligible change-of-mind returns can be requested within {phaseOneMarketplacePolicy.value.returns.generalRequestWindowDays} days of delivery.</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">New orders · {returnTimes(await displayWindows(db))} Earlier orders keep their own times.</p>
       </section>
       {selected ? <SellerReturnDetail id={selected.id} seller={seller} db={db} embedded /> : null}
     </div>

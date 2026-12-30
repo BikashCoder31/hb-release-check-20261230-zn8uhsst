@@ -105,7 +105,7 @@ class Database {
 }
 
 const financeKeys = {
-  'staff.delivery-rate': ['rates', 'valley', 'terai', 'nationwide', 'districts', 'expectedVersion', 'reason', 'requestId'],
+  'staff.delivery-rate': ['rates', 'valley', 'terai', 'nationwide', 'districts', 'additionalShopPercent', 'expectedVersion', 'reason', 'requestId'],
   'staff.payout-1': ['sellerId', 'note', 'amount', 'amountPaisa', 'destinationReference', 'idempotencyKey'],
   'staff.payout-2': ['payoutId', 'action', 'note', 'providerReference', 'amountPaisa', 'idempotencyKey'],
   'staff.referral-settings': ['enabled', 'discount', 'reward', 'minimum', 'days', 'friendDiscountPaisa', 'rewardPaisa', 'minimumSubtotalPaisa', 'returnWindowDays', 'expectedUpdatedAt','reason', 'requestId'],
@@ -351,6 +351,31 @@ function nextPublication(sqlite: DatabaseSync, formId: string, archive = false) 
     SELECT ?||'-v2',form_id,2,2,'published',?,'Changed publication','sa1',2,'sa1',2,'sa1',2,?||'-publish-v2'
     FROM form_config_versions WHERE id=?||'-v1'`).run(formId, configJson, formId, formId);
 }
+
+void test('delivery rate receiver rejects invalid percentages, stale prices, changed retries and ordinary staff', async () => {
+  const item = routeCases[0];
+  const h = await routeFixture(item);
+  try {
+    const send = (additionalShopPercent: unknown, requestId = 'rate-percent') => h.send({
+      ...h.payload, requestId, rates: { ...item.body.rates, additionalShopPercent },
+    });
+    for (const invalid of [-1, 101, 50.1, '25', null]) assert.equal((await send(invalid)).status, 400);
+    globalThis.financeCatalogActor = { id: 'admin1', role: 'admin' };
+    assert.equal((await send(25)).status, 403);
+    globalThis.financeCatalogActor = { id: 'sa1', role: 'super_admin' };
+    assert.equal((await send(25)).status, 200);
+    const saved = await getDeliveryRates(h.database);
+    assert.equal(saved.additionalShopPercent, 25);
+    assert.equal((await send(25)).status, 200);
+    assert.equal((await send(0)).status, 409);
+    assert.equal((await send(50, 'stale-rate')).status, 409);
+    assert.deepEqual(await getDeliveryRates(h.database), saved);
+    assert.equal(h.sqlite.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='delivery.rates.updated'").get()?.n, 1);
+  } finally {
+    h.sqlite.close();
+    globalThis.financeCatalogActor = null;
+  }
+});
 
 void test('five live finance/access receivers require nonempty context, bound bodies, replay exactly and expose authorized archived history', async () => {
   for (const item of routeCases) {

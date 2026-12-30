@@ -313,7 +313,9 @@ export function ServiceChecks({
               {fee ? (
                 <p>
                   {!setup.conversions
-                    ? 'Practice only. Real registrations and fee collection are off here.'
+                    ? setup.practiceRegistrations
+                      ? 'Practice only. Real registrations and fee collection are off here.'
+                      : 'Registration is unavailable here. You cannot take a fee.'
                     : !setup.receivingAccount
                       ? 'Choose a verified receiving account to charge a fee.'
                       : 'Receiving account checked.'}{' '}

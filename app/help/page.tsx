@@ -13,7 +13,8 @@ import { getCustomerReadContext } from '@/lib/auth/customer';
 import { BANK_TRANSFER_REPORT_REQUIREMENTS } from '@/lib/commerce/order-presentation';
 import { companyDetails, companyPublicContacts } from '@/lib/content/company-details';
 import { requireDatabase } from '@/lib/db/d1';
-import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import { displayWindows } from '@/lib/returns/purchase-windows';
+import { returnTimes, type ReturnWindows } from '@/lib/returns/windows';
 import { readCustomerOrderList } from '@/lib/orders/customer-order-list';
 import { customerParcelState } from '@/lib/orders/customer-parcel-state';
 
@@ -33,9 +34,8 @@ const topics = [
   { id: 'rewards', title: 'Rewards, credit & gift cards', description: 'Points, referrals and shopping credit', href: '/account/wallet', Icon: Gift },
 ];
 
-const returns = phaseOneMarketplacePolicy.value.returns;
-const questions = [
-  { id: 'returns', title: 'How long do I have to ask for a return?', answer: `For eligible items, ask within ${returns.generalRequestWindowDays} days of delivery, or ${returns.sealedGoodsWindowDays} days for goods supplied sealed if the seal is intact. The product page says whether change-of-mind returns apply. Damaged, faulty, wrong or not-as-described items are covered.`, href: '/returns', link: 'Read the return policy' },
+const helpQuestions = (returns: ReturnWindows) => [
+  { id: 'returns', title: 'How long do I have to ask for a return?', answer: `New orders · ${returnTimes(returns)} Earlier orders keep the times shown at checkout. The product page says whether change-of-mind returns apply. Damaged, faulty, wrong or not-as-described items are covered.`, href: '/returns', link: 'Read the return policy' },
   { id: 'delivery', title: 'Why did my order arrive in more than one parcel?', answer: 'Each shop packs its own parcel. Two shops’ parcels may travel in one package with one tracking number. Your order shows the delivery details and, for cash on delivery, how much to give the courier for each parcel.', href: '/track', link: 'Track an order' },
   { id: 'cancelling', title: 'Can I cancel an order?', answer: 'Open the order to see which seller parcels you can cancel before dispatch. For parcels that have already shipped, use Get help so we can review what is possible.', href: '/account/orders', link: 'Open My orders' },
   { id: 'missed-delivery', title: 'The courier missed me. What now?', answer: 'Check your parcel for the latest courier update. Use Get help with that parcel if you need to change the delivery address or ask about another attempt.', href: '/shipping', link: 'Read the delivery policy' },
@@ -49,8 +49,9 @@ export default async function HelpPage({ searchParams }: { searchParams?: Promis
   const [{ customer }, params] = await Promise.all([getCustomerReadContext(), searchParams]);
   const query = typeof params?.q === 'string' ? params.q.trim().slice(0, 100) : '';
   const terms = query.toLowerCase().split(/\W+/).filter(word => word && !['my', 'the', 'a', 'an', 'i', 'to'].includes(word));
-  const db = customer ? requireDatabase(env as unknown as { DB?: D1Database }) : null;
-  const recent = customer && db ? await readCustomerOrderList(db, { id: customer.userId, authSubject: customer.authSubject }, 3) : [];
+  const db = requireDatabase(env as unknown as { DB?: D1Database });
+  const questions = helpQuestions(await displayWindows(db));
+  const recent = customer ? await readCustomerOrderList(db, { id: customer.userId, authSubject: customer.authSubject }, 3) : [];
   const visibleQuestions = questions.filter(item => terms.every(term => (item.title + ' ' + item.answer).toLowerCase().includes(term)));
   const firstName = customer?.displayName.trim().split(/\s+/)[0];
 

@@ -370,9 +370,7 @@ async function stationState(
   now: number,
   at = now,
 ) {
-  const openBins = directory.data.bins.filter(
-    (b) => b.enabled === true && b.id && b.site && b.bin,
-  ).length;
+  const { openBins } = directory;
   const { pass, progress, guard } = await stationCheck(db, station, now);
   const checked = !!pass && pass.expires > Math.max(at, now);
   const ready = checked && openBins > 0;

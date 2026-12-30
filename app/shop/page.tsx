@@ -1,3 +1,5 @@
+import { Fragment } from 'react';
+import { filterLabel, filterLabelDefaults, quickFilterOrder } from '@/lib/catalog/display-options';
 import { catalogueLabel, countLabel, withCounts } from '@/lib/catalog/filter-labels';
 import { filterEntries, resolveShopSearch, values, type ShopSearchParams } from '@/lib/catalog/shop-search';
 import { readControl, readGiftGuide, showControl } from '@/lib/control-centre/access';
@@ -56,7 +58,7 @@ type TaxonomyOption = { total?: number; slug: string; nameEn: string; nameNe?: s
 type CatalogueSort = NonNullable<PublicCatalogueFilters['sort']>;
 const sortOptions = new Set<CatalogueSort>(['relevance', 'newest', 'price-low', 'price-high', 'name']);
 const shopShell = 'mx-auto w-[calc(100%-2rem)] max-w-[1264px] md:w-[calc(100%-6rem)]';
-const chipClass = 'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+const chipClass = 'max-w-full wrap-anywhere inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
 const chipColour = (active: boolean) => active ? 'border-[#14213d] bg-[#14213d] text-white' : 'border-[#d9c8ae] bg-[#fffdf9] text-[#14213d] hover:border-primary';
 const money = (paisa: number) => formatPaisaExact(paisa).replace(/\.00$/, '');
 
@@ -81,7 +83,7 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
   const active = options.filter(option => selected.includes(option.slug));
   return (
     <details className="relative min-w-0">
-      <summary className={`${chipClass} ${chipColour(active.length > 0)} max-w-full list-none wrap-break-word [&::-webkit-details-marker]:hidden`}>
+      <summary className={`${chipClass} ${chipColour(active.length > 0)} max-w-full list-none wrap-anywhere [&::-webkit-details-marker]:hidden`}>
         {active[0]?.nameEn ?? label}{active.length > 1 ? ` +${active.length - 1}` : ''}
       </summary>
       <ul className="z-30 mt-2 max-h-56 w-52 max-w-[calc(100vw-3rem)] overflow-auto rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-1.5 shadow-lg sm:absolute">
@@ -110,7 +112,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     showControl(database,'orders'),
     readControl(database,'recipientIdeas').then(result => result.enabled ? result.setting.rule.recipientIdeas ?? [] : [], () => []),
   ]);
-  const { categories, occasions, formState, formConfig, sizeFilters, brandFilters, discovery, params,
+  const { categories, occasions, formState, formConfig, sizeFilters, brandFilters, discovery, filterDisplay, params,
     selectedMaterials, selectedSizes, selectedCategories, selectedOccasions, verifiedOrigin,
     priceCriteria, maximumPricePaisa, maximumPriceNpr, queryError, query, categoryPage,
     bannerId, catalogue, banners, collection, readyToDispatch, filterValues } = search;
@@ -153,6 +155,43 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const categoryField = queryFieldPresentation('catalog.filters', formConfig, 'category', { label: 'Category' });
   const occasionField = queryFieldPresentation('catalog.filters', formConfig, 'occasion', { label: 'Occasion' });
   const sortField = queryFieldPresentation('catalog.filters', formConfig, 'sort', { label: 'Sort' });
+  const labels = filterDisplay?.labels ?? filterLabelDefaults;
+  const searchLabel = filterLabel(labels, 'q', false, searchField.label);
+  const quickFilters = {
+    ready: (
+      ordersOpen && <Link href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
+        className={`${chipClass} ${chipColour(readyToDispatch)}`}>
+        {countLabel(labels.ready.en, counts?.ready)}{readyToDispatch ? <span className="sr-only"> · Selected, remove filter</span> : null}
+      </Link>
+    ),
+    verifiedOrigin: (
+      counts && <Link href={shopHref(params, 'verifiedOrigin', verifiedOrigin ? [] : ['1'])}
+        className={`${chipClass} ${chipColour(verifiedOrigin)}`}>
+        {countLabel(labels.verifiedOrigin.en, counts.verifiedOrigin)}
+        {verifiedOrigin && <span className="sr-only"> · Selected, remove filter</span>}
+      </Link>
+    ),
+    price: (
+      <details className="relative min-w-0 max-w-full">
+        <summary className={`${chipClass} ${chipColour(maximumPricePaisa !== undefined)} list-none [&::-webkit-details-marker]:hidden`}>
+          {maximumPricePaisa === undefined ? labels.price.en : `Up to ${money(maximumPricePaisa)}`}
+        </summary>
+        <form data-form-id="catalog.filters" action="/shop" method="get" className="z-30 mt-2 w-48 max-w-[calc(100vw-3rem)] space-y-2 rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-3 shadow-lg sm:absolute">
+          <HiddenFilters entries={filterEntries(params, ['maxPrice'])} />
+          <label htmlFor="quick-max-price" className="block text-sm font-semibold wrap-anywhere">{labels.maxPrice.en}</label>
+          <input id="quick-max-price" name="maxPrice" type="number" min="0" max="1000000000" step="0.01" inputMode="decimal"
+            defaultValue={maximumPriceNpr} className="min-h-11 w-full rounded-lg border bg-white px-2" />
+          <button type="submit" className="min-h-11 w-full rounded-lg bg-[#14213d] px-3 text-sm font-semibold text-white">Apply price</button>
+          {maximumPricePaisa !== undefined ? <Link href={shopHref(params, 'maxPrice')} className="inline-flex min-h-11 items-center text-sm text-primary underline">Clear price</Link> : null}
+        </form>
+      </details>
+    ),
+    category: <TaxonomyFilter name="category" label={filterLabel(labels, 'category', false, categoryField.label)} options={filterCategories} selected={selectedCategories} params={params} />,
+    brand: <TaxonomyFilter name="brand" label={labels.brand.en} options={brandOptions} selected={selectedBrands} params={params} />,
+    material: <TaxonomyFilter name="material" label={labels.material.en} options={materialOptions} selected={selectedMaterials} params={params} />,
+    size: <TaxonomyFilter name="size" label={labels.size.en} options={sizeOptions} selected={selectedSizes} params={params} />,
+    occasion: <TaxonomyFilter name="occasion" label={filterLabel(labels, 'occasion', false, occasionField.label)} options={filterOccasions} selected={selectedOccasions} params={params} />,
+  };
   return (
     <div className="min-h-screen bg-[#f5efe3] text-[#14213d]">
       <SiteHeader />
@@ -168,13 +207,13 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           </h1>
           <p className="text-muted-foreground">{collection.body}</p>
         </header> : null}
-        {(query || collection || !total) && occasionTitle && <p className="font-semibold">Occasion · {occasionTitle}</p>}
-        <search aria-label="Search the shop"  className="max-w-[55rem]">
+        {(query || collection || !total) && occasionTitle && <p className="font-semibold">{filterLabel(labels, 'occasion', false, occasionField.label)} · {occasionTitle}</p>}
+        <search aria-label={searchLabel} className="max-w-[55rem]">
           <form data-form-id="catalog.filters" action="/shop" method="get"
             className="flex min-h-14 items-center gap-2 rounded-2xl border border-[#d9c8ae] bg-[#fffdf9] p-1.5 pl-3 focus-within:border-[#14213d] focus-within:ring-2 focus-within:ring-[#14213d]/15 sm:gap-3 sm:pl-5">
             <HiddenFilters entries={filterEntries(params, ['q'])} />
             <Search className="size-5 shrink-0 text-[#675b4e]" aria-hidden="true" />
-            <SearchSuggestionField key={JSON.stringify([query,suggestionFilters])} filters={suggestionFilters} id="shop-results-search" initialQuery={query} label={searchField.label}
+            <SearchSuggestionField key={JSON.stringify([query,suggestionFilters])} filters={suggestionFilters} id="shop-results-search" initialQuery={query} label={searchLabel}
               placeholder={searchField.placeholder} helpId={searchField.helpText ? 'shop-results-search-help' : undefined}
               className="min-h-11 w-full border-0 bg-transparent p-0 text-base text-[#14213d] placeholder:text-muted-foreground focus-visible:ring-0" />
             <button type="submit" className="min-h-11 shrink-0 rounded-xl bg-[#a8232e] px-3.5 text-sm font-semibold text-white hover:bg-[#8f1b25] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Search</button>
@@ -195,35 +234,11 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
 
         {!queryError && (
             <div aria-label="Quick filters" className="flex flex-wrap items-start gap-2">
-              {ordersOpen && <Link href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
-                className={`${chipClass} ${chipColour(readyToDispatch)}`}>
-                {countLabel('Ready to dispatch', counts?.ready)}{readyToDispatch ? <span className="sr-only"> · Selected, remove filter</span> : null}
-              </Link>}
-              {counts && <Link href={shopHref(params, 'verifiedOrigin', verifiedOrigin ? [] : ['1'])}
-                className={`${chipClass} ${chipColour(verifiedOrigin)}`}>
-                {countLabel('Verified origin', counts.verifiedOrigin)}
-                {verifiedOrigin && <span className="sr-only"> · Selected, remove filter</span>}
-              </Link>}
-              <details className="relative">
-                <summary className={`${chipClass} ${chipColour(maximumPricePaisa !== undefined)} list-none [&::-webkit-details-marker]:hidden`}>
-                  {maximumPricePaisa === undefined ? 'Price' : `Up to ${money(maximumPricePaisa)}`}
-                </summary>
-                <form data-form-id="catalog.filters" action="/shop" method="get" className="z-30 mt-2 w-48 max-w-[calc(100vw-3rem)] space-y-2 rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-3 shadow-lg sm:absolute">
-                  <HiddenFilters entries={filterEntries(params, ['maxPrice'])} />
-                  <label htmlFor="quick-max-price" className="block text-sm font-semibold">Maximum price in NPR</label>
-                  <input id="quick-max-price" name="maxPrice" type="number" min="0" max="1000000000" step="0.01" inputMode="decimal"
-                    defaultValue={maximumPriceNpr} className="min-h-11 w-full rounded-lg border bg-white px-2" />
-                  <button type="submit" className="min-h-11 w-full rounded-lg bg-[#14213d] px-3 text-sm font-semibold text-white">Apply price</button>
-                  {maximumPricePaisa !== undefined ? <Link href={shopHref(params, 'maxPrice')} className="inline-flex min-h-11 items-center text-sm text-primary underline">Clear price</Link> : null}
-                </form>
-              </details>
-              <TaxonomyFilter name="category" label={categoryField.label} options={filterCategories} selected={selectedCategories} params={params} />
-              <TaxonomyFilter name="brand" label="Brand" options={brandOptions} selected={selectedBrands} params={params} />
-              <TaxonomyFilter name="material" label="Checked material" options={materialOptions} selected={selectedMaterials} params={params} />
-              <TaxonomyFilter name="size" label="Size" options={sizeOptions} selected={selectedSizes} params={params} />
-              <TaxonomyFilter name="occasion" label={occasionField.label} options={filterOccasions} selected={selectedOccasions} params={params} />
+              {(filterDisplay?.order ?? quickFilterOrder).map(key => (
+                <Fragment key={key}>{quickFilters[key]}</Fragment>
+              ))}
               <MobileCatalogFilters chip activeCount={activeCount}>
-                <CatalogueFilters query={query} categories={filterCategories} occasions={filterOccasions}
+                <CatalogueFilters filterDisplay={filterDisplay} query={query} categories={filterCategories} occasions={filterOccasions}
                   discovery={counts && {verifiedOrigin, verifiedCount: counts.verifiedOrigin, readyCount: counts.ready}}
                   materials={materialOptions} selectedMaterials={selectedMaterials} selectedCategories={selectedCategories}
                   selectedOccasions={selectedOccasions} sort={sort} config={formConfig} unavailable={formState.unavailable}
@@ -238,10 +253,10 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           <>
             <section className="max-w-[55rem] space-y-4 rounded-2xl border border-[#e2d6c2] bg-[#fffdf9] p-5 sm:p-8">
               <h1 className="wrap-break-word font-heading text-3xl font-semibold">{query ? `No results for “${query}”` : 'No products match these filters'}</h1>
-              {verifiedOrigin && <Link href={shopHref(params,'verifiedOrigin')} className="inline-flex min-h-11 items-center font-semibold underline">Clear verified origin</Link>}
-              {selectedMaterials.length>0 && <Link href={shopHref(params,'material')} className="inline-flex min-h-11 items-center font-semibold underline">Clear material filter</Link>}
-              {selectedBrands.length>0&&<Link href={shopHref(params,'brand')} className="inline-flex min-h-11 items-center font-semibold underline">Clear brand filter</Link>}
-              {selectedSizes.length>0&&<Link href={shopHref(params,'size')} className="inline-flex min-h-11 items-center font-semibold underline">Clear size filter</Link>}
+              {verifiedOrigin && <Link href={shopHref(params,'verifiedOrigin')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.verifiedOrigin.en}</Link>}
+              {selectedMaterials.length>0 && <Link href={shopHref(params,'material')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.material.en}</Link>}
+              {selectedBrands.length>0&&<Link href={shopHref(params,'brand')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.brand.en}</Link>}
+              {selectedSizes.length>0&&<Link href={shopHref(params,'size')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.size.en}</Link>}
               <p className="text-[#46536f]">Try fewer words, or browse one of these:</p>
               <div className="flex flex-wrap gap-2">
                 {shorterQueries.map(candidate => <Link key={candidate} href={shopHref({}, 'q', [candidate])} className={`${chipClass} ${chipColour(false)} wrap-break-word`}>{candidate}</Link>)}
@@ -267,7 +282,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
                   <output className="mt-2 block text-base">No exact match. Here are the closest products.</output> : null}
                 {(!query || collection) && !queryError ? <p className="text-sm text-[#46536f]">{total} {total === 1 ? 'product' : 'products'}</p> : null}
               </div>
-              <ShopSort entries={filterEntries(params, ['sort'])} value={sort} {...sortField} />
+              <ShopSort entries={filterEntries(params, ['sort'])} value={sort} {...sortField} label={filterLabel(labels, 'sort', false, sortField.label)} />
             </div>
             {products.length ? <ShopProductGrid showOrigin={Boolean(counts && verifiedOrigin)} showMaterials={Boolean(counts && selectedMaterials.length)} products={products} compare={compare} ordersOpen={ordersOpen} sponsored={collection?.campaign?.type === 'sponsored'} /> : !queryError ? (
               <div className="rounded-2xl border border-[#e2d6c2] bg-[#fffdf9] px-6 py-14 text-center">

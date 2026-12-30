@@ -1,4 +1,5 @@
 'use client';
+import { returnTimes, type ReturnWindows } from '@/lib/returns/windows';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import { confirmSplitStep, SplitCheckoutHeading } from './split-checkout';
 import { cartSelection, checkoutPath, SPLIT_CHECKOUT_HEADER } from '@/lib/cart/checkout-scope';
@@ -169,6 +170,7 @@ function ScopedCheckoutForm({
   referralCampaign,
   initialReferralCode = '',
   policyContext,
+  returnWindows,
 }: {
   ordersOpen?:boolean;
   attemptScope:string;
@@ -195,6 +197,7 @@ function ScopedCheckoutForm({
   referralCampaign?: ReferralCampaign;
   initialReferralCode?: string;
   policyContext?: string;
+  returnWindows?: ReturnWindows;
 }) {
   const stillCurrent=useRef(true);
   useEffect(()=>{stillCurrent.current=true;return()=>{stillCurrent.current=false;};},[]);
@@ -675,6 +678,8 @@ function ScopedCheckoutForm({
   const choice = buyNow ? cart.items[0] : undefined;
   const reviewPath = choice ? `/products/${encodeURIComponent(choice.slug)}${choice.offerId ? '?offer=' + encodeURIComponent(choice.offerId) : ''}` : '/cart';
   const parcels = groupCheckoutParcels(cart.items);
+  const parcelExplanation = explainShopDelivery(parcels.length, !useCourierRates && deliveryRates.additionalShopPercent === 0
+    ? 'combined-price' : 'per-shop');
   const affectedShops = parcels.filter(parcel => currentNcmQuote?.sellerIds?.includes(parcel.sellerId));
   const quoteForShop = (sellerId: string) => currentNcmQuote?.quote?.quotes.find(row => row.sellerId === sellerId);
   const acceptedCharges = discount?.charges ?? currentNcmQuote?.quote?.quotes;
@@ -1005,7 +1010,7 @@ function ScopedCheckoutForm({
           <CheckoutStep number={4} displayNumber={3} title="Payment" active={activeStep === 4} complete={false} onChange={() => showStep(4)}>
             <details key={currentNcmQuote?.error ? 'error' : 'charge'} open={!delivery && !retainedAttempt}>
               <summary className="flex min-h-12 cursor-pointer items-center font-semibold">{deliverySummary || 'Delivery charge'}</summary>
-            <p className="text-sm leading-relaxed text-[#465573]">{explainShopDelivery(parcels.length)}</p>
+            <p className="text-sm leading-relaxed text-[#465573]">{parcelExplanation}</p>
             {delivery ? (
               <div className="min-w-0 divide-y divide-[#e3d6c3] rounded-xl border border-[#e3d6c3] bg-white">
                 {parcels.map((parcel, index) => {
@@ -1146,6 +1151,7 @@ function ScopedCheckoutForm({
             </Button>
           </section>
         ) : null}
+        {returnWindows && <p className="mt-4 text-sm leading-6"><strong>Returns</strong> · {returnTimes(returnWindows)}</p>}
         <label
           htmlFor="checkout-terms"
           className="mt-6 flex cursor-pointer items-start gap-3 text-sm leading-6"
@@ -1297,7 +1303,7 @@ function ScopedCheckoutForm({
                   );
                 })}
               </div>
-              {parcels.length > 1 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm leading-5 text-[#344766]">{explainShopDelivery(parcels.length)}</p> : null}
+              {parcels.length > 1 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm leading-5 text-[#344766]">{parcelExplanation}</p> : null}
               {delivery && paymentMethod === 'cod' && !parcelCash ? <p className="mt-3 text-sm text-[#465573]">The exact cash for each parcel will appear after your order is placed.</p> : null}
               <dl data-promo-discount-paisa={currentPromoQuote?.discountPaisa ?? 0} className="mt-5 space-y-3 text-sm">
                 <div className="flex flex-wrap justify-between gap-x-3"><dt>Items</dt><dd>{money(cart.itemSubtotalPaisa)}</dd></div>

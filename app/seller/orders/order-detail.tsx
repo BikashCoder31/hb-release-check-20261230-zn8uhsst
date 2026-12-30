@@ -1,3 +1,4 @@
+import { DEFAULT_ADDITIONAL_SHOP_PERCENT } from '@/lib/checkout/delivery-rates';
 import {readOrderResponsePortion} from '@/lib/orders/response-workflow';
 import {packingHelp} from '@/lib/orders/packing-help';
 import {PackingHelp} from '@/components/commerce/packing-help';
@@ -269,8 +270,8 @@ export async function SellerOrderDetail({
         </ul>
         <p>Hastabazaar and the courier handle delivery. For help, share the order number with Hastabazaar.</p>
         <p>{order.shopDeliveryFees ? 'Delivery for your parcel' : 'Delivery charge'} {sellerMoney(order.shopDeliveryFees ? order.shopDeliveryFees[0]?.amountPaisa ?? 0 : order.deliveryChargePaisa)}{!done && <> · estimated arrival {order.estimatedMinDays}–{order.estimatedMaxDays} days</>}</p>
-        {order.shopDeliveryFees ? <p className="text-xs text-muted-foreground">Nepal Can Move prices each shop’s parcel separately.</p> : order.deliveryPricing ? <p className="text-xs text-muted-foreground">
-          {sellerMoney(order.deliveryPricing.baseChargePaisa)} for the first store plus half of that base for each additional store.
+        {order.shopDeliveryFees ? <p className="text-xs text-muted-foreground">Each parcel keeps the price the buyer agreed to.</p> : order.deliveryPricing ? <p className="text-xs text-muted-foreground">
+          {sellerMoney(order.deliveryPricing.baseChargePaisa)} for the first store plus {order.deliveryPricing.additionalShopPercent ?? DEFAULT_ADDITIONAL_SHOP_PERCENT}% of that price for each additional store.
           {' '}{order.deliveryPricing.currentStoreCount} of {order.deliveryPricing.originalStoreCount} stores remain.
         </p> : <p className="text-xs text-muted-foreground">This historical order retains its recorded delivery charge.</p>}
         {!parcels.length && !done ? <p className="break-words capitalize">Shipment {order.shipmentStatus.replaceAll('_', ' ')}{order.trackingCode ? ` · ${order.trackingCode}` : ''}</p> : null}

@@ -248,6 +248,13 @@ export async function resolveReview(
       : null;
   return {
     change: prior.item.change,
+    // Only the stored, still valid request can identify the sender.
+    request: {
+      id: prior.item.id,
+      actor: prior.item.actor,
+      at: prior.item.submitted,
+      reason: prior.item.change.reason,
+    },
     approve: closed === 'approved',
     statements: [
       ...(author?.statements ?? []),

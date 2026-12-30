@@ -1,4 +1,4 @@
-import {DELIVERY_PRICING_POLICY,deliveryChargeForStores} from '../checkout/delivery-rates';
+import { isManualDeliveryPolicy, deliveryChargeForStores, type ManualDeliveryRule } from '../checkout/delivery-rates';
 
 export interface CancellationItem {
   id: string;
@@ -75,10 +75,7 @@ export function allocateCancellationItems(
 export function calculateCancellation(
   items: readonly CancellationItem[],
   cancelledSellers: ReadonlySet<string>,
-  deliveryRule: number | {
-    pricingPolicy: typeof DELIVERY_PRICING_POLICY;
-    baseChargePaisa: number;
-  } | {
+  deliveryRule: number | ManualDeliveryRule | {
     pricingPolicy: 'seller_shipment_equal_units_v2';
     sellerCharges: ReadonlyMap<string, number>;
   },
@@ -86,8 +83,10 @@ export function calculateCancellation(
 ) {
   safe(originalServiceFeePaisa);
   if(typeof deliveryRule==='number')safe(deliveryRule);
-  else if (deliveryRule.pricingPolicy === DELIVERY_PRICING_POLICY) safe(deliveryRule.baseChargePaisa);
-  else if (deliveryRule.pricingPolicy !== 'seller_shipment_equal_units_v2') throw new Error('Invalid delivery pricing policy.');
+  else if (deliveryRule.pricingPolicy !== 'seller_shipment_equal_units_v2') {
+    if (!isManualDeliveryPolicy(deliveryRule.pricingPolicy)) throw new Error('Invalid delivery pricing policy.');
+    safe(deliveryRule.baseChargePaisa);
+  }
   const remaining = items.filter((r) => !cancelledSellers.has(r.sellerId)),
     cancelled = items.filter((r) => cancelledSellers.has(r.sellerId));
   const subtotal = remaining.reduce((n, r) => n + r.amount, 0),
@@ -106,8 +105,8 @@ export function calculateCancellation(
   const delivery = savedCharges
     ? safe([...sellers.keys()].reduce((sum, sellerId) => sum + savedCharge(sellerId), 0))
     : typeof deliveryRule === 'number' ? (remaining.length ? deliveryRule : 0)
-    : deliveryRule.pricingPolicy === DELIVERY_PRICING_POLICY
-      ? deliveryChargeForStores(deliveryRule.baseChargePaisa, sellers.size) : 0;
+    : deliveryRule.pricingPolicy !== 'seller_shipment_equal_units_v2'
+      ? deliveryChargeForStores(deliveryRule.baseChargePaisa, sellers.size, deliveryRule.additionalShopPercent) : 0;
   const fees = splitOriginalPaisa(
     safe((savedCharges ? 0 : delivery) + (remaining.length ? originalServiceFeePaisa : 0)),
     [...sellers].map(([id, r]) => ({ id, amount: r.amount })),

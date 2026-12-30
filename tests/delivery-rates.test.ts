@@ -12,6 +12,14 @@ import test from 'node:test';
 import { SELLER_AGREEMENT_VERSION } from '../lib/content/legal-policies';
 import { getDeliveryEstimate } from '../lib/checkout/validation';
 import {
+  DEFAULT_DELIVERY_RATES, PERCENT_DELIVERY_POLICY, deliveryChargeForStores,
+  readDeliveryPricingSnapshot, validateDeliveryRates,
+} from '../lib/checkout/delivery-rates';
+import { priceDeliveryOffer } from '../lib/checkout/delivery-offer';
+import { buildReceiptGroups, shopDeliveryAmounts } from '../lib/documents/billing';
+import { calculateCancellation } from '../lib/cancellation/accounting';
+import { cancellationPreview, cancelSelectedParcels } from '../lib/cancellation/repository';
+import {
   getDeliveryRates,
   saveDeliveryRates,
 } from '../lib/db/repositories/delivery-rates';
@@ -40,9 +48,44 @@ void test('Super Admin rate page explains distinct-store pricing without the sup
     new URL('../app/admin/delivery-rates/page.tsx', import.meta.url),
     'utf8',
   );
-  assert.match(source, /first distinct store/i);
-  assert.match(source, /additional distinct store adds 50%/i);
+  assert.match(source, /first shop costs the full price/i);
+  assert.match(source, /extra shop adds \{percent\}%/i);
+  assert.doesNotMatch(source, /adds 50%/i);
   assert.doesNotMatch(source, /regardless of seller or parcel count/i);
+});
+
+void test('extra shop prices round once for quotes, invoice splits, savings and partial cancellation', () => {
+  const rates = { ...DEFAULT_DELIVERY_RATES, additionalShopPercent: 25, districts: { Kathmandu: 15002 } };
+  const quote = getDeliveryEstimate('Kathmandu', [3, 5], rates, 3)!;
+  assert.equal(quote.chargePaisa, 22503);
+  assert.equal(quote.pricingPolicy, PERCENT_DELIVERY_POLICY);
+  const ids = ['a', 'b', 'c'];
+  const amounts = shopDeliveryAmounts(ids, 15002, 25);
+  assert.deepEqual(amounts.map(row => row.amountPaisa), [15002, 3751, 3750]);
+  const offer = { revision: 'test', capPaisa: 1000 };
+  const priced = priceDeliveryOffer(offer, quote, ids)!;
+  assert.equal(priced.chargePaisa, 21503);
+  assert.equal(priced.charges.reduce((sum, row) => sum + row.amountPaisa, 0), 21503);
+  const lines = ids.map(id => ({ id, sellerId: id, amount: 10000, wallet: 0, discount: 0 }));
+  assert.equal(calculateCancellation(lines, new Set(['a']), quote).delivery, 18753);
+  assert.equal(calculateCancellation(lines, new Set(ids), quote).delivery, 0);
+  for (const percent of [0, 1, 33, 50, 99, 100]) {
+    const estimated = getDeliveryEstimate('Kathmandu', [], { ...rates, additionalShopPercent: percent }, 3)!;
+    assert.equal(estimated.chargePaisa, Math.round(15002 * (100 + 2 * percent) / 100));
+    assert.equal(readDeliveryPricingSnapshot(JSON.stringify(estimated), estimated.chargePaisa).kind, 'current');
+    assert.equal(deliveryChargeForStores(15002, 1, percent), 15002);
+    assert.equal(deliveryChargeForStores(15002, 0, percent), 0);
+    const courier = priceDeliveryOffer(offer, { ...estimated, chargePaisa: 6000 }, ids,
+      ids.map(sellerId => ({ sellerId, amountPaisa: 2000 })))!;
+    assert.equal(courier.chargePaisa, 5000);
+    assert.equal(courier.charges.reduce((sum, row) => sum + row.amountPaisa, 0), 5000);
+  }
+  for (const additionalShopPercent of [-1, 101, 0.5, null, '25', NaN, Infinity]) {
+    assert.throws(() => validateDeliveryRates({ ...rates, additionalShopPercent }));
+  }
+  for (const additionalShopPercent of [undefined, '25', null, -1, 101, 26]) {
+    assert.equal(readDeliveryPricingSnapshot(JSON.stringify({ ...quote, additionalShopPercent }), 22503).kind, 'invalid');
+  }
 });
 async function databaseFixture() {
   const sqlite = new DatabaseSync(':memory:');
@@ -464,7 +507,7 @@ import {
   CheckoutConflictError,
   getOrderReceipt,
 } from '../lib/db/repositories/orders';
-import { getOperationsOrderDetail } from '../lib/db/repositories/fulfillment';
+import { getOperationsOrderDetail, getSellerOrderDetail } from '../lib/db/repositories/fulfillment';
 async function checkoutCart(f: Awaited<ReturnType<typeof databaseFixture>>) {
   const db = f.database as unknown as D1Database;
   for (const suffix of ['1', '2'])
@@ -519,6 +562,61 @@ function checkoutInput(version: string) {
     },
   };
 }
+void test('extra shop edits reach new orders and stay on the agreed rate after a reset and cancellation', async () => {
+  const f = await databaseFixture();
+  const db = f.database as unknown as D1Database;
+  try {
+    f.sqlite.exec("UPDATE seller_profiles SET tax_registration_number=CASE WHEN id='seller-1' THEN '123456789' ELSE '987654321' END");
+    await checkoutCart(f);
+    const initial = await getDeliveryRates(db);
+    const edit = {
+      actorId: 'super-1', expectedVersion: initial.version, now,
+      rates: { ...initial, additionalShopPercent: 25 }, reason: 'Set the extra shop charge for new orders.',
+    };
+    await assert.rejects(saveDeliveryRates(db, { ...edit, actorId: 'admin-1' }));
+    await saveDeliveryRates(db, edit);
+    const rates = await getDeliveryRates(db);
+    assert.equal(rates.additionalShopPercent, 25);
+    await assert.rejects(saveDeliveryRates(db, { ...edit, expectedVersion: rates.version, rates: initial }), /extra shop/i);
+    await assert.rejects(createCodOrder(db, 'rate-token', 'stale', checkoutInput(initial.version), now, 'checkout-buyer'), CheckoutConflictError);
+    const input = checkoutInput(rates.version);
+    const place = () => createCodOrder(db, 'rate-token', 'accepted', input, now + 1, 'checkout-buyer');
+    const order = await place();
+    await saveDeliveryRates(db, { ...edit, now: now + 2, expectedVersion: rates.version, rates: { ...rates, additionalShopPercent: 50 } });
+    assert.deepEqual({ ...await place() }, order);
+    const row = await db.prepare(`SELECT o.id, o.delivery_charge_paisa AS charge, a.terms_snapshot_json AS terms,
+        d.snapshot_json AS statement FROM orders o JOIN order_policy_acceptances a ON o.id=a.order_id
+        JOIN order_documents d ON d.order_id=o.id AND d.kind='order_statement' WHERE o.order_number=?`)
+      .bind(order.orderNumber).first<{ id: string; charge: number; terms: string; statement: string }>();
+    assert.ok(row);
+    assert.equal(row.charge, 18750);
+    assert.equal(JSON.parse(row.terms).deliveryRate.additionalShopPercent, 25);
+    assert.equal(JSON.parse(row.terms).cancellation.deliveryCharge, 'base_plus_saved_percent_per_additional_remaining_store');
+    assert.deepEqual(buildReceiptGroups(JSON.parse(row.statement), 'shop_invoice').map(group => group.deliveryPaisa), [15000, 3750]);
+    const views = () => Promise.all([
+      getOrderReceipt(db, order.orderNumber, null, 'checkout-buyer'),
+      getOperationsOrderDetail(db, row.id),
+      getSellerOrderDetail(db, row.id, 'seller-1'),
+    ]);
+    for (const view of await views()) {
+      assert.equal(view?.deliveryPricing?.additionalShopPercent, 25);
+      assert.equal(view?.deliveryChargePaisa, 18750);
+    }
+    const access = { orderNumber: order.orderNumber, customerId: 'checkout-buyer' };
+    const preview = await cancellationPreview(db, access, ['seller-2']);
+    assert.equal(preview.deliveryPricingPolicy, PERCENT_DELIVERY_POLICY);
+    assert.equal(preview.previous.delivery, 18750);
+    assert.equal(preview.next.delivery, 15000);
+    await cancelSelectedParcels(db, access, { sellerIds: ['seller-2'], fingerprint: preview.fingerprint,
+      requestId: 'cancel-one-shop', note: 'Buyer needs only one shop.', now: now + 3 });
+    for (const view of await views()) {
+      assert.equal(view?.deliveryChargePaisa, 15000);
+      assert.equal(view?.deliveryPricing?.currentStoreCount, 1);
+      assert.equal(view?.deliveryPricing?.additionalShopPercent, 25);
+    }
+  } finally { await f.dispose(); }
+});
+
 void test('checkout snapshots the two-store surcharge; later changes and idempotent retry preserve totals', async () => {
   const f = await databaseFixture();
   const db = f.database as unknown as D1Database;

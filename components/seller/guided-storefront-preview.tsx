@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReturnWindows } from '@/lib/returns/windows';
 import { useState } from 'react';
 import { PreviewPurchaseActions } from '@/components/catalog/preview-purchase-actions';
 import { StorefrontProductDetail } from '@/components/catalog/storefront-product-detail';
@@ -8,8 +9,9 @@ import { detailText } from '@/lib/products/category-fields';
 import type { IntakeSnapshot } from '@/lib/products/intake-workspace';
 import { sellerProductPreview } from '@/lib/products/seller-product-preview';
 
-export function GuidedStorefrontPreview({ draft, settings, deliveryRates, offerId, occasionNames }: {
+export function GuidedStorefrontPreview({ returnWindows, draft, settings, deliveryRates, offerId, occasionNames }: {
   draft: IntakeSnapshot;
+  returnWindows?: ReturnWindows;
   settings: Parameters<typeof sellerProductPreview>[1];
   deliveryRates: DeliveryRates | null;
   offerId?: string;
@@ -33,7 +35,7 @@ export function GuidedStorefrontPreview({ draft, settings, deliveryRates, offerI
     <p className="text-sm text-[#46536F]">This preview uses your draft stock and prices. Confirmed stock and approved discounts appear on the live page.</p>
     <div className={`mx-auto w-full min-w-0 rounded-xl border border-[#E4DACA] bg-[#F6F1E8] p-3 sm:p-5 ${device === 'Phone' ? 'max-w-[390px]' : ''}`}>
       <p className="wrap-anywhere text-sm text-[#675b4e]">Home / Shop all{product.categoryName && ` / ${product.categoryName}`}</p>
-      <StorefrontProductDetail product={product} deliveryRates={deliveryRates} purchaseActions={<PreviewPurchaseActions />}
+      <StorefrontProductDetail returnWindows={returnWindows} product={product} deliveryRates={deliveryRates} purchaseActions={<PreviewPurchaseActions />}
         preview={{ offerId, preparationRecorded, seller: { phone: device === 'Phone', occasionNames, returnKnown: returnEligibility === 'yes' || returnEligibility === 'no' } }} />
     </div>
   </section>;

@@ -79,6 +79,8 @@ import { matchesSavedDeliveryAddress } from '../../checkout/saved-address';
 import { quoteOrderCredit } from './wallet';
 import { getEffectiveBusinessSetting } from './business-settings';
 import { getCheckoutPolicyContext } from '../../checkout/policy-context';
+import { purchaseWindows } from '../../returns/purchase-windows';
+import { isExtended, type ReturnWindows } from '../../returns/windows';
 import { currentPlatformServiceFeeSql, payableOrderTotalSql } from './platform-service-fee';
 import { lawfulServiceFeeRefundTotalSql } from './platform-service-fee-refunds';
 import { assertReviewedCheckoutQuote, ReviewedCheckoutChangedError } from '../../checkout/reviewed-quote';
@@ -96,8 +98,8 @@ import { allocateCancellationItems } from '../../cancellation/accounting';
 import type { ManagedMakerCommercialModel } from '@/lib/configuration/types';
 import { savedDeliverySaving, savedShopFees } from '@/lib/checkout/delivery-receipt';
 import {
-  readDeliveryPricingSnapshot, type ShopDeliveryFee,
-  type DeliveryPricingSnapshot,
+  savedManualDeliveryPricing, type ShopDeliveryFee,
+  manualDeliveryRule,
 } from '@/lib/checkout/delivery-rates';
 
 export class CheckoutConflictError extends Error {}
@@ -207,7 +209,7 @@ export interface OrderDocumentSnapshot {
   grandTotalPaisa: number;
 }
 
-function checkoutTermsSnapshot(sellerCommissionBps: number, perShipmentDelivery = false): Record<string, unknown> {
+function checkoutTermsSnapshot(windows: ReturnWindows, sellerCommissionBps: number, deliveryPolicy: 'shipment' | 'percent' | 'half'): Record<string, unknown> {
   const policy = phaseOneMarketplacePolicy;
   return {
     policyVersion: CUSTOMER_POLICY_VERSION,
@@ -228,13 +230,15 @@ function checkoutTermsSnapshot(sellerCommissionBps: number, perShipmentDelivery 
       rulesVersion: 'parcel-cancellation-store-delivery-2026-09-13',
       cutoff: 'seller_parcel_ready_for_pickup',
       customProductionStartedRequiresStaffReview: true,
-      deliveryCharge: perShipmentDelivery ? 'remaining_original_seller_shipment_charges' : 'base_plus_half_per_additional_remaining_store',
+      deliveryCharge: deliveryPolicy === 'shipment' ? 'remaining_original_seller_shipment_charges'
+        : deliveryPolicy === 'percent' ? 'base_plus_saved_percent_per_additional_remaining_store'
+        : 'base_plus_half_per_additional_remaining_store',
       creditAllocation:
         'proportional_cancelled_item_wallet_restoration_and_discount_removal',
       afterDispatchHandledAsReturn:
         policy.value.cancellations.afterDispatchHandledAsReturn,
     },
-    returns: policy.value.returns,
+    returns: { ...policy.value.returns, ...windows },
     privacy:
       'Order and contact data is used to fulfil the order, provide support, prevent abuse, and meet approved retention duties.',
     grievancePath:
@@ -721,13 +725,15 @@ async function createCodOrderAttempt(
       !matchesCompanyDelivery(courier?.quotes[0], single.sellerId, input.address, grandTotalPaisa)))
     throw new CheckoutConflictError('This order needs Birgunj delivery for NPR 120. Check the address and price.');
   const referralCampaign = input.referralCode ? credit.campaignSnapshot : null;
+  const returns = await purchaseWindows(database, replacement?.originalOrderId ?? adjustment?.originalOrderId);
+  if (isExtended(returns.windows) && !input.reviewedQuote) throw new ReviewedCheckoutChangedError();
   if (input.reviewedQuote) assertReviewedCheckoutQuote(input.reviewedQuote, {
     lines: reviewedLines,
     ...(discount ? { deliverySaving: discount.saving } : {}),
     deliveryPaisa: delivery.chargePaisa, walletPaisa: credit.walletPaisa, referralPaisa: credit.discountPaisa,
     ...(courier ? { ncmQuotes: courier.quotes } : demo ? { ncmDemoQuotes: demo.quotes } : {}),
     promoPaisa: promoDiscountPaisa, payablePaisa: grandTotalPaisa,
-    policyContext: await getCheckoutPolicyContext(), referralCampaign, serviceFee,
+    policyContext: await getCheckoutPolicyContext(returns.windows), referralCampaign, serviceFee,
   });
   const deliveryAttribution = discount
     ? { source: subsidySource, sellerCharges: discount.charges }
@@ -737,6 +743,7 @@ async function createCodOrderAttempt(
       totalPaisa: delivery.chargePaisa, sellerIds, rateVersionId: rates.version,
     });
   const ncmShipments = demo?.quotes.map(quote => ({ ...quote, vref_id: createNcmDemoVendorReference() }));
+  const districtRule = manualDeliveryRule(delivery.baseChargePaisa, delivery.additionalShopPercent);
   const deliverySnapshot = {
     version: rates.version,
     district: input.address.district,
@@ -744,8 +751,8 @@ async function createCodOrderAttempt(
     zone: delivery.zone,
     ...(courier ? { ncm: courier.snapshot } : ncmShipments
       ? { ncmDemo: { service: NCM_DEMO_SERVICE, shipments: ncmShipments } }
-      : discount ? { originalDistrictRate: { pricingPolicy: delivery.pricingPolicy, baseChargePaisa: delivery.baseChargePaisa } }
-      : { pricingPolicy: delivery.pricingPolicy, baseChargePaisa: delivery.baseChargePaisa }),
+      : discount ? { originalDistrictRate: districtRule }
+      : districtRule),
     storeCount: delivery.storeCount,
     chargePaisa: delivery.chargePaisa,
     ...(discount ? { subsidy: { ...discount.saving, charges: discount.charges } } : {}),
@@ -761,7 +768,7 @@ async function createCodOrderAttempt(
   const replacementStatements = replacement ? await replacement.prepare({
     id, number, totalPaisa: grandTotalPaisa, accountVersionId: bankInstructions!.snapshot.accountVersionId,
   }) : [];
-  const termsSnapshot = { ...(replacement || adjustment ? {replacesOrderId: replacement?.originalOrderId ?? adjustment?.originalOrderId} : {}), ...checkoutTermsSnapshot(companySale ? 0 : sellerCommissionBps, Boolean(ncmDelivery || discount)),
+  const termsSnapshot = { ...(replacement || adjustment ? {replacesOrderId: replacement?.originalOrderId ?? adjustment?.originalOrderId} : {}), ...checkoutTermsSnapshot(returns.windows, companySale ? 0 : sellerCommissionBps, deliveryAttribution ? 'shipment' : delivery.additionalShopPercent !== undefined ? 'percent' : 'half'),
     ...(companySale ? {companySale:{source:COMPANY_OWNED_RULE,permitId:companySale.id,issuer:companySale.entityReference,
       ...(originalCompanyOrder ? {originalOrderId:originalCompanyOrder} : {})}} : {}),
      ...(bank?{payment:'Manual bank transfer to the original verified company account; fulfillment waits for actual verified allocation.'}:{}), ...(fonepay?{payment:target!.autoRelease ? 'Fonepay checkout. Packing can start after we verify payment and clear all holds.' : 'Fonepay order awaiting dispatch review.'}:{}), serviceFee, sellerCommissionTerms, deliveryRate: ncmDelivery || discount ? deliverySnapshot : delivery, reviewedQuote: input.reviewedQuote ?? null,
@@ -801,7 +808,11 @@ async function createCodOrderAttempt(
       customer:{email:input.customerEmail,phone:input.customerPhone},deliveryAddress:{...input.address},
       shopInvoices:deliveryAttribution
         ? {delivery:deliveryAttribution.sellerCharges.map(({sellerId,amountPaisa})=>({sellerId,amountPaisa}))}
-        : {delivery:shopDeliveryAmounts(sellerIds,delivery.baseChargePaisa),baseChargePaisa:delivery.baseChargePaisa}},
+        : {
+            delivery: shopDeliveryAmounts(sellerIds, delivery.baseChargePaisa, delivery.additionalShopPercent),
+            baseChargePaisa: delivery.baseChargePaisa,
+            additionalShopPercent: delivery.additionalShopPercent,
+          }},
     walletCreditPaisa: credit.walletPaisa,
     referralDiscountPaisa: credit.discountPaisa,
     promoDiscountPaisa,
@@ -905,7 +916,7 @@ async function createCodOrderAttempt(
         shouldInsertAddress ? 1 : 0,
         input.locale,
         CUSTOMER_POLICY_VERSION,
-        JSON.stringify({ ...phaseOneMarketplacePolicy.value.returns, serviceFee }),
+        JSON.stringify({ ...phaseOneMarketplacePolicy.value.returns, ...returns.windows, serviceFee }),
         JSON.stringify(input.address),
         itemSubtotalPaisa,
         delivery.chargePaisa,
@@ -1458,6 +1469,7 @@ async function createCodOrderAttempt(
   // adjustment write. A pause during this batch must roll everything back.
   if (selectionControl) statements.push(...selectionControl.guards());
   if (orderControl) statements.push(...orderControl.guards());
+  statements.push(...returns.guards());
   if (limits) statements.push(...limits.guards());
   if (funding) statements.push(...funding.guards(id, discount?.saving, placedAt));
   try {
@@ -1546,12 +1558,7 @@ export interface OrderReceipt {
   items: readonly OrderReceiptItem[];
   shopDeliveryFees?: ShopDeliveryFee[];
   deliverySavingPaisa?: number;
-  deliveryPricing:
-    | (Pick<DeliveryPricingSnapshot, 'pricingPolicy' | 'baseChargePaisa'> & {
-        originalStoreCount: number;
-        currentStoreCount: number;
-      })
-    | null;
+  deliveryPricing: ReturnType<typeof savedManualDeliveryPricing>;
 }
 
 export interface OrderDocumentRow {
@@ -1598,7 +1605,7 @@ export async function getOrderReceipt(
         COALESCE(orders.current_subtotal_paisa,orders.item_subtotal_paisa) AS itemSubtotalPaisa,
         COALESCE(orders.current_delivery_paisa,orders.delivery_charge_paisa) AS deliveryChargePaisa,
         ${payableOrderTotalSql()} AS grandTotalPaisa, orders.placed_at AS placedAt,
-        orders.delivered_at AS deliveredAt, orders.locale, orders.delivery_rate_snapshot_json AS deliveryRateSnapshotJson,
+        orders.delivered_at AS deliveredAt, orders.locale, orders.delivery_rate_snapshot_json AS deliveryRateSnapshotJson, orders.delivery_charge_paisa AS originalDeliveryPaisa,
         (SELECT COUNT(DISTINCT original_items.seller_id) FROM order_items original_items WHERE original_items.order_id=orders.id) AS originalStoreCount,
         (SELECT COUNT(DISTINCT current_items.seller_id) FROM order_items current_items WHERE current_items.order_id=orders.id AND current_items.fulfillment_status<>'cancelled') AS currentStoreCount,
         orders.policy_version AS policyVersion,
@@ -1627,6 +1634,7 @@ export async function getOrderReceipt(
         orderId: string;
         addressJson: string;
         deliveryRateSnapshotJson: string | null;
+        originalDeliveryPaisa: number;
         originalStoreCount: number;
         currentStoreCount: number;
         promoCampaignId: string | null;
@@ -1679,14 +1687,11 @@ export async function getOrderReceipt(
     const saved = savedPricing?.get(item.id);
     return saved ? { ...item, unitPricePaisa: saved.customerUnitPaisa, lineTotalPaisa: saved.customerSubtotalPaisa } : item;
   });
-  const pricing = readDeliveryPricingSnapshot(
-    order.deliveryRateSnapshotJson,
-    order.deliveryChargePaisa,
-  );
   const {
     orderId,
     addressJson,
     deliveryRateSnapshotJson: _deliveryRateSnapshotJson,
+    originalDeliveryPaisa: _originalDeliveryPaisa,
     originalStoreCount,
     currentStoreCount,
     promoCampaignId,promoRevision,promoCode,promoLabel,
@@ -1707,16 +1712,7 @@ export async function getOrderReceipt(
     }),
     deliverySavingPaisa: originalStoreCount === currentStoreCount ? savedDeliverySaving(order.deliveryRateSnapshotJson, order.deliveryChargePaisa) : undefined,
     shopDeliveryFees: savedShopFees(order.deliveryRateSnapshotJson, itemResult.results, order.deliveryChargePaisa),
-    deliveryPricing:
-      pricing.kind === 'current' &&
-      pricing.snapshot.storeCount === originalStoreCount
-        ? {
-            pricingPolicy: pricing.snapshot.pricingPolicy,
-            baseChargePaisa: pricing.snapshot.baseChargePaisa,
-            originalStoreCount: pricing.snapshot.storeCount,
-            currentStoreCount,
-          }
-        : null,
+    deliveryPricing: savedManualDeliveryPricing(order),
   };
 }
 

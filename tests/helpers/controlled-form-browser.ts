@@ -5,7 +5,7 @@ import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import type { Page, Locator } from 'playwright';
 import { origin, post, state } from './cancellation-fulfillment-fixture';
-import { stubFixtureLink } from './browser-fixture-link';
+import { stubFixtureImage, stubFixtureLink } from './browser-fixture-link';
 import { controlPanel } from '../../lib/control-centre/management';
 
 type Surface = {
@@ -51,6 +51,7 @@ export async function verifyControlledForm(
         name: 'fixture',
         setup(b) {
           stubFixtureLink(b);
+          stubFixtureImage(b);
           b.onResolve({ filter: /^next\/navigation$/ }, () => ({
             path: 'navigation',
             namespace: 'fixture',

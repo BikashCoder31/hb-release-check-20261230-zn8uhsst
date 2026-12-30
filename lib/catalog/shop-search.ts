@@ -1,4 +1,4 @@
-import { showControl } from '../control-centre/access';
+import { readControl, showControl } from '../control-centre/access';
 import {
   listActiveOccasions,
   listPublicDiscoveryCategories,
@@ -81,7 +81,7 @@ export async function resolveShopSearch(
     formState,
     sizeFilters,
     brandFilters,
-    discovery,
+    filterDisplay,
   ] = await Promise.all([
     listPublicDiscoveryCategories(database),
     listActiveOccasions(database),
@@ -99,8 +99,13 @@ export async function resolveShopSearch(
     ),
     showControl(database, 'sizeFilters'),
     showControl(database, 'brandFilters'),
-    showControl(database, 'discoveryFilters'),
+    readControl(database, 'discoveryFilters').then(
+      (control) =>
+        control.enabled ? control.setting.rule.filterDisplay : undefined,
+      () => undefined,
+    ),
   ]);
+  const discovery = Boolean(filterDisplay);
   const params: ShopSearchParams = {
     ...rawParams,
     material: discovery ? rawParams.material : undefined,
@@ -195,6 +200,7 @@ export async function resolveShopSearch(
     sizeFilters,
     brandFilters,
     discovery,
+    filterDisplay,
     params,
     selectedMaterials,
     selectedSizes,

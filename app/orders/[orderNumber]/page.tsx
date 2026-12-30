@@ -29,6 +29,7 @@ import { cancellationChoices } from '@/lib/cancellation/repository';
 import { checkoutCommitClock } from '@/lib/checkout/commit-policy-guards';
 import { customerOrderPaymentAction } from '@/lib/orders/customer-order-list';
 import { readCustomerAftercareContext } from '@/lib/returns/customer-aftercare-context';
+import { DEFAULT_ADDITIONAL_SHOP_PERCENT } from '@/lib/checkout/delivery-rates';
 import { explainShopDelivery } from '@/lib/checkout/delivery-presentation';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
 import { checkoutFonepay } from '@/lib/payments/fonepay-service';
@@ -587,7 +588,7 @@ function Payment({ receipt, paymentLabel, bankHref }: { receipt: OrderReceipt; p
         </section>
       ) : deliveryTerms ? <p className="text-xs text-[#655848]">
         {deliveryTerms.currentStoreCount
-          ? `${explainShopDelivery(deliveryTerms.currentStoreCount)} The first parcel cost ${formatPaisaExact(deliveryTerms.baseChargePaisa)}.${deliveryTerms.currentStoreCount > 1 ? ' Each extra parcel was half price.' : ''}`
+          ? `${explainShopDelivery(deliveryTerms.currentStoreCount, deliveryTerms.additionalShopPercent === 0 ? 'combined-price' : 'per-shop')} The first parcel cost ${formatPaisaExact(deliveryTerms.baseChargePaisa)}.${deliveryTerms.currentStoreCount > 1 && deliveryTerms.additionalShopPercent !== 0 ? ` Each extra parcel cost ${deliveryTerms.additionalShopPercent ?? DEFAULT_ADDITIONAL_SHOP_PERCENT}% of that price.` : ''}`
           : 'Delivery follows the rates recorded at checkout.'}
       </p> : <p className="text-xs text-[#655848]">Delivery follows the rates recorded at checkout.</p>}
       {receipt.promo ? <p className="text-xs text-[#655848]">Promo: {receipt.promo.label} · revision {receipt.promo.revision}</p> : null}

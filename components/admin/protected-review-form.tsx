@@ -71,7 +71,7 @@ function OwnedForm({actorId,action,sourceId,revision,canDecide=true,title,submit
   </div>:null}
   <div className="flex flex-wrap gap-2">{attempt?<Button type="button" variant="outline" disabled={busy||blocked} onClick={()=>void send(attempt)}>Retry exact original decision</Button>:null}
    {requestId?<Button type="button" variant="outline" disabled={busy||blocked} onClick={()=>void recover()}>Check original saved outcome</Button>:null}
-   <Button type="button" variant="outline" disabled={busy} onClick={()=>router.refresh()}>Refresh current evidence and keep my note</Button></div>
+   <Button type="button" variant="outline" size="workspace" disabled={busy} onClick={()=>router.refresh()}>Refresh current evidence and keep my note</Button></div>
   {requestId?<p className="text-sm">The original action reference is retained. {attempt?'Retry sends the exact original decision.':'Reloaded private input is never resubmitted; check the original saved outcome.'}</p>:null}
   {blocked&&stored!==undefined?<p role="alert">The original browser reference is unavailable or invalid. No new decision can be sent.</p>:null}
   {message?<output className="block text-sm" aria-live="polite">{message}</output>:null}

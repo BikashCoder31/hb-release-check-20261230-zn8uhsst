@@ -6,7 +6,16 @@ import {
   recipientDefaults,
 } from '../lib/catalog/recipient-ideas';
 import { readControl } from '../lib/control-centre/access';
-import { saveControl } from '../lib/control-centre/management';
+import { initialRule, parseRule } from '../lib/control-centre/features';
+import {
+  ControlConflict,
+  controlPanel,
+  saveControl,
+} from '../lib/control-centre/management';
+import { quickFilterOrder } from '../lib/catalog/display-options';
+import { resolveShopSearch } from '../lib/catalog/shop-search';
+import { otherShopProducts } from '../lib/catalog/related-listings';
+import { PublicCatalogueRequest } from '../lib/products/public-catalogue-query';
 import {
   countPublishedProducts,
   listDiscoveryCounts,
@@ -34,6 +43,153 @@ const pause = (key: string, starts: number | null = null) => ({
   starts,
   rule: { mode: 'paused', shops: [], checks: [] },
   reason: 'Test the pause in an isolated shop.',
+});
+
+void test('filter names and order preserve existing records and reject extra fields, missing groups and unsafe text', () => {
+  const base = { mode: 'on', shops: [], checks: [] };
+  const defaults = initialRule('discoveryFilters');
+  assert.deepEqual(parseRule('discoveryFilters', base), defaults);
+  const { labels } = defaults.filterDisplay!;
+  for (const order of [
+    [],
+    [...quickFilterOrder, 'q'],
+    [...quickFilterOrder.slice(1), 'price'],
+  ])
+    assert.throws(
+      () =>
+        parseRule('discoveryFilters', {
+          ...base,
+          filterDisplay: { labels, order },
+        }),
+      RangeError,
+    );
+  for (const ready of [
+    { en: '', ne: '' },
+    { en: 'x'.repeat(49), ne: '' },
+    { en: 'Size', ne: '' },
+    { en: 'Soon', ne: '<b>अब</b>' },
+    { en: 'Soon', ne: '', checked: true },
+  ]) {
+    assert.throws(
+      () =>
+        parseRule('discoveryFilters', {
+          ...base,
+          filterDisplay: { order: null, labels: { ...labels, ready } },
+        }),
+      RangeError,
+    );
+  }
+  assert.throws(
+    () =>
+      parseRule('discoveryFilters', {
+        ...base,
+        filterDisplay: {
+          order: null,
+          labels: { ...labels, unknown: labels.price },
+        },
+      }),
+    RangeError,
+  );
+  assert.throws(
+    () => parseRule('discoveryFilters', { ...base, relatedLimit: 6 }),
+    RangeError,
+  );
+  assert.throws(() => parseRule('relatedListings', defaults), RangeError);
+  for (const relatedLimit of [0, 13, 2.5, '2', null])
+    assert.throws(
+      () => parseRule('relatedListings', { ...base, relatedLimit }),
+      RangeError,
+    );
+});
+
+void test('shop names follow the schedule and other controls still decide which choices apply', async (t) => {
+  const f = await publishedOfferFixture({ brand: 'Blue kiln' });
+  t.after(() => f.dispose());
+  const rule = initialRule('discoveryFilters');
+  rule.filterDisplay!.labels.brand = { en: 'Maker label', ne: 'ब्रान्ड' };
+  rule.filterDisplay!.order = [...quickFilterOrder].reverse();
+  const starts = Date.now() + 60_000;
+  const edit = { ...pause('discoveryFilters', starts), rule };
+  await assert.rejects(saveControl(f.db, 'delegate', edit));
+  await saveControl(f.db, 'reviewer', edit);
+  await assert.rejects(saveControl(f.db, 'reviewer', edit), ControlConflict);
+  const read = () =>
+    resolveShopSearch(f.db, {
+      brand: 'Blue kiln',
+      size: 'Small',
+      maxPrice: '500',
+    });
+  assert.equal((await read()).filterDisplay?.labels.brand.en, 'Brand');
+  for (const key of ['brandFilters', 'sizeFilters'])
+    await saveControl(f.db, 'reviewer', pause(key));
+  t.mock.method(Date, 'now', () => starts);
+  const result = await read();
+  assert.deepEqual(result.filterDisplay, rule.filterDisplay);
+  assert.deepEqual(result.selectedBrands, []);
+  assert.deepEqual(result.selectedSizes, []);
+  assert.equal(result.params.brand, undefined);
+  assert.equal(result.params.size, undefined);
+  assert.equal(result.maximumPricePaisa, 50_000);
+  assert.equal(
+    (await controlPanel(f.db)).history.filter(
+      (row) => row.key === 'discoveryFilters',
+    ).length,
+    1,
+  );
+});
+
+void test('other products use the current shop decision and a replaced pause stays cancelled', async (t) => {
+  const f = await publishedOfferFixture();
+  t.after(() => f.dispose());
+  const load = (sellerId: string) =>
+    otherShopProducts(
+      f.db,
+      { sellerId, id: 'other' },
+      new PublicCatalogueRequest(f.db),
+    );
+  const starts = Date.now() + 60_000;
+  const plan = pause('relatedListings', starts);
+  await saveControl(f.db, 'reviewer', plan);
+  const { setting } = await readControl(f.db, 'relatedListings', 'registered');
+  assert.equal(
+    (await readControl(f.db, 'relatedListings', 'registered', starts)).enabled,
+    false,
+  );
+  const replacement = {
+    ...plan,
+    starts: null,
+    revision: setting.revision,
+    currentStart: starts,
+    rule: {
+      ...initialRule('relatedListings'),
+      mode: 'selected',
+      shops: ['registered'],
+      relatedLimit: 2,
+    },
+  };
+  await saveControl(f.db, 'reviewer', replacement);
+  await assert.rejects(
+    saveControl(f.db, 'reviewer', replacement),
+    ControlConflict,
+  );
+  t.mock.method(Date, 'now', () => starts);
+  assert.deepEqual(
+    (await load('registered')).map((row) => row.id),
+    [f.productId],
+  );
+  assert.equal(
+    (await readControl(f.db, 'relatedListings', 'other-shop')).enabled,
+    false,
+  );
+  assert.deepEqual(await load('other-shop'), []);
+  const changes = (await controlPanel(f.db)).history.filter(
+    (row) => row.key === 'relatedListings',
+  );
+  assert.equal(changes.length, 2);
+  assert.equal(
+    changes.find((change) => change.starts === starts)?.cancelled,
+    true,
+  );
 });
 
 void test('only an independent Super Admin can check exact published facts, with private evidence and safe retries', async (t) => {

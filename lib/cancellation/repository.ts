@@ -25,7 +25,7 @@ import { currentPlatformServiceFeeSql, payableOrderTotalSql } from '../db/reposi
 import { riderNotifications } from '../riders/repository';
 import { createHash } from 'node:crypto';
 import { allocateCancellationItems, calculateCancellation } from './accounting';
-import {DELIVERY_PRICING_POLICY,readDeliveryPricingSnapshot} from '../checkout/delivery-rates';
+import {readDeliveryPricingSnapshot} from '../checkout/delivery-rates';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import { buildFormAnswerInsert } from '../db/repositories/form-answers';
 import { digestFormRequest } from '../forms/submission';
@@ -204,7 +204,7 @@ async function deliveryRule(db: D1Database, order: Order, items: readonly Item[]
  const snapshot=result.snapshot;
  const originalStoreCount=new Set(items.map((item)=>item.sellerId)).size;
  if(snapshot.storeCount!==originalStoreCount)throw new CancellationConflictError('The recorded delivery policy needs staff reconciliation.');
- return {pricingPolicy:DELIVERY_PRICING_POLICY,baseChargePaisa:snapshot.baseChargePaisa};
+ return snapshot;
 }
 export async function cancellationPreview(
   db: D1Database,

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ReviewSettingsFields, ReviewSettingsSummary } from './review-settings';
 import { CartSettingsFields, CartSettingsSummary } from './cart-settings';
 import { RecipientIdeaFields, RecipientIdeaPreview } from './recipient-ideas';
+import { CatalogDisplayFields, CatalogDisplayPreview } from './catalog-display';
 import { FulfilmentEditor } from './fulfilment-fields';
 import { fulfilmentSummary } from '@/lib/control-centre/packing';
 import {
@@ -11,7 +12,13 @@ import {
   packingIllustrations,
 } from '@/lib/control-centre/packing-examples';
 import { PackingIllustration } from '@/components/orders/packing-illustration';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ArrowUpRight,
   CalendarClock,
@@ -31,6 +38,7 @@ import { ControlUsage } from './control-usage';
 import { audience, ControlPreview } from './control-preview';
 import { nepalDateTimeInput, parseNepalDateTime } from '@/lib/commission/rates';
 import { examples } from '@/lib/control-centre/examples';
+import { isExtended, returnTimes, standardWindows, windowFields } from '@/lib/returns/windows';
 import {
   affectedShops,
   controlDependencies,
@@ -88,6 +96,7 @@ const views = [
 ] as const;
 const emergency: Feature[] = [
   'orders',
+  'returnExtensions',
   'deliverySubsidy',
   'ncmWeights',
   'bulkBooking',
@@ -222,6 +231,7 @@ function RuleDetails({
         </p>
       )}
       <CartSettingsSummary rule={rule} />
+      <CatalogDisplayPreview rule={rule} />
       {rule.recipientIdeas && (
         <RecipientIdeaPreview value={rule.recipientIdeas} />
       )}
@@ -279,6 +289,16 @@ function RuleComparison({
   );
 }
 function StandardDetails({ rule }: { rule: Rule }) {
+  if (rule.returnWindows)
+    return (
+      <div className="space-y-1">
+        <p>{returnTimes(rule.mode === 'on' ? rule.returnWindows : standardWindows)}</p>
+        {rule.mode !== 'on' && isExtended(rule.returnWindows) && (
+          <p>Saved for later · {rule.returnWindows.generalRequestWindowDays} days, {rule.returnWindows.sealedGoodsWindowDays} sealed, {rule.returnWindows.deliveryDamageEvidenceWindowHours} hours for damage</p>
+        )}
+        <p>Longer times may delay review points. Sellers may be paid before a return.</p>
+      </div>
+    );
   if (rule.responseHours)
     return (
       <p>
@@ -470,6 +490,7 @@ export function ControlCentre({
   initialUpdate,
   showSetup = false,
   showUsage = false,
+  showDirectory = false,
   setupTask,
   categories = [],
 }: {
@@ -477,6 +498,7 @@ export function ControlCentre({
   initialUpdate?: number;
   showSetup?: boolean;
   showUsage?: boolean;
+  showDirectory?: boolean;
   setupTask?: Feature;
   setup?: OperationsSetup;
   proofStatus?: 'encrypted' | 'blocked' | 'local';
@@ -485,7 +507,7 @@ export function ControlCentre({
 }) {
   const [panel, setPanel] = useState(initial);
   const [view, setView] = useState<View>(
-    showSetup ? 'Check setup' : showUsage ? 'Usage and costs' : 'Features',
+    showSetup ? 'Check setup' : showUsage ? 'Usage and costs' : showDirectory ? 'All settings' : 'Features',
   );
   const [search, setSearch] = useState('');
   const [update, setUpdate] = useState(initialUpdate);
@@ -602,7 +624,10 @@ export function ControlCentre({
             : Number(stars.includes(b)) - Number(stars.includes(a)),
     );
   const history = panel.history.filter((change) =>
-    matches([features[change.key].name, change.reason, change.actor].join(' ')),
+    matches(
+      [features[change.key].name, change.reason, change.actor,
+        change.request?.reason, change.request?.actor].join(' '),
+    ),
   );
   const groups = directory
     .filter((g) => !update || g.updates.includes(update))
@@ -612,7 +637,9 @@ export function ControlCentre({
         view === 'All settings'
           ? featuresShown.filter((key) => features[key].area === g.area)
           : [],
-      links: g.links.filter(([name]) => matches(g.area + ' ' + name)),
+      links: g.links.filter(([name, , keywords, updates]) =>
+        (!update || updates.includes(update)) &&
+        matches([g.area, name, keywords].join(' '))),
     }))
     .filter((g) => g.links.length || g.controls.length);
   const showLinks =
@@ -640,7 +667,8 @@ export function ControlCentre({
     window.history.replaceState(window.history.state, '', url.toString());
   }
   function changeView(next: View) {
-    setUpdate(undefined);
+    const keepUpdate = next === 'Features' || next === 'All settings';
+    if (!keepUpdate) setUpdate(undefined);
     setView(next);
     setDay('');
     setSearch('');
@@ -648,11 +676,11 @@ export function ControlCentre({
     setMessage('');
     const url = new URL(window.location.href);
     if (url.pathname !== '/admin/control-centre') return;
-    url.searchParams.delete('update');
+    if (!keepUpdate) url.searchParams.delete('update');
     if (next === 'Check setup') url.searchParams.set('view', 'setup');
     else if (next === 'Usage and costs') url.searchParams.set('view', 'usage');
-    else if (url.searchParams.has('view')) url.searchParams.delete('view');
-    else if (!update) return;
+    else if (next === 'All settings') url.searchParams.set('view', 'settings');
+    else url.searchParams.delete('view');
     url.searchParams.delete('task');
     url.hash = '';
     window.history.replaceState(window.history.state, '', url.toString());
@@ -683,7 +711,7 @@ export function ControlCentre({
           />
           <input
             type="search"
-            aria-label="Search settings"
+            aria-label={view === 'History' ? 'Search changes' : 'Search settings'}
             placeholder={
               view === 'History' ? 'Search changes' : 'Search settings'
             }
@@ -1026,7 +1054,7 @@ export function ControlCentre({
             {groups.map((group) => (
               <details
                 key={group.area}
-                open={!!search.trim()}
+                open={!!search.trim() || (view === 'All settings' && !!update)}
                 className="min-w-0 rounded-xl border border-[#e2d6c5] bg-white px-4"
               >
                 <summary className="flex min-h-14 cursor-pointer items-center justify-between gap-2 py-2 font-semibold">
@@ -1050,7 +1078,14 @@ export function ControlCentre({
                     </span>
                   </button>
                 ))}
-                {group.links.map(([name, href]) => (
+                {(['settings', 'work'] as const).map((kind) => {
+                  const links = group.links.filter((link) => (link[4] ?? 'settings') === kind);
+                  if (!links.length) return null;
+                  return <div key={kind}>
+                  <h3 className="border-t pt-3 pb-1 text-sm font-semibold text-[#465573]">
+                    {kind === 'work' ? 'Daily work and reports' : 'Other settings'}
+                  </h3>
+                  {links.map(([name, href]) => (
                   <Link
                     key={href}
                     href={href}
@@ -1059,7 +1094,9 @@ export function ControlCentre({
                     {name}
                     <ArrowUpRight className="size-4 shrink-0" />
                   </Link>
-                ))}
+                  ))}
+                  </div>;
+                })}
               </details>
             ))}
           </div>
@@ -1112,14 +1149,27 @@ export function ControlCentre({
           {history.map((change, i) => (
             <article
               key={i}
-              className="space-y-2 rounded-xl border bg-white p-4 text-sm"
+              className="space-y-2 wrap-anywhere rounded-xl border bg-white p-4 text-sm"
             >
               <h2 className="text-base font-bold">
                 {features[change.key].name}
               </h2>
-              <p>
-                {taskTime(change.at)} · {change.actor}
-              </p>
+              {change.request ? (
+                <div className="space-y-2">
+                  <p>
+                    <strong>Requested by {change.request.actor}</strong> ·{' '}
+                    {taskTime(change.request.at)}<br />
+                    {change.request.reason}
+                  </p>
+                  <p>
+                    <strong>Approved by {change.actor}</strong> ·{' '}
+                    {taskTime(change.at)}<br />
+                    {change.reason}
+                  </p>
+                </div>
+              ) : (
+                <p>{taskTime(change.at)} · {change.actor}</p>
+              )}
               <p>
                 {describe(change.before)} → {describe(change.after)}
                 {change.starts
@@ -1166,7 +1216,7 @@ export function ControlCentre({
                   />
                 </details>
               )}
-              <p>{change.reason}</p>
+              {!change.request && <p>{change.reason}</p>}
               <button
                 type="button"
                 className={action}
@@ -1215,6 +1265,8 @@ function impact(
       'Orders already in progress stay open. Current count · ' +
       panel.volume.openOrders
     );
+  if (name === 'returnExtensions')
+    return `New orders only · All shops (${panel.shops.length}). Open orders (${panel.volume.openOrders}) keep their times, even if replaced.`;
   if (name === 'reviews')
     return (
       'Existing reviews stay saved. Current count · ' + panel.volume.reviews
@@ -1302,7 +1354,8 @@ function Editor({
   }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  // Close before React removes the dialog so focus returns to its opener.
+  useLayoutEffect(() => {
     const d = dialog.current!;
     d.showModal();
     return () => d.close();
@@ -1620,6 +1673,25 @@ function Editor({
                 {name === 'reviewRewards' && rule.mode === 'on' && (
                   <ReviewFields rule={rule} change={setRule} />
                 )}
+                {name === 'returnExtensions' && rule.mode === 'on' && (
+                  <fieldset className="space-y-3 rounded-xl border p-3">
+                    <legend className="font-bold">Time after delivery</legend>
+                    <p>Choose longer times for new orders. Days follow the Nepal calendar. We still check late damage reports.</p>
+                    {windowFields.map(([key, label, max]) => {
+                      const windows = rule.returnWindows ?? standardWindows;
+                      return (
+                        <label key={key} className="block font-semibold">
+                          {label} ({standardWindows[key]}–{max})
+                          <input className={field} type="number" step={1} min={standardWindows[key]} max={max}
+                            value={Number.isInteger(windows[key]) ? windows[key] : ''}
+                            onChange={(e) => setRule({ ...rule, returnWindows: { ...windows, [key]: e.target.valueAsNumber } })} />
+                        </label>
+                      );
+                    })}
+                    {rule.returnWindows && !isExtended(rule.returnWindows) && <p>These are the standard times. Increase a number to give buyers more time.</p>}
+                    <p>Give sealed items at least as much time. Longer times may delay review points. A seller may be paid before a return. Check <Link className="font-semibold underline" href="/admin/business-settings">payout settings</Link> first.</p>
+                  </fieldset>
+                )}
                 {hasResponseWindow(name) && (
                   <div>
                     <label className="block font-semibold">
@@ -1692,6 +1764,7 @@ function Editor({
                   }
                   categories={categories}
                 />
+                <CatalogDisplayFields rule={rule} change={setRule} />
                 {name === 'recipientIdeas' && rule.recipientIdeas && (
                   <RecipientIdeaFields
                     value={rule.recipientIdeas}

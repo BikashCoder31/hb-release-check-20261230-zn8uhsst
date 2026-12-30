@@ -25,6 +25,7 @@ export default async function ControlCentrePage({
   const query = await searchParams;
   const showSetup = query.view === 'setup';
   const showUsage = query.view === 'usage';
+  const showDirectory = query.view === 'settings';
   const update =
     showSetup || showUsage ? undefined : directoryUpdate(query.update);
   const task = showSetup && isFeature(query.task) ? query.task : undefined;
@@ -33,7 +34,9 @@ export default async function ControlCentrePage({
       ? '/admin/control-centre?view=setup' + (task ? '&task=' + task : '')
       : showUsage
         ? '/admin/control-centre?view=usage'
-        : '/admin/control-centre' + (update ? '?update=' + update : ''),
+        : '/admin/control-centre' +
+          (showDirectory ? '?view=settings' : '') +
+          (update ? (showDirectory ? '&' : '?') + 'update=' + update : ''),
     'business_settings.manage',
   );
   if (staff.role !== 'super_admin') redirect('/staff-access-denied');
@@ -54,13 +57,20 @@ export default async function ControlCentrePage({
         initialUpdate={update}
         showSetup={showSetup}
         showUsage={showUsage}
+        showDirectory={showDirectory}
         setupTask={task}
         categories={categories}
         proofStatus={proofStatus}
         setup={setup}
         key={
           staff.id +
-          (showSetup ? ':setup' : showUsage ? ':usage' : ':features') +
+          (showSetup
+            ? ':setup'
+            : showUsage
+              ? ':usage'
+              : showDirectory
+                ? ':settings'
+                : ':features') +
           (task ?? update ?? '')
         }
         actor={staff.id}

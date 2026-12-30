@@ -39,7 +39,7 @@ import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
 import { explainShopDelivery } from '@/lib/checkout/delivery-presentation';
 import { bagNeedsReview, cartPreparationLabel, groupCheckoutParcels, parcelPreparationLabel } from '@/lib/checkout/parcel-display';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
-import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import { standardWindows, type ReturnWindows } from '@/lib/returns/windows';
 import {
   mediaFrameClass,
   mediaObjectClass,
@@ -104,7 +104,8 @@ function readSavedMove(key: string, productId: string): OfferCartChoice | undefi
   } catch { /* Use the in-memory attempt when session storage is unavailable. */ }
 }
 
-export function CartView({ selectionEnabled = true, ordersOpen=true, splitEnabled=false, splitChoices=[], serviceFee, customerId, savedProducts = [], walletBalancePaisa = 0 }: {
+export function CartView({ returns = standardWindows, selectionEnabled = true, ordersOpen=true, splitEnabled=false, splitChoices=[], serviceFee, customerId, savedProducts = [], walletBalancePaisa = 0 }: {
+  returns?: ReturnWindows;
   selectionEnabled?: boolean;
   splitEnabled?: boolean;
   splitChoices?: readonly SplitChoice[];
@@ -286,7 +287,6 @@ export function CartView({ selectionEnabled = true, ordersOpen=true, splitEnable
   const busyAny = busy !== null || saving !== null || Boolean(pending);
   const unpriced = chosen.some(item => item.pricePaisa === null);
   const displaySubtotal = unpriced ? 'Review unpriced items' : money(summary.itemSubtotalPaisa);
-  const returns = phaseOneMarketplacePolicy.value.returns;
   const limits = cart.limits ?? cartDefaults.cartLimits;
   const limitIssue = cartLimitIssue(chosen, limits);
   const checkoutBlocked = Boolean(limitIssue) || !ordersOpen || !chosen.length || unavailable || busyAny;
@@ -485,7 +485,7 @@ export function CartView({ selectionEnabled = true, ordersOpen=true, splitEnable
                 <div className="flex flex-wrap justify-between gap-x-3"><dt className="text-[#465573]">{partial ? 'Selected items' : 'Items'} ({summary.itemCount})</dt><dd>{displaySubtotal}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-[#465573]">Delivery</dt><dd>At checkout</dd></div>
               </dl>
-              <p className="mt-3 text-sm leading-5 text-[#465573]">{explainShopDelivery(selectedParcels.length)}</p>
+              <p className="mt-3 text-sm leading-5 text-[#465573]">{explainShopDelivery(selectedParcels.length, 'pending')}</p>
               {serviceFee && chosen.length ? (
                 <CustomerServiceFeeBreakdown className="mt-3"
                   standardPaisa={'standardPaisa' in serviceFee ? serviceFee.standardPaisa : serviceFee.chargedPaisa}

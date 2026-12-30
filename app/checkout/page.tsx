@@ -1,3 +1,4 @@
+import { purchaseWindows } from '@/lib/returns/purchase-windows';
 import { showControl } from '@/lib/control-centre/access';
 import {getDeliveryRates} from '@/lib/db/repositories/delivery-rates';
 import {readCheckoutPaymentCapabilities} from '@/lib/checkout/payment-capabilities';
@@ -11,7 +12,7 @@ import { getWallet } from '@/lib/db/repositories/wallet';
 import { CheckoutForm } from '@/components/commerce/checkout-form';
 import { CheckoutHeader } from '@/components/commerce/checkout-header';
 import { SiteFooter } from '@/components/layout/site-footer';
-import { getCustomerUser } from '@/lib/auth/customer';
+import { getShoppingPageCustomer } from '@/lib/cart/shopping-page-customer';
 import { env } from 'cloudflare:workers';
 import { requireDatabase } from '@/lib/db/d1';
 import { resolveSplitAddress } from '@/lib/cart/split-checkout';
@@ -53,7 +54,8 @@ export default async function CheckoutPage({ searchParams }: {
   const regularHash = cartToken ? await hashOpaqueToken(cartToken) : null;
   const cartHash = buyNow && regularHash ? await buyNowCartHash(regularHash, buyNow) : regularHash;
   const database=requireDatabase(env as unknown as {DB?:D1Database});
-  const [deliveryRates, customer] = await Promise.all([getDeliveryRates(database), getCustomerUser()]);
+  const [deliveryRates, customer] = await Promise.all([getDeliveryRates(database), getShoppingPageCustomer()]);
+  const returns = await purchaseWindows(database).catch(() => null);
   const ncm = ncmRateCheckout(env);
   const paymentCapabilities=await readCheckoutPaymentCapabilities(database,{
     cartHash,selection,split,customerId:customer?.userId,fonepay:checkoutFonepay(database,customer?.userId),ncm,
@@ -91,7 +93,8 @@ export default async function CheckoutPage({ searchParams }: {
             paymentCapabilities={paymentCapabilities}
             pricingRuleVersion={await variantPricingMode(database) ? VARIANT_PRICING_RULE_VERSION : undefined}
             serviceFee={await getPlatformServiceFee(database)}
-            policyContext={await getCheckoutPolicyContext()}
+            returnWindows={returns?.windows}
+            policyContext={returns ? await getCheckoutPolicyContext(returns.windows) : undefined}
             deliveryRates={deliveryRates}
             ncmQuotesEnabled={Boolean(ncm || (paymentCapabilities.deliveryTest && paymentCapabilities.fonepay && ncmRateCheckout(env,true)))}
             ncmDemoQuotesEnabled={Boolean(ncmDemoCheckout(env))}

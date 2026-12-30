@@ -134,6 +134,7 @@ function HelpSidebar({ context, exchanging }: { context?: CustomerAftercareConte
       {exchanging ? <p className="mt-2 text-sm leading-relaxed text-[#46536F]">Keep the item unused with its labels and packaging. Wait for approval before sending it back.</p>
         : context?.policy?.changeOfMindEnabled ? <p className="mt-2 text-sm leading-relaxed text-[#46536F]">For a change of mind, ask within <strong>{context.policy.generalDays} days</strong> of delivery. For goods supplied sealed, the recorded window is {context.policy.sealedDays} days if the original seal is intact.</p> : null}
       <p className="mt-2 text-sm leading-relaxed text-[#46536F]">You can still report damage, faults, wrong items or goods that don’t match the description.</p>
+      {context?.policy?.damageHours ? <p className="mt-2 text-sm leading-relaxed text-[#46536F]">Try to report visible damage within {context.policy.damageHours} hours of delivery. We still review later reports.</p> : null}
       <Link className={aftercareLink} href="/returns">Full returns &amp; refunds policy</Link>
     </section>
   </aside>;

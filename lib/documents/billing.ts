@@ -1,3 +1,4 @@
+import { deliveryChargeForStores } from '../checkout/delivery-rates';
 import type { NepalAddress } from '../shipping/provider';
 import type { OrderDocumentSnapshot } from '../db/repositories/orders';
 import type { OrderCustomerFeeView } from '../db/repositories/customer-service-fees';
@@ -27,6 +28,7 @@ export interface BillingContext {
   shopInvoices?: {
     delivery: readonly {sellerId:string;amountPaisa:number}[];
     baseChargePaisa?: number;
+    additionalShopPercent?: number;
   };
   receiptReviewReason?: string;
 }
@@ -116,11 +118,16 @@ export function shopInvoiceKey(sellerId:string) {
   return 'shop:'+sellerId;
 }
 
-/** Use each accepted courier quote. Only the legacy rate card has a full first
- * parcel and half-price additional parcels. Round the aggregate once. */
-export function shopDeliveryAmounts(ids:readonly string[],base:number){
-  return ids.map((sellerId,index)=>({sellerId,amountPaisa:index===0?base:
-    Math.ceil(base*index/2)-Math.ceil(base*(index-1)/2)}));
+// Allocate each extra shop the change in the rounded total. Rounding each
+// parcel separately can otherwise make the invoices add up to a different fee.
+export function shopDeliveryAmounts(ids: readonly string[], base: number, additionalShopPercent?: number) {
+  let previous = 0;
+  return ids.map((sellerId, index) => {
+    const total = deliveryChargeForStores(base, index + 1, additionalShopPercent);
+    const amountPaisa = total - previous;
+    previous = total;
+    return { sellerId, amountPaisa };
+  });
 }
 
 // Shop invoices are commercial order records. The separate payment receipt
@@ -166,7 +173,7 @@ export function buildReceiptGroups(snapshot: OrderDocumentSnapshot, purpose: 're
       throw new Error('Check which shop ships each item.');
     result.sort((a,b)=>positions.get(a.shop!.id)!-positions.get(b.shop!.id)!);
     const rates=split.baseChargePaisa===undefined?split.delivery:
-      shopDeliveryAmounts(result.map(g=>g.shop!.id),receiptMoney(split.baseChargePaisa));
+      shopDeliveryAmounts(result.map(g=>g.shop!.id),receiptMoney(split.baseChargePaisa),split.additionalShopPercent);
     for(const group of result){
       const shop=group.shop!;
       // A reprinted invoice retains its original position after a cancellation.

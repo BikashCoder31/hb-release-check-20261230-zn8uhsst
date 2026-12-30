@@ -129,7 +129,7 @@ body:has(.admin-tools-picker[open]) { overflow: hidden; }
   .admin-brand-mobile { font-size: 13px; }
   .admin-brand-mobile .text-xs { display: none; }
   .admin-shell .admin-page-title h1 { font-size: 29px; }
-  .admin-workspace :where(input, select, textarea) { font-size: 16px; }
+  .admin-workspace :where(input:not([type=checkbox], [type=radio]), select, textarea) { font-size: 16px; }
 }
 @media (max-width: 480px) {
   .admin-brand-mobile > span { display: none; }

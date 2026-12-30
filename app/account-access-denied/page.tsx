@@ -18,9 +18,14 @@ export default async function AccountAccessDeniedPage() {
             : 'Use the same sign-in method you used when you created your shopping account. If you still can’t get in, contact Hastabazaar support.'}
         </p>
         {staff ? (
-          <Link href="/admin" prefetch={false} className="mt-6 inline-flex min-h-11 items-center rounded-full bg-primary px-5 py-2.5 font-semibold text-primary-foreground">
-            Open Admin
-          </Link>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Link href="/admin" prefetch={false} className="inline-flex min-h-11 items-center rounded-full bg-primary px-5 py-2.5 font-semibold text-primary-foreground">
+              Open Admin
+            </Link>
+            <Link href="/shop" className="inline-flex min-h-11 items-center px-4 font-semibold text-primary underline">
+              Back to shop
+            </Link>
+          </div>
         ) : null}
         <form data-form-id="identity.logout" method="POST" action={signOutPath('/')} target="_top">
           <button type="submit" className={staff

@@ -33,7 +33,21 @@ const publicRouteDependencies: Record<string, string> = {
     export const getUnavailablePublishedProductBySlug = async () => null;
     export const listPublishedProducts = async () => [];
   `,
+  'next/headers': 'export const cookies = async () => new Map();',
+  '@/lib/db/repositories/staff-permissions':
+    'export const getStaffPermissionProfile = async () => ({ permissions: [] });',
+  '@/lib/db/repositories/platform-service-fee': 'export const getPlatformServiceFee = async () => ({});',
+  '@/lib/db/repositories/wallet': 'export const getWallet = async () => null;',
+  '@/lib/checkout/policy-context': 'export const getCheckoutPolicyContext = async () => ({});',
+  '@/lib/checkout/payment-capabilities': 'export const readCheckoutPaymentCapabilities = async () => ({});',
+  '@/lib/auth/contact-verification': `
+    export const getContactVerificationStatus = async () => null;
+    export const resolveCheckoutContactPolicy = () => 'email_and_phone';
+  `,
+  '@/lib/orders/first-cod-review': 'export const customerMustConfirmCod = async () => false;',
   '@/lib/db/repositories/customers': `
+    export const listWishlist = async () => [];
+    export const listCustomerAddresses = async () => [];
     export const publishedReviewPage = async () => ({ reviews: [], rating: { count: 0, average: null } });
     export const isWishlisted = async (_, id) => id === 'existing';
     export const getReviewableOrderItem = async (_, id) =>
@@ -71,11 +85,15 @@ const publicRouteDependencies: Record<string, string> = {
       return globalThis.customerIdentity;
     }
     export const requireAuthenticatedUser = getAuthenticatedUser;
+    export const signOutPath = (path) => '/api/auth/logout?return_to=' + encodeURIComponent(path);
     export const signInPath = (path) => '/login?return_to=' + encodeURIComponent(path);
   `,
 };
 const publicWidgets = `
   const unusedWidget = () => null;
+  export const CheckoutHeader = unusedWidget;
+  export const CartView = ({ customerId }) => 'Cart for ' + (customerId ?? 'guest');
+  export const CheckoutForm = ({ customerId }) => 'Checkout for ' + (customerId ?? 'guest');
   export const ComparePicker = unusedWidget, OfferAddToCart = unusedWidget, ProductCard = unusedWidget,
     ProductDelivery = unusedWidget, ProductGallery = unusedWidget, SiteFooter = unusedWidget,
     SiteHeader = unusedWidget, ReviewForm = unusedWidget, ReviewPhotos = unusedWidget,
@@ -87,6 +105,9 @@ const publicWidgets = `
 const compiled = build({
   entryPoints: {
     customer: 'lib/auth/customer.ts',
+    cart: 'app/cart/page.tsx',
+    checkout: 'app/checkout/page.tsx',
+    denied: 'app/account-access-denied/page.tsx',
     'public-product-page': 'app/products/[slug]/page.tsx',
     'recently-viewed-route': 'app/api/recently-viewed/route.ts',
     'wishlist-route': 'app/api/account/wishlist/route.ts',
@@ -197,6 +218,10 @@ async function fixture(identity: AuthenticatedUser | null = signIn()) {
     db,
     authCalls,
     api: load<CustomerApi>('customer'),
+    async renderShoppingPage(name: 'cart' | 'checkout' | 'denied') {
+      const page = load<{ default(): Promise<ReactNode> }>(name);
+      return renderToStaticMarkup(await page.default());
+    },
     async renderPublicProduct() {
       const page = load<{
         default(props: { params: Promise<{ slug: string }> }): Promise<ReactNode>;
@@ -287,6 +312,47 @@ for (const role of ['admin', 'super_admin']) {
     });
   }
 }
+
+for (const role of ['admin', 'super_admin']) {
+  void test(`cart and checkout send ${role} without a customer role to the staff explanation`, async (t) => {
+    const f = await fixture();
+    t.after(() => f.sqlite.close());
+    f.seed([role]);
+    const before = f.state();
+    for (const page of ['cart', 'checkout'] as const) {
+      await assert.rejects(f.renderShoppingPage(page), /redirect:\/account-access-denied$/);
+    }
+    const html = await f.renderShoppingPage('denied');
+    assert.match(html, /You’re signed in as staff/);
+    assert.match(html, /href="\/admin"/);
+    assert.match(html, /href="\/shop"/);
+    assert.match(html, /Sign out to use another account/);
+    assert.doesNotMatch(html, /person@example.test|Cart for|Checkout for/);
+    assert.deepEqual(f.state(), before);
+  });
+}
+
+for (const roles of [null, ['customer'], ['customer', 'super_admin'], ['customer', 'admin']]) {
+  void test(`cart and checkout still open for ${roles?.join(' + ') ?? 'guests'}`, async (t) => {
+    const f = await fixture(roles ? signIn() : null);
+    t.after(() => f.sqlite.close());
+    if (roles) f.seed(roles);
+    const before = f.state();
+    const actor = roles ? 'existing' : 'guest';
+    assert.ok((await f.renderShoppingPage('cart')).includes('Cart for ' + actor));
+    assert.ok((await f.renderShoppingPage('checkout')).includes('Checkout for ' + actor));
+    assert.deepEqual(f.state(), before);
+  });
+}
+
+void test('cart and checkout keep unexpected lookup errors visible', async (t) => {
+  const f = await fixture();
+  t.after(() => f.sqlite.close());
+  f.sqlite.exec('ALTER TABLE users RENAME TO unavailable_users');
+  for (const page of ['cart', 'checkout'] as const) {
+    await assert.rejects(f.renderShoppingPage(page), /no such table: users/);
+  }
+});
 
 void test('staff-only identity remains denied when its request email changes', async () => {
   const f = await fixture(signIn('changed@example.test'));

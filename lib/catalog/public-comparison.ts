@@ -1,3 +1,4 @@
+import { displayWindows } from '../returns/purchase-windows';
 import { showControl } from '../control-centre/access';
 import { getPublishedProductBySlug } from '../db/repositories/products';
 import { phaseOneMarketplacePolicy } from '../marketplace/policy';
@@ -16,12 +17,13 @@ export async function publicComparison(db: D1Database, item: unknown) {
   // Never substitute a buyer-specific offer or the less restrictive unavailable-product lookup.
   const visible = results.filter(product => product !== null);
   const ordersOpen = await showControl(db, 'orders');
+  const policy = { ...phaseOneMarketplacePolicy.value.returns, ...await displayWindows(db) };
   const products = [...new Map(visible.map(product => [product.id, product])).values()].map(product => {
     const blocked = listingOrderBlock(product, ordersOpen);
     const orderable = !blocked;
     const availability = blocked ?? buyerPreparationLabel(Boolean(product.madeToOrder), product.preparationDays);
     const returns = productReturnDisclosure(Boolean(product.returnEligible), product.returnConditions,
-      phaseOneMarketplacePolicy.value.returns);
+      policy);
     return {
       orderable, preparationDays:product.preparationDays,
       slug: product.slug, name: product.nameEn, image: product.primaryMediaId,
