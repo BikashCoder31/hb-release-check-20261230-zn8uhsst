@@ -27,11 +27,14 @@ const publicRouteDependencies: Record<string, string> = {
   '@/lib/sellers/holiday-mode': "export const readShopHolidays = async () => ({paused:false, states:new Map()}); export const holidayMessage = '';",
   '@/lib/db/repositories/products': `
     export const getPublishedProductBySlug = async () => ({
-      id: 'cup', slug: 'cup', nameEn: 'Fictional cup', media: [],
+      id: 'cup', sellerId: 'cup-maker', slug: 'cup', nameEn: 'Fictional cup', media: [],
       pricePaisa: 25000, compareAtPricePaisa: null, inventoryQuantity: 1, purchasable: true,
     });
     export const getUnavailablePublishedProductBySlug = async () => null;
-    export const listPublishedProducts = async () => [];
+    export const listPublishedProducts = async (_, filters) => {
+      if (filters.sellerId !== 'cup-maker') throw new Error('Suggestions must stay in the product shop.');
+      return [];
+    };
   `,
   'next/headers': 'export const cookies = async () => new Map();',
   '@/lib/db/repositories/staff-permissions':
@@ -125,6 +128,12 @@ const compiled = build({
       setup(bundle) {
         stubFixtureLink(bundle);
         stubFixtureImage(bundle);
+        // The real suggestions helper imports the product repository by relative path.
+        bundle.onResolve({ filter: /^\.\.\/db\/repositories\/products$/ }, ({ importer }) =>
+          /[\\/]catalog[\\/]related-listings\.ts$/.test(importer)
+            ? { path: '@/lib/db/repositories/products', namespace: 'public-data' }
+            : undefined,
+        );
         bundle.onResolve({ filter: /.*/ }, ({ path }) =>
           path in publicRouteDependencies ? { path, namespace: 'public-data' } : undefined,
         );

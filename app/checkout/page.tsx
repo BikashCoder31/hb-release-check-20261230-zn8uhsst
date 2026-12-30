@@ -55,12 +55,15 @@ export default async function CheckoutPage({ searchParams }: {
   const cartHash = buyNow && regularHash ? await buyNowCartHash(regularHash, buyNow) : regularHash;
   const database=requireDatabase(env as unknown as {DB?:D1Database});
   const [deliveryRates, customer] = await Promise.all([getDeliveryRates(database), getShoppingPageCustomer()]);
-  const returns = await purchaseWindows(database).catch(() => null);
   const ncm = ncmRateCheckout(env);
-  const paymentCapabilities=await readCheckoutPaymentCapabilities(database,{
+  const { replacementWindows, ...paymentCapabilities } = await readCheckoutPaymentCapabilities(database,{
     cartHash,selection,split,customerId:customer?.userId,fonepay:checkoutFonepay(database,customer?.userId),ncm,
+    includeReplacementTerms: true,
     bankMedia:env as unknown as {APP_ORIGIN?:string;MEDIA?:R2Bucket},
   });
+  const windows = replacementWindows === undefined
+    ? await purchaseWindows(database).then(result => result.windows).catch(() => null)
+    : replacementWindows;
   const contactStatus=customer?await getContactVerificationStatus(database,customer):null;
   const contactPolicy=resolveCheckoutContactPolicy((env as unknown as {CHECKOUT_CONTACT_POLICY?:string}).CHECKOUT_CONTACT_POLICY);
   const wallet = customer
@@ -93,8 +96,8 @@ export default async function CheckoutPage({ searchParams }: {
             paymentCapabilities={paymentCapabilities}
             pricingRuleVersion={await variantPricingMode(database) ? VARIANT_PRICING_RULE_VERSION : undefined}
             serviceFee={await getPlatformServiceFee(database)}
-            returnWindows={returns?.windows}
-            policyContext={returns ? await getCheckoutPolicyContext(returns.windows) : undefined}
+            returnWindows={windows ?? undefined}
+            policyContext={windows ? await getCheckoutPolicyContext(windows) : undefined}
             deliveryRates={deliveryRates}
             ncmQuotesEnabled={Boolean(ncm || (paymentCapabilities.deliveryTest && paymentCapabilities.fonepay && ncmRateCheckout(env,true)))}
             ncmDemoQuotesEnabled={Boolean(ncmDemoCheckout(env))}

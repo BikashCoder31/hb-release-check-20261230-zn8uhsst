@@ -725,7 +725,8 @@ async function createCodOrderAttempt(
       !matchesCompanyDelivery(courier?.quotes[0], single.sellerId, input.address, grandTotalPaisa)))
     throw new CheckoutConflictError('This order needs Birgunj delivery for NPR 120. Check the address and price.');
   const referralCampaign = input.referralCode ? credit.campaignSnapshot : null;
-  const returns = await purchaseWindows(database, replacement?.originalOrderId ?? adjustment?.originalOrderId);
+  const returns = await purchaseWindows(database,
+    replacement?.originalOrderId ?? adjustment?.originalOrderId ?? originalCompanyOrder ?? undefined);
   if (isExtended(returns.windows) && !input.reviewedQuote) throw new ReviewedCheckoutChangedError();
   if (input.reviewedQuote) assertReviewedCheckoutQuote(input.reviewedQuote, {
     lines: reviewedLines,

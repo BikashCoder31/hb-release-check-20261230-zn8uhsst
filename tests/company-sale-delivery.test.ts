@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import './helpers/public-checkout-runtime';
 import { createElement } from 'react';
@@ -22,6 +23,9 @@ import { CART_COOKIE } from '../lib/cart/session';
 import { revokeCompanySale } from '../lib/checkout/company-sale';
 import { getBuyerOfferSet } from '../lib/products/public-offers';
 import { getCheckoutPolicyContext } from '../lib/checkout/policy-context';
+import { initialRule } from '../lib/control-centre/features';
+import { saveControl } from '../lib/control-centre/management';
+import { returnWindows, standardWindows } from '../lib/returns/windows';
 import { getDeliveryRates } from '../lib/db/repositories/delivery-rates';
 import { quoteCustomerServiceFee } from '../lib/db/repositories/customer-service-fees';
 import { getSellerOrderDetail, listCompanyPreparationGroups, transitionCompanyPreparation, transitionSellerFulfillment } from '../lib/db/repositories/fulfillment';
@@ -72,7 +76,15 @@ void test('one company sale invoices once, releases to staff after verified paym
   const {db,sqlite,sellerId,ownerId,offerId}=f;
   const rates = await getDeliveryRates(db);
   const {snapshot:serviceFee} = await quoteCustomerServiceFee(db,Date.now());
-  const policyContext = await getCheckoutPolicyContext();
+  const windows = path === 'replacement'
+    ? { generalRequestWindowDays: 12, sealedGoodsWindowDays: 22, deliveryDamageEvidenceWindowHours: 72 }
+    : standardWindows;
+  const returnRule = { ...initialRule('returnExtensions'), mode: 'on' as const, returnWindows: windows };
+  if (path === 'replacement') {
+    sqlite.prepare("INSERT INTO marketplace_settings(key,value,updated_by,updated_at) VALUES('control:returnExtensions',?,'reviewer',?)")
+      .run(JSON.stringify({ revision: 'extended', rule: returnRule, planned: null }), Date.now());
+  }
+  const policyContext = await getCheckoutPolicyContext(windows);
   const idempotencyKey = crypto.randomUUID();
   const {POST}=await import('../app/api/checkout/route');
   const request = (path:string,body:unknown) => new Request(site+path,{
@@ -80,14 +92,14 @@ void test('one company sale invoices once, releases to staff after verified paym
       'X-Hastabazaar-Actor':globalThis.publicCheckoutActor?.userId??''},
     body:JSON.stringify(body),
   });
-  const place = (paymentMethod='fonepay',destination=address,selected=line,key=idempotencyKey) => POST(request('/api/checkout',{
+  const place = (paymentMethod='fonepay',destination=address,selected=line,key=idempotencyKey,reviewedPolicy=policyContext) => POST(request('/api/checkout',{
     customerEmail,customerPhone,locale:'en-NP',termsAccepted:true,idempotencyKey:key,paymentMethod,address:destination,
     deliveryRateVersion:rates.version,formVersion,customAnswers:[],
     reviewedQuote:{
       lines:[{id:selected.id,sellerId,pricePaisa:selected.pricePaisa,quantity:1,offerId,
         offerVersionId:selected.offerVersionId,publicVersionId:selected.publicVersionId,revision:selected.revision,pricingRuleVersion}],
       deliveryPaisa:ncm.fee,walletPaisa:0,referralPaisa:0,promoPaisa:0,payablePaisa:10_000+ncm.fee,serviceFee,
-      policyContext,referralCampaign:null,
+      policyContext:reviewedPolicy,referralCampaign:null,
       ncmQuotes:[{sellerId,originBranch:'BIRGUNJ',destinationBranch:ncm.destination,amountPaisa:ncm.fee}],
     },
   }));
@@ -289,6 +301,36 @@ void test('one company sale invoices once, releases to staff after verified paym
       assert.equal((await replace()).status,409);
       assert.equal(invoiceCounter(),1);
       ncm.fee=12_000;
+      if (path === 'replacement') {
+        await saveControl(db, 'reviewer', {
+          key: 'returnExtensions', rule: { ...returnRule, mode: 'paused' }, revision: 'extended',
+          starts: null, currentStart: null, reason: 'Return new purchases to standard times.',
+        });
+        // Read the actual server page with only the request cookie and visual components stubbed.
+        const hooks = registerHooks({ resolve(specifier, context, next) {
+          const source = specifier === 'next/headers'
+            ? `export const cookies=async()=>new Map([['${CART_COOKIE}',{value:'${token}'}]])`
+            : specifier === '@/components/commerce/checkout-form'
+              ? 'export const CheckoutForm=({policyContext,returnWindows})=>policyContext+JSON.stringify(returnWindows)'
+              : specifier === '@/components/commerce/checkout-header' || specifier === '@/components/layout/site-footer'
+                ? 'export const CheckoutHeader=()=>null,SiteFooter=()=>null'
+                : null;
+          return source ? {url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true} : next(specifier,context);
+        }});
+        try {
+          const { default: checkout } = await import('../app/checkout/page');
+          const page = renderToStaticMarkup(await checkout());
+          assert.ok(page.includes(policyContext));
+          assert.match(page, /generalRequestWindowDays&quot;:12/);
+          globalThis.publicCheckoutActor = {userId:'other',authSubject:'other',email:'other@local.hastabazaar.test'};
+          assert.ok(!renderToStaticMarkup(await checkout()).includes(policyContext));
+        } finally {
+          globalThis.publicCheckoutActor = buyer;
+          hooks.deregister();
+        }
+        assert.equal((await place('fonepay',address,cart.items[0],key,await getCheckoutPolicyContext())).status,409);
+        assert.equal(invoiceCounter(),1);
+      }
       const replacement=await replace();
       assert.equal(replacement.status,201,await replacement.clone().text());
       const receipt2=await replacement.json() as {orderNumber:string};
@@ -296,6 +338,10 @@ void test('one company sale invoices once, releases to staff after verified paym
       assert.notEqual(receipt2.orderNumber,orderNumber);
       const second=await readFonepayIntent(db,target,receipt2.orderNumber);
       assert.ok(second);
+      const saved = sqlite.prepare(`SELECT o.return_policy_snapshot_json AS policy, a.terms_snapshot_json AS terms
+        FROM orders o JOIN order_policy_acceptances a ON a.order_id=o.id WHERE o.id=?`).get(second.orderId)!;
+      assert.deepEqual(returnWindows(JSON.parse(String(saved.policy))), windows);
+      assert.deepEqual(returnWindows(JSON.parse(String(saved.terms)).returns), windows);
       assert.equal(second.amountPaisa,22_000);
       assert.notEqual(second.referenceLabel,intent.referenceLabel);
       assert.equal(second.qrRequestedAt,null);

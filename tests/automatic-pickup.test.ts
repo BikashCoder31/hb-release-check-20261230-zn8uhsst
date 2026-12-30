@@ -233,10 +233,10 @@ for (const via of ['inline','scheduled'] as const) void test('a stored parcel is
     bookReadyNcmParcels(f.db,{...f.env,NCM_AUTO_BOOK_STAFF_ID:'reviewer'});
   await f.ready(revision,1501,via==='scheduled');
   await prepareSellerParcels(f.db, {orderId:f.seller.orderId,actorId:'reviewer',requestId:'prepare-stored',now:Date.now()});
-  await saveControl(f.db,'reviewer',{key:'warehouseCustody',rule:{mode:'selected',shops:[sellerId],checks:[]},
-    reason:'Store this shop’s parcels.',revision:null,currentStart:null,starts:null});
   const save=(body:Record<string,unknown>)=>changeCustody(f.db,'reviewer',{...body,confirmed:true,requestId:crypto.randomUUID()});
   await save({action:'location',placeId:null,expected:null,site:'Pickup room',bin:'A1',enabled:true});
+  await saveControl(f.db,'reviewer',{key:'warehouseCustody',rule:{mode:'selected',shops:[sellerId],checks:[]},
+    reason:'Store this shop’s parcels.',revision:null,currentStart:null,starts:null});
   const work=await custodyWorkspace(f.db,'reviewer');
   const [row]=work.ready;
   assert.ok(row);

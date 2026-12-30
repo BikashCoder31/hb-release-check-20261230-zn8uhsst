@@ -3,6 +3,9 @@ import {getCheckoutCart} from '../cart/selection';
 import {getVerifiedCompanyReceivingAccount} from '../payments/company-accounts';
 import {fonepayStorageReady, type FonepayTarget} from '../payments/fonepay-checkout-orders';
 import {deliveryTestCart} from './delivery-test';
+import {readCompanySale} from './company-sale';
+import {purchaseWindows} from '../returns/purchase-windows';
+import type {ReturnWindows} from '../returns/windows';
 import type {NcmRateCheckout} from '../delivery/ncm-checkout';
 
 export interface CheckoutPaymentCapabilities{
@@ -39,7 +42,7 @@ export async function checkoutBankAccount(db:D1Database,now=Date.now()){
  * Native checkout still rechecks contacts, prices, stock, holds, terms and bank source atomically.
  * An unavailable new-order method does not invalidate an already committed exact request replay.
  */
-export async function readCheckoutPaymentCapabilities(db:D1Database,input:{cartHash:string|null;selection?:string;split?:string;now?:number;customerId?:string;fonepay?:FonepayTarget|null;ncm?:NcmRateCheckout;bankMedia?:{APP_ORIGIN?:string;MEDIA?:Pick<R2Bucket,'get'>}}):Promise<CheckoutPaymentCapabilities>{
+export async function readCheckoutPaymentCapabilities(db:D1Database,input:{cartHash:string|null;selection?:string;split?:string;now?:number;customerId?:string;fonepay?:FonepayTarget|null;ncm?:NcmRateCheckout;includeReplacementTerms?:boolean;bankMedia?:{APP_ORIGIN?:string;MEDIA?:Pick<R2Bucket,'get'>}}):Promise<CheckoutPaymentCapabilities & { replacementWindows?: ReturnWindows | null }>{
  if(!input.cartHash)return unavailable('empty');
  let cart;try{cart=await getCheckoutCart(db,input.cartHash,input.customerId,input.selection,input.split);}catch{return unavailable('unknown');}
  if(!cart.items.length)return unavailable('empty');
@@ -48,7 +51,21 @@ export async function readCheckoutPaymentCapabilities(db:D1Database,input:{cartH
  if (test !== 'ordinary') {
   if (test === 'reserved' || !await fonepayStorageReady(db))
    return {...unavailable('cart_unavailable'),deliveryTest:true};
+  // Only this approved buyer and exact offer can reuse a cancelled company bill.
+  // A failed read must block review instead of silently substituting today's terms.
+  const [line] = cart.items;
+  let replacementWindows: ReturnWindows | null | undefined;
+  if (input.includeReplacementTerms && input.customerId && line.offerId && line.offerVersionId && line.publicVersionId) {
+    try {
+      const sale = await readCompanySale(db, {
+        buyerId: input.customerId, sellerId: line.sellerId, productId: line.productId,
+        offerId: line.offerId, offerVersionId: line.offerVersionId, publicVersionId: line.publicVersionId,
+      }, input.now ?? Date.now());
+      if (sale?.originalOrderId) replacementWindows = (await purchaseWindows(db, sale.originalOrderId)).windows;
+    } catch { replacementWindows = null; }
+  }
   return {cod:false,manual_bank:false,fonepay:true,fonepayPilot:true,deliveryTest:true,
+    ...(replacementWindows === undefined ? {} : { replacementWindows }),
     fonepayLimit:input.fonepay!.maxAmountPaisa,state:'ready'};
  }
  const eligibleForFonepay = input.customerId && input.fonepay && !input.fonepay.paused && input.fonepay.buyerId === input.customerId && (input.fonepay.publicCheckout || cart.items.length === 1 &&
