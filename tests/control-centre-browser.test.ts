@@ -95,6 +95,14 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
           const f = await fixture();
           try {
             const x = await target(f, 'fulfillment');
+            // This scenario shows the setup prompts for two missing records.
+            // Standalone runs may include these optional tables. Reproduce
+            // their absence just in this fixture, as in the readiness test.
+            const prepare = f.db.prepare.bind(f.db);
+            f.db.prepare = (sql) =>
+              /PRAGMA table_info\((seller_parcel_weights|occasion_discovery)\)/i.test(sql)
+                ? prepare('PRAGMA table_info(missing_records)')
+                : prepare(sql);
             let actor = String(
               f.sqlite
                 .prepare(
@@ -651,6 +659,24 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             await updates.selectOption('4');
             assert.equal(await rateLink.count(), 0);
             await updates.selectOption('');
+            if (width === 375) {
+              // A long name and the "Check setup" badge must fit together
+              // even when the reader doubles the text size on a phone.
+              await page.getByLabel('Search settings').fill('');
+              const groups = page.locator('details');
+              await groups.first().waitFor();
+              const textSize = await page.addStyleTag({ content: 'html { font-size: 200% !important }' });
+              try {
+                await groups.evaluateAll(items => items.forEach(item => { (item as HTMLDetailsElement).open = true; }));
+                assert.equal(await page.locator('details button').count(), featureKeys.length);
+                assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), '32px');
+                await fit();
+                assert.equal(await page.locator('details button').evaluateAll(items =>
+                  items.every(item => item.scrollWidth <= item.clientWidth + 1)), true);
+              } finally {
+                await textSize.evaluate(el => el.parentNode?.removeChild(el));
+              }
+            }
             await page.getByLabel('Search settings').fill('Find a gift');
             await page.getByRole('button', { name: /Find a gift/ }).click();
             await page.getByRole('dialog', { name: 'Find a gift' }).waitFor();

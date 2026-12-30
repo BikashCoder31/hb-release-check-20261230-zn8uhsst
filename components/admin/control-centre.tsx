@@ -697,7 +697,7 @@ export function ControlCentre({
   return (
     <section
       aria-label="Control Centre"
-      className="min-w-0 space-y-5 text-[#14213d]"
+      className="min-w-0 space-y-5 [overflow-wrap:anywhere] text-[#14213d]"
     >
       <p className="max-w-2xl text-sm leading-6 text-[#465573]">
         Choose who can use a feature. Search all settings for fees, couriers,
@@ -759,7 +759,7 @@ export function ControlCentre({
         )}
       </div>
       <fieldset
-        className="grid min-w-0 grid-cols-2 gap-1 rounded-2xl bg-[#efe9de] p-1 sm:flex sm:flex-wrap sm:w-fit"
+        className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-1 rounded-2xl bg-[#efe9de] p-1 sm:flex sm:flex-wrap sm:w-fit"
         aria-label="Control views"
       >
         {views.map((name) => (
@@ -979,7 +979,7 @@ export function ControlCentre({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <button
                     className="grid size-11 place-items-center"
                     type="button"
@@ -1066,12 +1066,12 @@ export function ControlCentre({
                     type="button"
                     key={key}
                     onClick={() => open(key)}
-                    className="flex min-h-11 w-full items-center justify-between gap-2 border-t py-2 text-left text-sm font-semibold"
+                    className="flex min-h-11 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t py-2 text-left text-sm font-semibold"
                   >
                     {features[key].name}
                     <span
                       className={
-                        'shrink-0 rounded-full px-2.5 py-1 ' + badge(key).tone
+                        'max-w-full rounded-full px-2.5 py-1 ' + badge(key).tone
                       }
                     >
                       {badge(key).label}
