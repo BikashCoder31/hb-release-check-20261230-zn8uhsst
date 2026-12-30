@@ -8,6 +8,12 @@ import {sellerRegistrationScopeFixture} from './helpers/seller-registration-scop
 void test('public help provides accurate written seller guidance and native task destinations without needing media',async()=>{
  const page=(await import('../app/help/page')).default,html=renderToStaticMarkup(await page());
  assert.match(html,/id="seller-guide"/);
+ assert.match(html,/ask within 7 days of delivery, or 15 days if the original seal is intact/);
+ assert.match(html,/report visible damage within 48 hours/);
+ const terms = (await import('../app/returns/page')).default;
+ const policy = renderToStaticMarkup(await terms());
+ assert.doesNotMatch(policy, /New orders get extra time/);
+ assert.match(policy, /returns/i);
  for(const href of ['/sell/apply','/seller/registration','/seller/products/new','/seller/products/intakes','/seller/requests','/seller/finance'])assert.ok(html.includes('href="'+href+'"'),href);
  for(const href of ['/track','/account/orders','/account/refunds'])assert.ok(html.includes('href="'+href+'"'),href);
  assert.match(html,/Ask Hastabazaar to help finish it/);assert.match(html,/verified/i);assert.match(html,/Request a document change/i);assert.doesNotMatch(html,/\p{Script=Devanagari}|lang="ne"/u);assert.match(html,/Save progress/);

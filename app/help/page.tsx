@@ -14,7 +14,7 @@ import { BANK_TRANSFER_REPORT_REQUIREMENTS } from '@/lib/commerce/order-presenta
 import { companyDetails, companyPublicContacts } from '@/lib/content/company-details';
 import { requireDatabase } from '@/lib/db/d1';
 import { displayWindows } from '@/lib/returns/purchase-windows';
-import { returnTimes, type ReturnWindows } from '@/lib/returns/windows';
+import { returnTimes, standardWindows, type ReturnWindows } from '@/lib/returns/windows';
 import { readCustomerOrderList } from '@/lib/orders/customer-order-list';
 import { customerParcelState } from '@/lib/orders/customer-parcel-state';
 
@@ -49,9 +49,12 @@ export default async function HelpPage({ searchParams }: { searchParams?: Promis
   const [{ customer }, params] = await Promise.all([getCustomerReadContext(), searchParams]);
   const query = typeof params?.q === 'string' ? params.q.trim().slice(0, 100) : '';
   const terms = query.toLowerCase().split(/\W+/).filter(word => word && !['my', 'the', 'a', 'an', 'i', 'to'].includes(word));
-  const db = requireDatabase(env as unknown as { DB?: D1Database });
-  const questions = helpQuestions(await displayWindows(db));
-  const recent = customer ? await readCustomerOrderList(db, { id: customer.userId, authSubject: customer.authSubject }, 3) : [];
+  const bindings = env as unknown as { DB?: D1Database };
+  // Public guidance remains readable without a shop connection. Personalized
+  // orders still require the same database and verified customer as before.
+  const db = customer || bindings.DB ? requireDatabase(bindings) : null;
+  const questions = helpQuestions(db ? await displayWindows(db) : standardWindows);
+  const recent = customer && db ? await readCustomerOrderList(db, { id: customer.userId, authSubject: customer.authSubject }, 3) : [];
   const visibleQuestions = questions.filter(item => terms.every(term => (item.title + ' ' + item.answer).toLowerCase().includes(term)));
   const firstName = customer?.displayName.trim().split(/\s+/)[0];
 
