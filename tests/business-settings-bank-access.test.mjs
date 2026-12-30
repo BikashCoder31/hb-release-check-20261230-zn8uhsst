@@ -211,21 +211,22 @@ void test('ordinary, price, AI, invalid and ambiguous settings have no bank acce
     const html = await f.render(params);
     assert.doesNotMatch(html, /FICTIONAL-EVIDENCE|FAKE-ONLY-1234/);
     assert.match(html, /id="company-bank-accounts"/);
-    assert.match(
-      html,
-      /<form action="\/admin\/business-settings" method="get"/,
+    const [link] = [
+      ...html.matchAll(
+        /<a [^>]*href="([^"]+)"[^>]*>Open company bank accounts<\/a>/g,
+      ),
+    ];
+    assert.ok(link);
+    const target = new URL(
+      link[1].replaceAll('&amp;', '&'),
+      'https://fixture.test',
     );
-    assert.match(
-      html,
-      /<button type="submit" value="company-bank-accounts"[^>]*name="setting"/,
-    );
+    assert.equal(target.origin, 'https://fixture.test');
+    assert.equal(target.pathname, '/admin/business-settings');
+    assert.equal(target.searchParams.get('setting'), 'company-bank-accounts');
+    assert.equal(target.searchParams.get('returnTo'), params?.returnTo ?? null);
     if (params?.setting === 'price_addition_policy')
       assert.match(html, /<main>price_addition_policy<\/main>/);
-    if (params?.returnTo)
-      assert.match(
-        html,
-        /name="returnTo" value="\/admin\/review-queue\?open=1"/,
-      );
   }
   assert.equal(f.reads.length, 0);
   assert.equal(f.audits().length, 0);

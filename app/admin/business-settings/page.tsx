@@ -134,13 +134,14 @@ export default async function BusinessSettingsPage({
         <section id="company-bank-accounts" aria-labelledby="company-bank-heading" className="scroll-mt-20 space-y-2 rounded-2xl border bg-card p-5">
           <h2 id="company-bank-heading" className="font-heading text-2xl">Company bank accounts</h2>
           <p className="text-sm">Save your settings first. We record who opens these private bank details and when.</p>
-          {/* A form keeps link prefetching from opening the audited workspace. */}
-          <form method="get" action="/admin/business-settings">
-            {backHref ? <input type="hidden" name="returnTo" value={backHref} /> : null}
-            <button type="submit" name="setting" value="company-bank-accounts" className="min-h-11 rounded border px-4 py-2 font-semibold">
-              Open company bank accounts
-            </button>
-          </form>
+          {/* A native link avoids router prefetch of the audited workspace. */}
+          <a
+            href={'/admin/business-settings?setting=company-bank-accounts' +
+              (backHref ? '&returnTo=' + encodeURIComponent(backHref) : '')}
+            className="inline-flex min-h-11 max-w-full items-center rounded border px-4 py-2 font-semibold"
+          >
+            Open company bank accounts
+          </a>
         </section>
       ) : null}
     </div>
