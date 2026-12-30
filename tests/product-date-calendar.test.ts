@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { SellerProductRevision } from '../lib/db/repositories/products';
 import { evaluateCategoryReadiness, type CategoryDetailModel } from '../lib/products/category-fields';
 import { parseProductSubmission } from '../lib/products/submission';
-import { stubFixtureLink } from './helpers/browser-fixture-link';
+import { stubFixtureImage, stubFixtureLink } from './helpers/browser-fixture-link';
 
 function submission(): FormData {
   const form = new FormData();
@@ -188,6 +188,9 @@ void test('public product dates display the Nepal calendar day on a UTC host', a
     purchasable: false,
   };
   const stubs: Record<string, string> = {
+    '@/lib/sellers/holiday-mode': 'exports.readShopHolidays=async()=>({paused:false,states:new Map()});',
+    '@/lib/cart/limits': 'exports.readCartLimits=async()=>({limits:{cartLines:20,itemQuantity:10}});',
+    '@/lib/control-centre/access': 'exports.showControl=async()=>true;',
     'cloudflare:workers': 'exports.env={};',
     'next/navigation':
       'exports.notFound=()=>{throw Error("Unexpected missing product")};',
@@ -200,7 +203,7 @@ void test('public product dates display the Nepal calendar day on a UTC host', a
     '@/lib/db/repositories/customers':
       'exports.publishedReviewPage=async()=>({reviews:[],rating:{count:0,average:null}});exports.isWishlisted=async()=>false;exports.getReviewableOrderItem=async()=>null;',
     '@/lib/db/repositories/review-extras':
-      'exports.getReviewExtras=async()=>({photos:[],replies:[]});',
+      'exports.getReviewExtras=async()=>({photos:[],replies:[],tags:new Map()});',
     '@/lib/seo/discovery':
       'exports.publicUrl=path=>path;exports.productStructuredData=()=>({});exports.safeJsonLd=JSON.stringify;exports.publishedRating=async()=>({count:0,average:null});',
     '@/app/auth': 'exports.signInPath=path=>path;',
@@ -219,6 +222,7 @@ void test('public product dates display the Nepal calendar day on a UTC host', a
         name: 'product-date-page-fixture',
         setup(builder) {
           stubFixtureLink(builder);
+          stubFixtureImage(builder);
           builder.onResolve({ filter: /.*/ }, ({ path }) =>
             path in stubs
               ? { path, namespace: 'product-date-fixture' }
@@ -236,7 +240,7 @@ void test('public product dates display the Nepal calendar day on a UTC host', a
             { filter: /.*/, namespace: 'product-date-components' },
             () => ({
               contents:
-                'exports.OfferAddToCart=exports.ProductDelivery=exports.ProductGallery=exports.SiteFooter=exports.SiteHeader=exports.WishlistButton=exports.ReviewForm=exports.ReviewPhotos=exports.PublicSellerReply=exports.RecentlyViewed=()=>null;',
+                'exports.ComparePicker=exports.OfferAddToCart=exports.ProductDelivery=exports.ProductGallery=exports.SiteFooter=exports.SiteHeader=exports.WishlistButton=exports.ReviewForm=exports.ReviewTags=exports.ReviewPhotos=exports.PublicSellerReply=exports.RecentlyViewed=()=>null;',
               loader: 'js',
             }),
           );
@@ -264,6 +268,7 @@ void test('public product dates display the Nepal calendar day on a UTC host', a
     module: renderedModule,
     exports: renderedModule.exports,
     process,
+    URLSearchParams,
     Date: UtcHostDate,
     fixture: { product },
   });
@@ -273,7 +278,7 @@ void test('public product dates display the Nepal calendar day on a UTC host', a
   assert.doesNotMatch(waitingHtml, /Ready to dispatch|Delivery estimate/);
   const description = waitingHtml.match(/aria-label="Product description"[^>]*>([\s\S]*?)<\/section>/)?.[1];
   assert.match(description ?? '', /Country of origin<\/strong> · Nepal/);
-  assert.doesNotMatch(waitingHtml, /seller declared/);
+  assert.match(description ?? '', /Nepal \(seller declared\)/);
   for (const [manufacturedAt, expiresAt, manufactureDay, expiryDay] of [
     [1792347300000, 1792433700000, '10/19/2026', '10/20/2026'],
     [473364900000, 473451300000, '1/1/1985', '1/2/1985'],

@@ -85,11 +85,17 @@ void test('a final source-guard race leaves its journal pending and still checkp
 void test('legacy approval creates the same durable original-source obligation',async()=>{
  const f=await setup(1);try{
   f.sqlite.prepare("INSERT INTO staff_permission_requests(id,user_id,permissions_json,expected_version,reason,proposed_by,proposed_at,status) VALUES('legacy-impact','delegate','[]',1,'Original pending access change','reviewer',?,'pending')").run(f.now-1000);
-  await decideStaffPermissions(failedWorker(f.db),{actorId:'reviewer',requestId:'legacy-impact',decision:'approve',reason:'Apply the exact original pending revocation and retain its affected source.',now:f.now});
+  f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('foreign','super_admin',1)");
+  const decision={requestId:'legacy-impact',decision:'approve',reason:'Apply the exact original pending revocation and retain its affected source.',now:f.now} as const;
+  await assert.rejects(decideStaffPermissions(f.db,{...decision,actorId:'reviewer'}),/another Super Admin/);
+  assert.equal(f.sqlite.prepare("SELECT status FROM staff_permission_requests WHERE id='legacy-impact'").get()!.status,'pending');
+  await decideStaffPermissions(failedWorker(f.db),{...decision,actorId:'foreign'});
   assert.equal(f.sqlite.prepare("SELECT permissions_json FROM staff_permission_profiles WHERE user_id='delegate'").get()!.permissions_json,'[]');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM team_governance_tasks WHERE kind='access_reconciliation' AND json_extract(source_reference_json,'$.snapshotKind')='review_task'").get()!.n,1);
   const event=f.sqlite.prepare("SELECT id FROM team_governance_events WHERE action='access_changed' AND source_id='delegate'").get()!;
-  assert.ok(event);assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM notification_messages WHERE related_id=?').get(event.id)!.n,4);
+  assert.ok(event);
+  const notices=f.sqlite.prepare('SELECT recipient_user_id,channel FROM notification_messages WHERE related_id=? ORDER BY recipient_user_id,channel').all(event.id);
+  assert.deepEqual(notices.map(row=>[row.recipient_user_id,row.channel]),['delegate','foreign','reviewer'].flatMap(id=>[[id,'email'],[id,'in_app']]));
  }finally{f.dispose();}
 });
 

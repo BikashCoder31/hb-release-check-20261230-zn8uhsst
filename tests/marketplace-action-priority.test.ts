@@ -24,13 +24,24 @@ void test('ratings stay below orders and only an open payment needs the shopper'
     }],
   };
   const render = (orders: CustomerOrderSummary[]) => renderToStaticMarkup(
-    createElement(CustomerOrderList, { orders, tab: 'active', query: '' }),
+    createElement(CustomerOrderList, { orders, tab: 'active', query: '', reminders: {actorId: 'buyer', previous: new Map([['past', null]])} }),
   );
   const optional = render([past]);
   assert.doesNotMatch(optional, /orders-your-turn/);
   assert.match(optional, /Order list[\s\S]*Rate past orders · Optional[\s\S]*href="\/account\/reviews\/PAST"/);
   const payment = { ...past, id: 'due', orderNumber: 'DUE', paymentMode: 'bank_transfer',
     paymentStatus: 'pending', status: 'pending_payment', bankAction: true, remainingPaisa: 10000, parcels: [] };
+  const {currentOrderTab,selectCustomerOrders}=await import('../lib/orders/customer-order-list');
+  assert.equal(currentOrderTab('payments',false),'active');
+  assert.equal(currentOrderTab('parcels',true),'parcels');
+  const split={...past,parcels:[...past.parcels,{...past.parcels[0],sellerId:'second',sellerName:'Other maker',status:'dispatched'}]};
+  const orders=[past,payment,split];
+  assert.deepEqual(selectCustomerOrders(orders,'payments',''),[payment]);
+  assert.deepEqual(selectCustomerOrders(orders,'parcels','other maker'),[split]);
+  assert.doesNotMatch(render(orders),/tab=payments|tab=parcels/);
+  const page=renderToStaticMarkup(createElement(CustomerOrderList,{orders,tab:'parcels',query:'other maker',extraFilters:true}));
+  assert.match(page,/tab=payments&amp;q=other\+maker/);
+  assert.match(page,/Each shop packs its own parcel/);
   assert.match(render([past, payment]), /1 thing needs you[\s\S]*payments\/due[\s\S]*optional-reviews/);
 });
 

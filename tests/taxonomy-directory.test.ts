@@ -70,7 +70,7 @@ for (const kind of ['category', 'occasion'] as const) {
       : ['Birthday', 'Festival', 'Wedding', 'Housewarming', 'Anniversary', 'Mother’s Day', 'Father’s Day', 'Valentine’s Day', 'Baby', 'New Year', 'Corporate gifting'];
     const entries = labels.map((nameEn, i) => ({
       id: String(i), slug: categories ? 'craft-' + i : nameEn.toLowerCase().replace('’', '').replaceAll(' ', '-'),
-      nameEn, nameNe: null, imageId: null,
+      nameEn, nameNe: i === 0 ? (categories ? 'माटाका भाँडा' : 'जन्मदिन') : null, imageId: null,
     }));
     const html = renderToStaticMarkup(React.createElement(TaxonomyDirectory, { kind, entries }));
     const from = resolve('app/globals.css');
@@ -81,12 +81,18 @@ for (const kind of ['category', 'occasion'] as const) {
     await page.setContent('<!doctype html><style>' + css + '</style>' + html);
     const cards = page.getByRole('region', { name: categories ? 'All categories' : 'All gift occasions' }).getByRole('link');
     assert.equal(await cards.count(), entries.length);
+    assert.equal(await cards.first().locator('[lang=ne]').textContent(), entries[0].nameNe);
     for (const width of [320, 360, 390, 428, 480, 768, 1024, 1080, 1240, 1512]) {
       await page.setViewportSize({ width, height: 850 });
       const issues = await cards.evaluateAll(links => links.flatMap(link => {
         const heading = link.querySelector('h2, .font-heading')!;
         const text = heading.firstChild!;
         const box = link.getBoundingClientRect();
+        const translation = link.querySelector('[lang=ne]')?.getBoundingClientRect();
+        if (translation && (translation.left < box.left || translation.right > box.right ||
+          translation.top < box.top || translation.bottom > box.bottom)) {
+          return [heading.textContent + ' translation is clipped'];
+        }
         const title = heading.getBoundingClientRect();
         if (title.left < box.left || title.right > box.right || title.bottom > box.bottom || title.top < box.top) {
           return [heading.textContent + ' is clipped'];

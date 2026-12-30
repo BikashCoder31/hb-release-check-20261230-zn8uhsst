@@ -1,3 +1,4 @@
+import {packingPhotoLinks} from '@/lib/orders/seller-dispatch-evidence';
 import { AdminPageTitle } from '@/components/admin/page-help';
 import {ReviewBackLink} from '@/components/admin/review-back-link';
 import {safeAdminReturnTo,withAdminReturnTo} from '@/lib/admin/return-context';
@@ -20,6 +21,7 @@ import { requireDatabase } from '@/lib/db/d1';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
 import { getOperationsReturnDetail, type ReturnCaseDetail } from '@/lib/db/repositories/returns';
 import {readCareQueue} from '@/lib/admin/care-queue';
+import { pendingDecisionBlock } from '@/lib/admin/pending-decision';
 import { purchasedCover } from '@/lib/returns/listing-photo';
 import { getProductMediaObject } from '@/lib/db/repositories/products';
 import { recordedReturnCourierExpenses } from '@/lib/returns/courier-expenses';
@@ -84,8 +86,11 @@ export default async function AdminReturnCasePage({
     authorizeFormAnswerRead(db, { id: staff.id, role: staff.role }, answer)));
   if (allowed.some((value) => !value)) notFound();
   const hasSupportAccess = can(staff, 'case.manage');
+  const packingPhotos=hasSupportAccess?await packingPhotoLinks(db,id,staff.id).catch(()=>[]):[];
   const canManageParcels = Boolean(item.handling && can(staff, 'order.manage'));
   const ownCase=Boolean(item.isOwnCase) && staff.role==='admin';
+  const decisionBlock = item.status === 'pending_high_value_approval' && can(staff, 'job.refunds')
+    ? pendingDecisionBlock(db, staff.id, item.approvedBy) : null;
   const canReview = !ownCase && can(staff, 'refund.approve.standard');
   const canFollowUp = Boolean(item.staffFollowup && (hasSupportAccess || can(staff, 'order.manage')));
   const closed = ['rejected', 'resolved'].includes(item.status);
@@ -152,7 +157,7 @@ export default async function AdminReturnCasePage({
           </details>
         </div>
         <section id="return-decision" className="min-w-0 scroll-mt-24 rounded-xl border bg-card p-4 md:p-5" aria-label="Return decision">
-          <ReturnCaseActions
+          {decisionBlock ? <p>{decisionBlock}</p> : <ReturnCaseActions
             actorId={staff.id}
             id={item.id}
             status={item.status}
@@ -179,7 +184,7 @@ export default async function AdminReturnCasePage({
             deliveryEntitlement={item.deliveryEntitlement}
             pricingEntitlement={item.pricingEntitlement}
             variationCheck={{ sellerResponded: Boolean(item.sellerResponse) }}
-          />
+          />}
         </section>
       </div>
       {can(staff,'refund.approve.standard')&&item.refundStatus?<Link className="mt-4 block underline" href={withAdminReturnTo('/admin/payments/refunds?case='+encodeURIComponent(item.id),detailHref)}>Check the refund and payment history</Link>:null}
@@ -264,6 +269,9 @@ export default async function AdminReturnCasePage({
               <Paperclip className="size-4 text-primary" />
               Private files
             </h3>
+            {packingPhotos.map((photo,index)=><a key={photo.id} className="flex min-h-11 items-center font-semibold underline"
+              href={'/api/admin/returns/'+encodeURIComponent(id)+'/dispatch-evidence/'+encodeURIComponent(photo.id)}
+              target="_blank" rel="noreferrer">Open private packing photo {index+1}</a>)}
             {item.evidence.length ? (
               <ul className="mt-3 space-y-2">
                 {item.evidence.map((file) => (
@@ -282,7 +290,7 @@ export default async function AdminReturnCasePage({
               </ul>
             ) : (
               <p className="mt-3 text-sm text-muted-foreground">
-                No files were sent. Check what the customer, seller and courier said. Photos are optional. A missing photo alone is no reason to decline a request.
+                No extra files were sent. Check what the customer, seller and courier said. Photos are optional. A missing photo alone is no reason to decline a request.
               </p>
             )}
           </section>

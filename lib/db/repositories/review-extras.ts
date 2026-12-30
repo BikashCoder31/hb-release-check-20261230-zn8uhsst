@@ -1,3 +1,7 @@
+import { recordedOffer } from '../../incentives/review-rewards';
+import { verifiedReviewSql } from '@/lib/reviews/eligibility';
+import { submittedTagWords, type TagWords } from '../../reviews/options';
+import { submittedReviewTags, type ReviewTag } from '../../reviews/tags';
 import {formAnswerSourceSql} from '../../forms/answer-proof';
 import { publicProductEligibility } from '@/lib/products/eligibility';
 import {publicProfileFieldSql} from '@/lib/sellers/public-profile-sql';
@@ -25,14 +29,19 @@ export async function getReviewExtras(
   reviewIds: readonly string[],
   privateAccess = false,
 ) {
+  const tagWords = new Map<string, TagWords>();
+  const tags = new Map<string, ReviewTag[]>();
+  const offered = new Set<string>();
   if (!reviewIds.length)
-    return { photos: [] as ReviewPhoto[], replies: [] as SellerReply[] };
+    return { photos: [] as ReviewPhoto[], replies: [] as SellerReply[], tags, tagWords, offered };
   const ids = reviewIds.slice(0, 100);
   const placeholders = ids.map(() => '?').join(',');
   const visibility = privateAccess
     ? ''
-    : `AND r.status='published' AND ${publicProductEligibility('p')}`;
-  const [photos, replies] = await Promise.all([
+    : `AND r.status='published' AND ${verifiedReviewSql('r')} AND ${publicProductEligibility('p')}`;
+  // Tags belong to the verified submission event. Project only validated
+  // public codes, never private answers or retry details from the receipt.
+  const [photos, replies, submissions] = await Promise.all([
     db
       .prepare(
         `SELECT f.id,f.review_id AS reviewId,f.sort_order AS sortOrder FROM review_photos f JOIN product_reviews r ON r.id=f.review_id JOIN products p ON p.id=r.product_id WHERE r.id IN (${placeholders}) ${visibility} ORDER BY f.sort_order`,
@@ -46,12 +55,25 @@ export async function getReviewExtras(
    AND x.version=(SELECT MAX(newer.version) FROM review_replies newer WHERE newer.review_id=x.review_id)`)
       .bind(...ids)
       .all<SellerReply>(),
+    db.prepare(`SELECT r.id, a.next_json AS snapshot
+      FROM product_reviews r JOIN products p ON p.id=r.product_id
+      JOIN audit_logs a ON a.subject_id=r.id AND a.actor_id=r.customer_id
+      WHERE r.id IN (${placeholders}) ${visibility}
+        AND a.action='review.submitted' AND a.subject_type='product_review'`)
+      .bind(...ids).all<{ id: string; snapshot: string | null }>(),
   ]);
-  return { photos: photos.results, replies: replies.results };
+  for (const row of submissions.results) {
+    if (recordedOffer(row.snapshot)) offered.add(row.id);
+    const codes = submittedReviewTags(row.snapshot);
+    if (codes.length) tags.set(row.id, codes);
+    const labels = submittedTagWords(row.snapshot, codes);
+    if (labels) tagWords.set(row.id, labels);
+  }
+  return { photos: photos.results, replies: replies.results, tags, tagWords, offered };
 }
 export async function getReviewPhotoAccess(db: D1Database, id: string) {
   const row = await db
-    .prepare(`SELECT f.object_key AS objectKey,f.mime_type AS mimeType,r.customer_id AS customerId,r.status AS reviewStatus,CASE WHEN ${publicProductEligibility('p')} THEN 'published' ELSE 'archived' END AS productStatus
+    .prepare(`SELECT f.object_key AS objectKey,f.mime_type AS mimeType,r.customer_id AS customerId,r.status AS reviewStatus,CASE WHEN ${verifiedReviewSql('r')} AND ${publicProductEligibility('p')} THEN 'published' ELSE 'archived' END AS productStatus
  FROM review_photos f JOIN product_reviews r ON r.id=f.review_id JOIN products p ON p.id=r.product_id WHERE f.id=?`)
     .bind(id)
     .first<{
@@ -97,13 +119,10 @@ export async function saveSellerReply(
     }
   }
   const body = o.body.trim();
-  if (
-    body.length < 10 ||
-    body.length > 2000 ||
-    !Number.isInteger(o.version) ||
-    o.version < 0
-  )
-    throw new CustomerDataConflictError('Reply must be 10â€“2,000 characters.');
+  if (body.length < 10 || body.length > 2000)
+    throw new CustomerDataConflictError('Write a reply of 10 to 2,000 characters.');
+  if (!Number.isInteger(o.version) || o.version < 0)
+    throw new CustomerDataConflictError('Open the review again to check the latest reply.');
   const owns = await db
     .prepare(`SELECT r.id FROM product_reviews r JOIN products p ON p.id=r.product_id JOIN seller_profiles s ON s.id=p.seller_id
  WHERE r.id=? AND p.seller_id=? AND s.user_id=? AND s.status='approved' AND r.status='published'`)
@@ -111,7 +130,7 @@ export async function saveSellerReply(
     .first();
   if (!owns)
     throw new CustomerDataConflictError(
-      'Only the productâ€™s seller can reply to a published review.',
+      'Only the seller of this product can reply after the review is published.',
     );
   if (!o.form &&
     await db
@@ -195,7 +214,7 @@ export async function moderateSellerReply(
   const note = o.note.trim();
   if (note.length < 8 || note.length > 1000)
     throw new CustomerDataConflictError(
-      'Add a moderation note of 8â€“1,000 characters.',
+      'Add a moderation note of 8–1,000 characters.',
     );
   if (!['publish', 'reject', 'hide'].includes(o.action))
     throw new CustomerDataConflictError('Invalid moderation action.');

@@ -3,6 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { SellerDeskItem } from '@/lib/admin/seller-desk';
 import { readPayoutRequestFinanceScope } from '@/lib/admin/finance-work-items';
+import { pendingDecisionBlock } from '@/lib/admin/pending-decision';
 import { requireDatabase } from '@/lib/db/d1';
 import { getProductForReview, listActiveCategories } from '@/lib/db/repositories/products';
 import { listPayoutCandidates, getPayoutDetail } from '@/lib/db/repositories/payouts';
@@ -99,7 +100,7 @@ async function payoutDecision(db:D1Database,item:SellerDeskItem,actorId:string) 
   const payout=await getPayoutDetail(db,item.sourceId);
   if(!payout||payout.sellerId!==item.sellerId||!['scheduled','prepared'].includes(payout.status))return <p>This payout is no longer awaiting approval.</p>;
   const [bank,lines,blocker]=await Promise.all([readPayoutBankCheck(db,item.sellerId,now,payout.destinationReference),readPayoutLines(db,payout.id),payoutRegistrationBlocker(db,item.sellerId,'registered',now,payout.destinationReference)]);
-  const reason=bank?.pendingChange?'A bank change is pending.':blocker;
+  const reason=bank?.pendingChange?'A bank change is pending.':blocker ?? pendingDecisionBlock(db, actorId, payout.preparedBy);
   return <PayoutDetailPanel row={nativePayoutRow(payout)} bank={bank} lines={lines} payout={payout} blocked={!!reason} historyHref={item.href}
     actions={<>{reason?<p>{reason}</p>:<ApprovePreparedPayoutButton desk payoutId={payout.id} status={payout.status} isPreparer={payout.preparedBy===actorId} canApprove canProcess={false} amount={payoutAmount(payout.amountPaisa)}/>} {hold}</>}/>;
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { initializeIncentiveConfigs } from '../scripts/form-catalog-local-setup.mjs';
@@ -32,7 +32,7 @@ async function fixture(
     disconnected?: boolean;
   } = {},
 ) {
-  const projectRoot = await mkdtemp(join(tmpdir(), 'incentive-setup-'));
+  const projectRoot = await mkdtemp(join(await realpath(tmpdir()), 'incentive-setup-'));
   const paths = resolveDisposableStagingPaths(projectRoot, safe);
   await mkdir(paths.state, { recursive: true });
   if (options.marked !== false)

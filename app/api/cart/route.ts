@@ -1,7 +1,11 @@
+import { deliveryFundingPlan } from '@/lib/checkout/delivery-funding';
+import { deliveryTestCart } from '@/lib/checkout/delivery-test';
+import type { CheckoutCart } from '@/lib/cart/selection';
 import {addOfferCartLine,type UpdateOfferCartChoice} from '@/lib/cart/offer-cart';
 import { env } from 'cloudflare:workers';
+import { getCheckoutCart } from '@/lib/cart/selection';
 import { savedQuantity, startBuyNow } from '@/lib/cart/buy-now';
-import { buyNowCartHash, checkoutCartHash, isBuyNowReference } from '@/lib/cart/checkout-scope';
+import { buyNowCartHash, checkoutRequestScope, isBuyNowReference } from '@/lib/cart/checkout-scope';
 import { consumePublicRequestRateLimit, rateLimitJson } from '@/lib/http/rate-limit';
 import { companySaleTarget } from '@/lib/checkout/company-sale-sql';
 
@@ -79,38 +83,55 @@ function parseQuantity(value: unknown): number {
 
 // The cart token is anonymous and can outlive a sign-out. Recheck the current
 // account on every request while the single-buyer sale is enabled.
-async function buyerIdForCart() {
+async function buyerIdForCart(split?: string) {
   const target = companySaleTarget();
-  if (!target) return null;
+  if (!target && !split) return null;
   const { requireExistingCustomerApi, CustomerAuthorizationError } = await import('@/lib/auth/customer');
   try {
     const customer = await requireExistingCustomerApi();
-    return customer.userId === target.buyerId ? customer.userId : null;
+    return split || customer.userId === target?.buyerId ? customer.userId : null;
   } catch (error) {
     if (error instanceof CustomerAuthorizationError) return null;
     throw error;
   }
 }
 
+async function withDeliveryOffer(db: D1Database, cart: CheckoutCart) {
+  if (!cart.items.length || cart.hasUnavailableItems || cart.items.some(item => item.companyOwned) ||
+      deliveryTestCart(cart.items, null) !== 'ordinary') return cart;
+  const { offer } = await deliveryFundingPlan(db, cart.items.map(item => item.sellerId), cart.itemSubtotalPaisa);
+  return offer ? { ...cart, deliveryOffer: offer } : cart;
+}
+
 export async function GET(request: Request): Promise<Response> {
-  const buyNow = new URL(request.url).searchParams.get('buyNow');
-  if (buyNow !== null) {
+  const params = new URL(request.url).searchParams;
+  const buyNow = params.get('buyNow');
+  if (buyNow !== null || params.has('items') || params.has('split')) {
     const token = readCookie(request, CART_COOKIE);
-    const scopedHash = token && await checkoutCartHash(token, request);
-    if (!scopedHash) return json({ error: 'Open the product and choose Buy now again.' }, 409);
+    const scope = token && await checkoutRequestScope(token, request);
+    if (!scope) return json({ error: 'Open the product or your cart and choose again.' }, 409);
     const db = database();
-    const cart = await getCart(db, scopedHash, await buyerIdForCart());
+    const buyer = await buyerIdForCart(scope.split);
+    const cart = await withDeliveryOffer(db, await getCheckoutCart(db, scope.cartHash, buyer, scope.selection, scope.split));
+    if (scope.selection) return json(cart);
     const inCartQuantity = cart.items.length
       ? await savedQuantity(db, await hashOpaqueToken(token), cart.items[0]) : 0;
     return json({ ...cart, buyNow, inCartQuantity });
   }
   const identity = await cartIdentity(request);
-  return json(await getCart(database(), identity.hash, await buyerIdForCart()), 200, identity.cookie);
+  const db = database();
+  if (request.headers.get('x-hb-checkout-preview') === '1') {
+    const cart = await getCheckoutCart(db, identity.hash, await buyerIdForCart());
+    return json(await withDeliveryOffer(db, cart), 200, identity.cookie);
+  }
+  return json(await getCart(db, identity.hash, await buyerIdForCart()), 200, identity.cookie);
 }
 
 export async function POST(request: Request): Promise<Response> {
   if (!isTrustedMutationRequest(request))
     return rejectedOrigin(request);
+  if (['items', 'split'].some(key => new URL(request.url).searchParams.has(key)))
+    return json({ error: 'Open your cart to make changes.' }, 400);
   if (new URL(request.url).searchParams.has('buyNow'))
     return json({ error: 'Open the product to change a Buy now order.' }, 400);
   const identity = await cartIdentity(request);
@@ -186,6 +207,8 @@ export async function POST(request: Request): Promise<Response> {
 export async function PATCH(request: Request): Promise<Response> {
   if (!isTrustedMutationRequest(request))
     return rejectedOrigin(request);
+  if (['items', 'split'].some(key => new URL(request.url).searchParams.has(key)))
+    return json({ error: 'Open your cart to make changes.' }, 400);
   if (new URL(request.url).searchParams.has('buyNow'))
     return json({ error: 'Open the product to change a Buy now order.' }, 400);
   const identity = await cartIdentity(request);
@@ -227,6 +250,8 @@ export async function PATCH(request: Request): Promise<Response> {
 export async function DELETE(request: Request): Promise<Response> {
   if (!isTrustedMutationRequest(request))
     return rejectedOrigin(request);
+  if (['items', 'split'].some(key => new URL(request.url).searchParams.has(key)))
+    return json({ error: 'Open your cart to make changes.' }, 400);
   if (new URL(request.url).searchParams.has('buyNow'))
     return json({ error: 'Open the product to change a Buy now order.' }, 400);
   const identity = await cartIdentity(request);

@@ -1,5 +1,5 @@
 export const maximumProductGiftOccasions = 4;
-export type GiftOccasion = { id: string; nameEn: string; pending?: boolean };
+export type GiftOccasion = { id: string; nameEn: string; nameNe?: string | null; pending?: boolean };
 
 export const giftOccasionNameKey = (name: string) => name.normalize('NFKC').trim()
   .toLocaleLowerCase('en').replace(/[’']/g, '').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();

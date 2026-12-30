@@ -1,3 +1,4 @@
+import { prepareSeasonChange } from '../../catalog/gift-seasons';
 import { invalidateHomepageNavigation } from '../../catalog/home-navigation';
 import { maximumProductGiftOccasions } from '../../products/gift-occasion-policy';
 import {
@@ -155,6 +156,7 @@ export async function saveTaxonomy(
       expectedImageId?: string | null;
       parentId?: string | null;
       expectedParentId?: string | null;
+      season?: unknown;
     };
     requestId: string;
     now: number;
@@ -165,6 +167,10 @@ export async function saveTaxonomy(
     throw new CatalogManagementConflictError('Form request reference does not match the catalogue action.');
   const authority = options.form
     ? await staffMutationGuard(database, options.actorId, 'catalog.manage', CatalogManagementConflictError) : null;
+  const seasonChange = options.input.season !== undefined;
+  if (seasonChange && (options.kind !== 'occasion' || authority?.role !== 'super_admin' ||
+      (options.id && options.expectedUpdatedAt === undefined)))
+    throw new CatalogManagementConflictError('Only Super Admin can change seasons on the current gift occasion.');
   const catalogDigest = options.form ? await digestFormRequest({ kind: options.kind,
     id: options.id, ...(options.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: options.expectedUpdatedAt }), input: options.input, versionId: options.form.versionId,
     answers: options.form.answers }) : null;
@@ -201,6 +207,11 @@ export async function saveTaxonomy(
       throw new CatalogManagementConflictError(`${label} image reference is invalid.`);
   }
   const id = options.id ?? crypto.randomUUID();
+  const season = seasonChange
+    ? await prepareSeasonChange(database, id, options.input.season).catch(error => {
+        if (error instanceof RangeError) throw new CatalogManagementConflictError(error.message);
+        throw error;
+      }) : null;
   const existing = options.id
     ? await database
         .prepare(`SELECT id FROM ${table} WHERE id = ?`)
@@ -281,7 +292,7 @@ export async function saveTaxonomy(
               input.nameNe ?? null,
               input.isActive,
               input.sortOrder,
-              options.now,
+              season ? Math.max(options.now, (options.expectedUpdatedAt ?? 0) + 1) : options.now,
               ...(parentChange?[options.input.parentId!]:[]),
               id,
             )
@@ -315,6 +326,7 @@ export async function saveTaxonomy(
                 options.now,
                 options.now,
               ),
+      ...(season ? [season.change] : []),
       ...(basicCategoryChecks ? initialBasicCategoryStatements(database, id, options.actorId,
         options.now, 'Apply the standard product checks when creating this category.') : []),
       ...(imageChange && options.input.imageId !== null ? [database.prepare(`UPDATE ${media} SET ${parent}=? WHERE id=? AND ${parent} IS NULL`)
@@ -325,7 +337,7 @@ export async function saveTaxonomy(
       database
         .prepare(
           `INSERT INTO audit_logs (id, actor_id, action, subject_type, subject_id, reason, previous_json, next_json, request_id, ip_hash, created_at)
-         VALUES (?, ?, ?, ?, ?, 'Staff managed bilingual catalogue taxonomy', ?, ?, ?, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
         )
         .bind(
           crypto.randomUUID(),
@@ -333,8 +345,12 @@ export async function saveTaxonomy(
           `catalog.${options.kind}.${existing ? 'updated' : 'created'}`,
           options.kind,
           id,
-          imageChange && existing ? JSON.stringify({ imageId: previousImageId }) : null,
-          JSON.stringify({...input,...(parentChange?{parentId:options.input.parentId}:{}),
+          season?.reason ?? 'Staff managed bilingual catalogue taxonomy',
+          (imageChange && existing) || season ? JSON.stringify({
+            ...(imageChange && existing ? { imageId: previousImageId } : {}),
+            ...(season ? { season: season.previous } : {}),
+          }) : null,
+          JSON.stringify({...input,...(season ? { season: season.next } : {}),...(parentChange?{parentId:options.input.parentId}:{}),
             ...(basicCategoryChecks ? {basicCategoryChecks: true} : {}),
             ...(options.form?{...(imageChange?{imageId:options.input.imageId}:{}),catalogDigest}:{})}),
           options.requestId,
@@ -344,8 +360,11 @@ export async function saveTaxonomy(
         requestId: options.requestId, versionId: options.form.versionId,
         subjectType: options.kind, subjectId: id, actorId: options.actorId,
         answers: options.form.answers, now: options.now })] : []),
+      ...(season?.guards ?? []),
     ]);
   } catch (error) {
+    if (season && error instanceof Error && /constraint|guard/i.test(error.message))
+      throw new CatalogManagementConflictError('The occasion or gift season changed. Refresh and check the latest details.');
     if (delegated && error instanceof Error && /constraint/i.test(error.message) &&
         (await basicCategoryChecksEnabled(database)) !== basicCategoryChecks)
       throw new CatalogManagementConflictError('The category checks changed. Refresh the catalogue and save this category again.');

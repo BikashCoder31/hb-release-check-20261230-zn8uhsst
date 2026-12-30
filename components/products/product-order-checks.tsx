@@ -39,6 +39,8 @@ function nextStep(check: OrderCheck) {
 
 export function SellerOrderNextStep({checks}:{checks:readonly OrderCheck[]}) {
   if (!checks.length) return null;
+  if (checks.some(item => item.sourceId === 'holiday')) return <p>Holiday Mode is on. <Link href="/seller/profile#holiday-heading" className="font-semibold underline">Manage your break</Link></p>;
+  if (checks.some(item => item.sourceId === 'ordersPaused')) return <p>Hastabazaar has paused new orders across all shops. You can still finish earlier orders.</p>;
   const terms = checks.find(item=>item.sourceId==='terms');
   const documents = checks.find(item=>item.sourceId==='identity' && item.nextActor==='Seller');
   const staff = checks.some(item=>['live:actual_invoice_scope','live:external_clearance','live-clearance','activation'].includes(item.sourceId));

@@ -223,6 +223,23 @@ export function inspectLocalFeatureSchema(sqlite) {
   return { ready: missing.length === 0, missing };
 }
 
+export function describeReadinessStop(readiness) {
+  const parts = [
+    `${readiness.readyForms}/${readiness.requiredForms} forms ready.`,
+    `Missing forms: ${readiness.missingForms.length}. Invalid forms: ${readiness.invalidForms.length}.`,
+  ];
+  const schema = readiness.fixedSchema;
+  if (schema && !schema.ready && readiness.blockedFixedForms.length) {
+    parts.push(
+      `${readiness.blockedFixedForms.length} built-in forms share a failed database check.`,
+      `Missing database objects: ${schema.missing.length}. Different definitions: ${schema.changed.length}.`,
+      'Review database changes on an isolated copy. Do not replace the saved forms.',
+    );
+  }
+  parts.push(...readiness.errors);
+  return parts.join(' ');
+}
+
 export async function checkLocalData(projectRoot, environment) {
   const { assertDisposableStagingContext, readAndVerifyStagingMarker, resolveDisposableStagingPaths } = await import('./staging/guards.mjs');
   assertDisposableStagingContext(environment);
@@ -243,7 +260,7 @@ export async function checkLocalData(projectRoot, environment) {
       if (!features.ready) throw new Error(`Approved feature storage is incomplete: ${features.missing.join(', ')}. Review the required local upgrades separately.`);
       const readiness = inspectFormPreviewReadiness(sqlite, environment);
       if (!readiness.ready) {
-        throw new Error(`Local forms/sign-in data is incomplete: ${readiness.readyForms}/${readiness.requiredForms} forms ready. ${readiness.errors.join(' ')}`);
+        throw new Error(describeReadinessStop(readiness));
       }
       const hasSecurityRecords=Boolean(sqlite.prepare("SELECT 1 FROM marketplace_settings WHERE substr(`key`,1,13)='auth-private:' LIMIT 1").get());
       return { databasePath, readiness, hasSecurityRecords };

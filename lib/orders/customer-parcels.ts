@@ -1,3 +1,5 @@
+import { mayHaveDeliveredItems } from '@/lib/reviews/eligibility';
+import { showControl } from '@/lib/control-centre/access';
 import { companyDetails } from '../content/company-details';
 import { safeCourierUrl } from '../delivery/validation';
 import { readDeliveryFailureReason, deliveryFailureSchemaAvailable } from '../shipping/delivery-failure';
@@ -23,6 +25,7 @@ export type CustomerOrderParcel = {
   sellerName: string;
   status: string;
   companyHandled?: boolean;
+  combinedShipping?: true;
   items: CustomerParcelItem[];
   courierName: string | null;
   trackingReference: string | null;
@@ -41,13 +44,14 @@ type OrderSource = {
 };
 type ItemSource = Omit<CustomerParcelItem, 'reviewable'> & { orderId: string; sellerId: string; sellerName: string; reviewable: number; companyHandled: number; preparingAt: number | null; packedAt: number | null; dispatchedAt: number | null; deliveredAt: number | null };
 type ParcelSource = {
+  combinedShipping: number;
   orderId: string; sellerId: string; status: string; codPaisa: number; collectedPaisa: number | null; dispatchedAt: number | null; deliveredAt: number | null;
   courierName: string | null; trackingReference: string | null; trackingUrl: string | null; failureReason: string | null;
 };
 
 const handed = new Set(['dispatched', 'picked_up', 'in_transit', 'out_for_delivery', 'delivery_failed', 'return_to_origin', 'returning', 'returned', 'delivered']);
 
-function displayStatus(items: readonly ItemSource[], booked: ParcelSource | undefined, order: OrderSource) {
+export function displayStatus(items: readonly Pick<ItemSource, 'status'>[], booked: Pick<ParcelSource, 'status'> | undefined, order: Pick<OrderSource, 'status'>) {
   if (order.status === 'cancelled' || items.every(item => item.status === 'cancelled')) return 'cancelled';
   if (booked && handed.has(booked.status)) return booked.status;
   const active = items.filter(item => item.status !== 'cancelled');
@@ -72,6 +76,7 @@ export async function readCustomerOrderParcels(db: D1Database, orderIds: readonl
   const ids = [...new Set(orderIds)];
   const result = new Map<string, CustomerOrderParcel[]>();
   if (!ids.length) return result;
+  const canReview = options.withItems !== false && await showControl(db,'reviews');
   const [hasFailureReason, hasNcmProgress] = await Promise.all([
     deliveryFailureSchemaAvailable(db), options.withNcmProgress && ncmSchemaAvailable(db),
   ]);
@@ -107,6 +112,7 @@ export async function readCustomerOrderParcels(db: D1Database, orderIds: readonl
         ${options.withCash === false ? 'NULL' : 'p.collected_paisa'} AS collectedPaisa,p.delivered_at AS deliveredAt,
         (SELECT MIN(e.created_at) FROM parcel_operation_events e
           WHERE e.order_id=j.order_id AND e.shipping_job_id=j.id AND e.action='dispatch') AS dispatchedAt,
+        EXISTS(SELECT 1 FROM parcel_operation_events e WHERE e.order_id=j.order_id AND e.action='combined_book') AS combinedShipping,
         CASE WHEN p.method='courier' AND p.rider_user_id IS NULL THEN p.courier_name END AS courierName,
         CASE WHEN p.method='courier' AND p.rider_user_id IS NULL THEN j.tracking_code END AS trackingReference,
         CASE WHEN p.method='courier' AND p.rider_user_id IS NULL THEN p.tracking_url END AS trackingUrl,
@@ -142,9 +148,10 @@ export async function readCustomerOrderParcels(db: D1Database, orderIds: readonl
         return { sellerId, sellerName: items[0].sellerName, status,
           companyHandled: status !== 'cancelled' && items.every(item => item.status === 'cancelled' || Boolean(item.companyHandled)),
           items: options.withItems === false ? [] : items.map(item => ({ id: item.id, productId: item.productId, name: item.name, quantity: item.quantity,
-            status: item.status, mediaId: media.get(item.id) ?? null, reviewable: order.status === 'delivered' && Boolean(item.reviewable) })),
+            status: item.status, mediaId: media.get(item.id) ?? null, reviewable: canReview && mayHaveDeliveredItems(order.status) && Boolean(item.reviewable) })),
+          ...(Number(shipping?.combinedShipping)===1?{combinedShipping:true as const}:{}),
           courierName: tracking?.courierName ?? null, trackingReference: tracking?.trackingReference ?? null, trackingUrl: link(tracking?.trackingUrl),
-          failureReason: readDeliveryFailureReason(shipping?.failureReason) ?? null,
+          failureReason: status === 'delivery_failed' ? readDeliveryFailureReason(shipping?.failureReason) ?? null : null,
           collectedPaisa: includeCash ? shipping?.collectedPaisa ?? null : null,
           codPaisa: includeCash ? shipping?.codPaisa ?? due.get(sellerId) ?? null : null,
           estimatedMinDays: order.estimatedMinDays, estimatedMaxDays: order.estimatedMaxDays, stageTimes };

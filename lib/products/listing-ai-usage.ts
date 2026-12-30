@@ -1,3 +1,4 @@
+import { checkoutCurrentPolicyGuards } from '../checkout/commit-policy-guards';
 import { nepalDayIso } from '../dates/nepal-calendar';
 import { getEffectiveBusinessSetting } from '../db/repositories/business-settings';
 import { digestFormRequest } from '../forms/client-submission';
@@ -21,7 +22,10 @@ async function limits(db: D1Database, now: number) {
     getEffectiveBusinessSetting(db, 'seller_listing_ai_daily_shop_limit', now),
     getEffectiveBusinessSetting(db, 'seller_listing_ai_daily_limit', now),
   ]);
-  return { shopLimit: shop.value, totalLimit: total.value };
+  return {
+    shopLimit: shop.value, totalLimit: total.value,
+    versions: [[shop.key, shop.versionId], [total.key, total.versionId]] as const,
+  };
 }
 
 export async function listingAiUsage(db: D1Database, now = Date.now()) {
@@ -32,7 +36,8 @@ export async function listingAiUsage(db: D1Database, now = Date.now()) {
       .bind(keys.requests, keys.errors).all<{ counter: string; n: number }>(),
   ]);
   const count = (key: string) => Number(counts.results.find(row => row.counter === key)?.n ?? 0);
-  return { ...dailyLimits, requests: count(keys.requests), errors: count(keys.errors) };
+  return { shopLimit: dailyLimits.shopLimit, totalLimit: dailyLimits.totalLimit,
+    requests: count(keys.requests), errors: count(keys.errors) };
 }
 
 const insert = 'INSERT INTO request_rate_limits (`key`,request_count,window_started_at,expires_at) VALUES (?,1,?,?)';
@@ -63,6 +68,7 @@ export async function reserveListingAi(db: D1Database, sellerId: string, request
       ...offerGuard(db, `EXISTS(SELECT 1 FROM request_rate_limits WHERE \`key\`=? AND request_count<=?)
         AND EXISTS(SELECT 1 FROM request_rate_limits WHERE \`key\`=? AND request_count<=?)`,
       [keys.requests, daily.totalLimit, shop, daily.shopLimit]),
+      ...checkoutCurrentPolicyGuards(db, daily.versions, { settingVersionId: null, effectiveFrom: null, versions: [] }),
       ...accessGuards,
     ]);
   } catch (error) {

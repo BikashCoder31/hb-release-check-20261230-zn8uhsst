@@ -19,6 +19,7 @@ import {
 } from '@/lib/forms/client-submission';
 import { FORM_REGISTRY } from '@/lib/forms/registry';
 import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
+import { bookingBatch } from '@/lib/delivery/booking-choice';
 import { packedWeightLabel } from '@/lib/shipping/packed-weight';
 import { dispatchChip, dispatchMoney } from './dispatch-parcel-list';
 
@@ -150,6 +151,7 @@ async function prepare(
   actorId: string,
   partnerId: string,
   parcel: DispatchParcel,
+  group: DispatchParcel[],
   destinationBranch?: string,
   signal?: AbortSignal,
 ): Promise<ReviewEntry> {
@@ -158,6 +160,7 @@ async function prepare(
       actorId,
       {
         ...payloadFor('prepare', parcel, partnerId),
+        ...bookingBatch(group),
         ...(destinationBranch ? { destinationBranch } : {}),
       },
       signal,
@@ -358,6 +361,7 @@ export function NcmDispatchReview({
   const [targets] = useState(() =>
     parcels.filter(({ key }) => !blocked.has(key)),
   );
+  const [group] = useState(parcels);
   const running = useRef(false);
   const catalog = usePublishedFormConfig(formId, { actorId });
   const { partnerId, usedToday, limit } = settings;
@@ -385,6 +389,7 @@ export function NcmDispatchReview({
           actorId,
           partnerId,
           parcel,
+          group,
           undefined,
           controller.signal,
         );
@@ -394,7 +399,7 @@ export function NcmDispatchReview({
     }
     void load();
     return () => controller.abort();
-  }, [actorId, partnerId, targets]);
+  }, [actorId, partnerId, targets, group]);
 
   async function changeDestination(
     parcel: DispatchParcel,
@@ -411,7 +416,7 @@ export function NcmDispatchReview({
       ...current,
       [parcel.key]: { draft: waiting, loading: true },
     }));
-    const entry = await prepare(actorId, partnerId, parcel, destinationBranch);
+    const entry = await prepare(actorId, partnerId, parcel, group, destinationBranch);
     setEntries((current) => ({
       ...current,
       [parcel.key]: { ...entry, draft: entry.draft ?? waiting },
@@ -488,6 +493,7 @@ export function NcmDispatchReview({
         // have a new ID even when the reviewed fields match the first attempt.
         const { response, reply } = await request(actorId, {
           ...payloadFor('book', parcel, partnerId),
+          ...bookingBatch(parcels),
           destinationBranch: draft.destinationBranch,
           reviewKey: draft.reviewKey,
           requestId: crypto.randomUUID(),

@@ -9,6 +9,7 @@ import {
   removeTaxonomy,
   saveTaxonomy,
 } from '@/lib/db/repositories/catalog-admin';
+import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
 import { isTrustedMutationRequest } from '@/lib/http/request-security';
 import { isValidatedFormVersionStale, validateSellerFormSubmission } from '@/lib/forms/submission';
 import { FormRuntimeError } from '@/lib/forms/runtime';
@@ -24,7 +25,8 @@ async function manageCatalogue(request: Request, remove: boolean): Promise<Respo
       { status: 403 },
     );
   try {
-    const staff = await requireStaffApi('catalog.manage');
+    const intendedActorId = request.headers.get(ACTOR_INTENT_HEADER);
+    const staff = await requireStaffApi('catalog.manage', intendedActorId ? { intendedActorId } : undefined);
     if (remove && staff.role !== 'super_admin')
       return Response.json({ error: 'Only Super Admin can remove a catalogue entry.' }, { status: 403 });
     const body = (await readBoundedJsonObject(request)) as Record<
@@ -45,6 +47,11 @@ async function manageCatalogue(request: Request, remove: boolean): Promise<Respo
     if (expectedUpdatedAt !== undefined && (typeof expectedUpdatedAt !== 'number' || !Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0)) {
       return Response.json({ error: 'Refresh the entry before saving.' }, { status: 400 });
     }
+    const hasSeason = Object.hasOwn(body, 'season');
+    if (hasSeason && (staff.role !== 'super_admin' || intendedActorId !== staff.id))
+      return Response.json({ error: 'Only the signed-in Super Admin can change gift seasons.' }, { status: 403 });
+    if (hasSeason && (body.kind !== 'occasion' || remove || (body.id && expectedUpdatedAt === undefined)))
+      return Response.json({ error: 'Open the current gift occasion before setting dates.' }, { status: 400 });
     const hasImage = Object.prototype.hasOwnProperty.call(body, 'imageId');
     const hasParent=Object.hasOwn(body,'parentId');
     if(hasParent&&(body.kind!=='category'||!(body.parentId===null||typeof body.parentId==='string')||!(body.expectedParentId===null||typeof body.expectedParentId==='string')))return Response.json({error:'Select a category parent and its exact previous parent.'},{status:400});
@@ -77,6 +84,7 @@ async function manageCatalogue(request: Request, remove: boolean): Promise<Respo
           ...(Object.hasOwn(body, 'nameNe') ? { nameNe: typeof body.nameNe === 'string' ? body.nameNe : '' } : {}),
           isActive: Boolean(body.isActive),
           sortOrder: Number(body.sortOrder),
+          ...(hasSeason ? { season: body.season } : {}),
           ...(hasParent?{parentId:body.parentId as string|null,expectedParentId:body.expectedParentId as string|null}:{}),
           ...(hasImage ? { imageId: body.imageId as string | null, expectedImageId: body.expectedImageId as string | null } : {}),
         },

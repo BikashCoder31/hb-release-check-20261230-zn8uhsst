@@ -1,4 +1,5 @@
-import { getCart, getCartId, type CartView } from '../db/repositories/cart';
+import { getCheckoutCart } from '../cart/selection';
+import { getCartId, type CartView } from '../db/repositories/cart';
 import { quotePromo } from '../db/repositories/promo-codes';
 import {
   IncentiveError,
@@ -103,6 +104,8 @@ export async function quoteCheckoutPromo(
   code: string,
   now: number,
   expectedAuthSubject?: string,
+  selection?: string,
+  split?: string,
 ): Promise<CheckoutPromoQuote> {
   const actor = await db
     .prepare(
@@ -117,7 +120,7 @@ export async function quoteCheckoutPromo(
   )
     throw new IncentiveError('unauthorized');
   const cartId = await getCartId(db, tokenHash);
-  const cart = await getCart(db, tokenHash);
+  const cart = await getCheckoutCart(db, tokenHash, split ? userId : undefined, selection, split);
   if (
     !cartId ||
     !cart.items.length ||

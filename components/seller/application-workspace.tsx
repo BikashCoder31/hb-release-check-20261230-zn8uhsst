@@ -1,5 +1,5 @@
 import { loadSellerDashboardTerms } from '@/lib/sellers/dashboard-terms';
-import {getSellerReadiness} from '@/lib/sellers/readiness';
+import {getStudioReadiness} from '@/lib/sellers/studio-readiness';
 import {SellerReadinessSummary} from './readiness-summary';
 import {SellerOnboardingChecklist} from './onboarding-checklist';
 import {getSellerOnboardingChecklist} from '@/lib/sellers/onboarding-checklist';
@@ -68,7 +68,7 @@ export async function SellerApplicationWorkspace({ searchParams, embedded = fals
       .bind(profile.sellerId, customer.userId).first());
   const showOverview = section === 'home' || section === 'all';
   const [readiness, currentWork] = showOverview || embedded ? await Promise.all([
-    getSellerReadiness(database, profile.sellerId).catch(() => null),
+    getStudioReadiness(database, profile.sellerId).catch(() => null),
     readSellerWorkspaceTasks(database, customer.userId, { limit: 8 }).catch(() => null),
   ]) : [null, null];
   const onboarding = showOverview || embedded ? await getSellerOnboardingChecklist(database, {
@@ -169,7 +169,11 @@ export async function SellerApplicationWorkspace({ searchParams, embedded = fals
       {reviewTerms ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={termsLink}>Review agreement</Link></p>
         : sellerStep?.action?.href && approval ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={sellerStep.action.href.startsWith('#') ? '/seller' + sellerStep.action.href : sellerStep.action.href}>{sellerStep.action.label}</Link></p>
         : !approval ? <p><strong>{responsible === 'Maker' ? 'Your next step' : 'Hastabazaar’s next step'}</strong> · {nextAction}</p> : null}
-      {approval ? <p>{readiness?.newOrders ? 'Your shop can take orders for available products.' : !readiness ? 'We could not check your shop. Refresh to try again.' : 'Your application is approved. Customers can order once the shop checks are done and a product has stock.'} <Link className="underline" href="/seller">See your steps</Link></p> : null}
+      {approval ? <p>{!readiness ? 'We could not check your shop. Refresh to try again.'
+        : readiness.newOrders ? 'Your shop can take orders for available products.'
+        : readiness.checks.find(item => item.id === 'holiday' || item.id === 'ordersPaused')?.detail ??
+          'Your application is approved. Customers can order once the shop checks are done and a product has stock.'}
+        {' '}<Link className="underline" href="/seller">See your steps</Link></p> : null}
       {waiting ? <p><strong>With Hastabazaar</strong> · <Link className="underline" href={waiting.href}>{waiting.title}</Link>{waiting.nextUpdateAt !== null && waiting.nextUpdateAt < Number(clock?.now) && ' · Our review is late. You do not need to send it again.'}</p> : null}
       {profile.participationRoute === 'managed_maker' ? <details className="border-t">
         <summary className="cursor-pointer content-center font-semibold text-[#A8232E]">What you need to take orders and receive payouts</summary>

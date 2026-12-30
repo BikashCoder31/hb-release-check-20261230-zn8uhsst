@@ -8,6 +8,7 @@ import { PayoutHoldButton } from '@/components/admin/payout-hold-button';
 import { PayoutRequestActions } from '@/components/admin/payout-request-actions';
 import { PayoutWorkspace } from '@/components/admin/payout-workspace';
 import { readPayoutRequestFinanceScope } from '@/lib/admin/finance-work-items';
+import { pendingDecisionBlock } from '@/lib/admin/pending-decision';
 import { safeAdminReturnTo, withAdminReturnTo } from '@/lib/admin/return-context';
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
@@ -167,12 +168,15 @@ export default async function PayoutsPage({ searchParams }: { searchParams?: Pro
     const canApprove = can(staff, 'payout.approve');
     const canProcess = can(staff, 'payout.mark_paid');
     const approvalStage = ['prepared', 'scheduled'].includes(payout.status);
-    const approving = approvalStage && canApprove && !bank?.pendingChange;
+    const decisionBlock = approvalStage && canApprove
+      ? pendingDecisionBlock(database, staff.id, payout.preparedBy) : null;
+    const approving = approvalStage && canApprove && !bank?.pendingChange && !decisionBlock;
     const historyHref = '/admin/payouts/' + encodeURIComponent(payout.id);
     const transferHref = withAdminReturnTo('/admin/payments/payouts?model=registered&payout=' + encodeURIComponent(payout.id), boardHref);
     let actions: ReactNode;
     if (approvalStage && canApprove) {
       actions = <>
+        {decisionBlock ? <p>{decisionBlock}</p> : null}
         {approving ? <ApprovePreparedPayoutButton payoutId={payout.id} status={payout.status} isPreparer={payout.preparedBy === staff.id}
           canApprove={canApprove} canProcess={canProcess} amount={payoutAmount(payout.amountPaisa)} /> : null}
         <PayoutHoldButton bankChange={bank?.pendingChange} />

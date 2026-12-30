@@ -3,7 +3,7 @@ import { ncmApiConfiguration } from '../shipping/nepal-can-move';
 import { packedWeightSchemaAvailable } from '../shipping/packed-weight-storage';
 import { commandReceipt } from '../workflows/contracts';
 import { activeNcmConnection, NcmSettingsError, ncmTransactionGuard } from './ncm-settings';
-import { ncmWeightTariff } from './ncm-weight-price';
+import { readNcmWeights } from './ncm-weight-control';
 
 export type AutomaticPickupView = {
   enabled: boolean;
@@ -56,9 +56,10 @@ async function connection(db: D1Database, runtime: unknown, partnerId: string) {
     : !config?.origin.startsWith('http://')))
     throw new NcmSettingsError('Automatic pickup is unavailable on this test site. Staff can check parcels in Dispatch.');
   if (!config) throw new NcmSettingsError('Ask site support to check the Nepal Can Move connection.');
-  let tariff;
-  try { tariff = ncmWeightTariff(runtime); } catch { /* Explain missing and invalid rates together. */ }
-  if (!tariff || !await packedWeightSchemaAvailable(db))
+  let pricing;
+  try { pricing = await readNcmWeights(db, runtime); } catch { /* Explain missing and invalid rates together. */ }
+  if (pricing?.paused) throw new NcmSettingsError('NCM prices are paused. Ask a Super Admin to check weight charges in the Control Centre.');
+  if (!pricing?.tariff || !await packedWeightSchemaAvailable(db))
     throw new NcmSettingsError('Ask site support to check the weight and delivery price settings.');
   const {results} = await db.prepare(`SELECT id,revision FROM delivery_partners WHERE ${activePartner} LIMIT 2`)
     .all<{id:string;revision:number}>();
@@ -72,12 +73,13 @@ async function connection(db: D1Database, runtime: unknown, partnerId: string) {
   if (!active.settings.branches.length)
     throw new NcmSettingsError('Refresh the Nepal Can Move branch list below.');
   return { fingerprint: active.settings.fingerprint, partnerRevision: Number(results[0].revision),
-    settingsRevision: active.settings.revision };
+    settingsRevision: active.settings.revision, weightGuards: pricing.guards };
 }
 type Connection = Awaited<ReturnType<typeof connection>>;
 
 function guardConnection(db: D1Database, partnerId: string, current: Connection) {
   return [
+    ...current.weightGuards(),
     db.prepare('UPDATE delivery_partners SET revision=revision WHERE id=?').bind(partnerId),
     ...ncmTransactionGuard(db, `(SELECT COUNT(*) FROM delivery_partners WHERE ${activePartner})=1
       AND EXISTS(SELECT 1 FROM delivery_partners p JOIN ncm_partner_settings n ON n.partner_id=p.id

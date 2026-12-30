@@ -46,10 +46,10 @@ async function checkout(t: TestContext) {
   await transitionSellerFulfillment(db, {
     ...seller, action: 'start_packing', requestId: 'fictional-pack', now: Date.now(), note: 'Packing the first shop parcel.',
   });
-  const ready = (pickupPolicyRevision?: string, packedParcelWeightGrams = 1501) =>
+  const ready = (pickupPolicyRevision?: string, packedParcelWeightGrams = 1501, automaticPickup = false) =>
     transitionSellerFulfillment(db, {
       ...seller, action: 'ready_for_pickup', requestId: readyId, now: Date.now(), note: 'Packed and weighed.',
-      pickupPolicyRevision, packedParcelWeightGrams,
+      pickupPolicyRevision, packedParcelWeightGrams, automaticPickup,
     });
 
   // The existing fixture intercepts every GET. Intercept POSTs here too, including failed attempts.
@@ -221,4 +221,31 @@ void test('switching off during order creation keeps the tracking number and sto
   assert.equal(saved?.ncm_order_id, '801');
   assert.equal(saved.state, 'booked');
   assert.equal(JSON.parse(String(saved.response_json)).pickup, 'review');
+});
+
+for (const via of ['inline','scheduled'] as const) void test('a stored parcel is absent from '+via+' pickup until Super Admin releases it', async t => {
+  const f = await checkout(t);
+  const { saveControl } = await import('../lib/control-centre/management');
+  const { changeCustody, custodyWorkspace } = await import('../lib/orders/parcel-custody');
+  const { prepareSellerParcels } = await import('../lib/operations/parcels');
+  const revision = via === 'inline' ? await f.setEnabled(true) : undefined;
+  const attempt = () => revision ? f.send(revision) :
+    bookReadyNcmParcels(f.db,{...f.env,NCM_AUTO_BOOK_STAFF_ID:'reviewer'});
+  await f.ready(revision,1501,via==='scheduled');
+  await prepareSellerParcels(f.db, {orderId:f.seller.orderId,actorId:'reviewer',requestId:'prepare-stored',now:Date.now()});
+  await saveControl(f.db,'reviewer',{key:'warehouseCustody',rule:{mode:'selected',shops:[sellerId],checks:[]},
+    reason:'Store this shop’s parcels.',revision:null,currentStart:null,starts:null});
+  const save=(body:Record<string,unknown>)=>changeCustody(f.db,'reviewer',{...body,confirmed:true,requestId:crypto.randomUUID()});
+  await save({action:'location',placeId:null,expected:null,site:'Pickup room',bin:'A1',enabled:true});
+  const work=await custodyWorkspace(f.db,'reviewer');
+  const [row]=work.ready;
+  assert.ok(row);
+  const received=await save({action:'receive',jobId:row.jobId,placeId:work.bins[0].id,
+    expected:row.revision,receipt:null,reference:'IN-100'});
+  await attempt();
+  f.ensureManual();
+  await save({action:'release',jobId:row.jobId,expected:received.id,receipt:received.id,reference:'OUT-100'});
+  await attempt();
+  assert.equal(f.bookings.length,1);
+  assert.equal(f.tickets.length,1);
 });

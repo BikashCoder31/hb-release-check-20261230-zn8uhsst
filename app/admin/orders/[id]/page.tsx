@@ -1,3 +1,5 @@
+import {packingHelp} from '@/lib/orders/packing-help';
+import {PackingHelp} from '@/components/commerce/packing-help';
 import { logDatabaseFailure } from '@/lib/db/safe-error';
 import { orderStory, orderAnswerLinks } from '@/lib/admin/order-story';
 import { AdminPageTitle } from '@/components/admin/page-help';
@@ -41,6 +43,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronLeft, Clock3, Phone } from 'lucide-react';
 
+import { customProductionStatus } from '@/lib/orders/custom-production-status';
+import { OrderAdjustment } from '@/components/commerce/order-adjustment';
+import { externalAdjustmentCourier, readOrderAdjustments } from '@/lib/orders/order-adjustment';
+import { PackingChange } from '@/components/commerce/packing-change';
+import { readPackingChanges } from '@/lib/orders/packing-change';
 import { AdminOrderFulfillmentActions } from '@/components/admin/order-fulfillment-actions';
 import { packedWeightSchemaAvailable, readPackedParcelPrefill } from '@/lib/shipping/packed-weight-storage';
 import { listCompanyPreparationGroups } from '@/lib/db/repositories/fulfillment';
@@ -251,6 +258,15 @@ export default async function AdminOrderPage({
     order.items.map((item) => [item.sellerId, item.sellerName]),
   );
   const sellerNames = [...sellerById.values()];
+  const help=await Promise.all([...sellerById.keys()].map(sellerId=>packingHelp(db,{role:'staff',id:staff.id,authSubject:staff.authSubject},id,sellerId).catch(()=>null)));
+  const customWork = isSuperAdmin
+    ? await customProductionStatus(db, id).catch(error => {
+        logDatabaseFailure('custom work status', error);
+        return undefined;
+      })
+    : null;
+  const adjustments = isSuperAdmin ? await readOrderAdjustments(db,order.orderNumber,{role:'staff',id:staff.id,authSubject:staff.authSubject},externalAdjustmentCourier(env)).catch(()=>null) : null;
+  const packingChanges = isSuperAdmin ? await readPackingChanges(db,order.orderNumber,{role:'staff',id:staff.id,authSubject:staff.authSubject}) : null;
   const itemCount = order.items.reduce(
     (count, item) => count + item.quantity,
     0,
@@ -286,8 +302,9 @@ export default async function AdminOrderPage({
       (parcel) =>
         !['delivered', 'returned', 'cancelled'].includes(parcel.status),
     );
+  const combined = visibleParcels.find((parcel) => parcel.combinedShipping)?.combinedShipping;
   const canChangeCourier =
-    !codPending && (legacyCourier || activeParcel || canSetUp);
+    !combined && !codPending && (legacyCourier || activeParcel || canSetUp);
   const canCancel =
     (!parcels.length &&
       ['confirmed', 'packing', 'ready_for_pickup'].includes(order.status)) ||
@@ -354,6 +371,15 @@ export default async function AdminOrderPage({
         detail: 'Packing can start after payment has cleared.',
         label: 'View payment',
         href: '#money',
+      };
+    if (combined && activeParcel)
+      return {
+        title: 'Update both parcels together',
+        detail: combined === 'approved'
+          ? 'One pickup is approved. Super Admin can record the handover or cancel the plan before pickup.'
+          : 'Both parcels share one tracking number. Super Admin can record delivery or a return.',
+        label: isSuperAdmin ? 'Open combined shipping' : 'View both parcels',
+        href: isSuperAdmin ? '/admin/orders/combined-shipping#order-' + encodeURIComponent(id) : '#courier',
       };
     if (
       visibleParcels.some((parcel) =>
@@ -573,7 +599,7 @@ export default async function AdminOrderPage({
                   </a>
                 </li>
               ) : null}
-              {canCancel ? (
+              {canCancel && !combined ? (
                 <li className="border-t">
                   <a
                     className={menuAction + ' text-[#A8232E]'}
@@ -648,6 +674,29 @@ export default async function AdminOrderPage({
             )}
           </div>
         </section>
+
+        {customWork === undefined ? (
+          <output>We could not check custom work. Reload this order to try again.</output>
+        ) : customWork ? (
+          <section aria-label="Custom work" className="space-y-2 rounded-xl border p-4">
+            <h2 className="font-semibold">Custom work</h2>
+            {customWork.waiting && customWork.deadline ? (
+              <p>Waiting for the shop to start on {customWork.waiting} {customWork.waiting === 1 ? 'item' : 'items'}. The next reply is due by {formatOrderTime(customWork.deadline)} Nepal time.</p>
+            ) : null}
+            {customWork.started ? (
+              <p>The shop must finish and check {customWork.started} {customWork.started === 1 ? 'item' : 'items'} before packing.</p>
+            ) : null}
+            <Link className="inline-block underline" href="/admin/control-centre?view=setup">Check custom work settings</Link>
+          </section>
+        ) : null}
+        {help.map(current=>current?<PackingHelp key={current.view.revision} orderId={id} actorId={staff.id} shop={sellerById.get(current.view.sellerId)} view={current.view}/>:null)}
+        {adjustments?.map(view => <OrderAdjustment key={view.sellerId} audience="staff" actorId={staff.id} orderNumber={order.orderNumber} view={view}/>)}
+        {packingChanges?.size ? <div id="packing-requests" className="scroll-mt-24 space-y-3">
+          {Array.from(packingChanges, ([sellerId,view]) => <div key={sellerId} className="space-y-1">
+            <h2 className="font-semibold">{sellerById.get(sellerId)}</h2>
+            <PackingChange audience="staff" actorId={staff.id} orderNumber={order.orderNumber} view={view}/>
+          </div>)}
+        </div> : null}
 
         <OrderProgress
           order={order}

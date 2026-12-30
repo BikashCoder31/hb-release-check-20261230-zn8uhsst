@@ -87,7 +87,9 @@ function fixture() {
     CREATE TABLE orders(id TEXT PRIMARY KEY,order_number TEXT,payment_mode TEXT,customer_id TEXT,receipt_token_hash TEXT,status TEXT,customer_email TEXT,recipient_email TEXT);
     CREATE TABLE first_cod_reviews(order_id TEXT PRIMARY KEY,customer_id TEXT,total_paisa INTEGER,status TEXT,
       created_at INTEGER,confirmed_by TEXT,confirmed_at INTEGER,reason TEXT,request_id TEXT);
-    CREATE TABLE order_items(id TEXT PRIMARY KEY,order_id TEXT);
+    CREATE TABLE order_items(id TEXT PRIMARY KEY,order_id TEXT,fulfillment_status TEXT NOT NULL);
+    CREATE TABLE order_fulfillment_holds(order_item_id TEXT NOT NULL REFERENCES order_items(id),
+      source_type TEXT NOT NULL,ended_at INTEGER);
     CREATE TABLE managed_commercial_snapshots(id TEXT PRIMARY KEY,order_item_id TEXT);
     CREATE TABLE shipping_jobs(id TEXT PRIMARY KEY,order_id TEXT,status TEXT);
     CREATE TABLE shipping_parcels(shipping_job_id TEXT,rider_user_id TEXT,version INTEGER,method TEXT,cod_due_paisa INTEGER,collected_paisa INTEGER,operation_request_id TEXT,open_box_required INTEGER NOT NULL DEFAULT 0);
@@ -878,6 +880,33 @@ void test('delivery exact replay requires its actor, order, payload, and cleans 
       digest: 'changed-delivery-domain' } }), DeliveryError);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM operation_transaction_guards').get() as { count: number }).count, 0);
     assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE action='delivery.assigned'").get() as { count: number }).count, 1);
+  } finally { sqlite.close(); }
+});
+
+void test('a packing hold blocks legacy courier assignment before or during the transaction until released', async () => {
+  const { sqlite, db, control } = fixture();
+  try {
+    sqlite.exec(`DELETE FROM shipping_parcels;
+      UPDATE orders SET status='packing' WHERE id='order';
+      INSERT INTO order_items VALUES ('item','order','packing');
+      INSERT INTO shipments VALUES ('order',NULL);`);
+    const assign = () => assignDelivery(db, { orderId: 'order', actorId: 'admin', method: 'courier',
+      courierName: 'Fictional Courier', trackingReference: 'TEST-TRACK', now: 100,
+      requestId: 'held-delivery', form: { requestId: 'held-delivery',
+        versionId: 'staff.delivery-assignment-v1', digest: 'held-delivery-digest',
+        answers: { formId: 'staff.delivery-assignment', version: 1, answers: [] } } });
+    control.beforeBatch = () => sqlite.exec("INSERT INTO order_fulfillment_holds VALUES ('item','packing_change',NULL)");
+    await assert.rejects(assign(), /CHECK constraint failed/);
+    await assert.rejects(assign(), /packing request/);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM delivery_assignments').get()?.n, 0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM form_answer_sets').get()?.n, 0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM audit_logs').get()?.n, 0);
+    assert.equal(sqlite.prepare('SELECT tracking_code FROM shipments').get()?.tracking_code, null);
+
+    sqlite.exec("UPDATE order_fulfillment_holds SET ended_at=99 WHERE order_item_id='item'");
+    await assign();
+    assert.equal(sqlite.prepare('SELECT tracking_code FROM shipments').get()?.tracking_code, 'TEST-TRACK');
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM form_answer_sets').get()?.n, 1);
   } finally { sqlite.close(); }
 });
 

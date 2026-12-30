@@ -56,6 +56,8 @@ async function fixture(
     const props={query:'basket',sort:'price-low',minimumPriceNpr:'12.50',
       categories:Array.from({length:12},(_,i)=>({id:'category-'+i,slug:'craft-'+i,nameEn:'Craft '+i})),
       occasions:Array.from({length:13},(_,i)=>({id:'occasion-'+i,slug:'gift-'+i,nameEn:'Gift '+i})),
+      brands:[{slug:'Hill Clay',nameEn:'Hill Clay (4)'}],
+      sizes:[{slug:'Small',nameEn:'Small (2)'},{slug:'Extra large',nameEn:'Extra large (1)'}],
       selectedCategories:['craft-0'],selectedOccasions:['gift-0'],
       config:{formId:'catalog.filters',version:1,publishedAt:1,fields:[{key:'minimum_price_npr',label:'Minimum price',type:'number',status:'active'}]},
       unavailable:${unavailable}};
@@ -215,6 +217,9 @@ void test('mobile Apply submits selected native GET fields, and Reset clears all
     await h.page.getByLabel(/^Search$/).fill('woven gift');
     await h.page.getByLabel(/^Sort by$/).selectOption('name');
     await h.page.getByLabel(/^Minimum price$/).fill('20.25');
+    await h.page.getByLabel(/^Hill Clay/).check();
+    await h.page.getByLabel(/^Small/).check();
+    await h.page.getByLabel(/^Extra large/).check();
     await h.page.getByLabel(/^Gift 12$/).check();
     await h.page.getByLabel(/^Craft 11$/).check();
     await h.page
@@ -240,6 +245,9 @@ void test('mobile Apply submits selected native GET fields, and Reset clears all
           ['q', 'woven gift'],
           ['sort', 'name'],
           ['custom.minimum_price_npr', '20.25'],
+          ['brand', 'Hill Clay'],
+          ['size', 'Small'],
+          ['size', 'Extra large'],
           ['occasion', 'gift-0'],
           ['occasion', 'gift-12'],
           ['category', 'craft-0'],
@@ -308,9 +316,10 @@ void test('mobile filter keyboard focus stays in the sheet and Escape restores t
 void test('desktop filter Apply keeps all existing query fields and Clear resets the URL', async () => {
   const h = await fixture(1440, 900, false);
   try {
+    await h.page.getByLabel(/^Hill Clay/).check();
     assert.equal(
       await h.page
-        .getByRole('heading', { name: 'Find a gift', exact: true })
+        .getByRole('heading', { name: 'Filters', exact: true })
         .isVisible(),
       true,
     );
@@ -343,6 +352,7 @@ void test('desktop filter Apply keeps all existing query fields and Clear resets
           ['q', 'basket'],
           ['sort', 'price-low'],
           ['custom.minimum_price_npr', '12.50'],
+          ['brand', 'Hill Clay'],
           ['occasion', 'gift-0'],
           ['category', 'craft-0'],
         ],

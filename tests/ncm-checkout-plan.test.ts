@@ -100,9 +100,12 @@ for (const method of ['cod', 'manual_bank', 'fonepay'] as const) {
         return database.prepare(sql);
       }} as D1Database;
       assert.equal(await ncm.canCollectCod(previewDb), true);
-      assert.equal(queries.length, 1);
-      assert.match(queries[0], /LIMIT 2/i);
-      assert.doesNotMatch(queries[0], /branches_json|SELECT \*/i);
+      // The Control Centre pause is checked before the single partner lookup.
+      assert.equal(queries.length, 2);
+      assert.match(queries[0], /FROM marketplace_settings/i);
+      assert.match(queries[1], /FROM delivery_partners/i);
+      assert.match(queries[1], /LIMIT 2/i);
+      for (const query of queries) assert.doesNotMatch(query, /branches_json|SELECT \*/i);
       assert.equal(await ncm.canCollectCod({prepare() { throw new Error('Unavailable'); }} as unknown as D1Database), false);
       const mismatch = ncmRateCheckout({...options, HASTABAZAAR_RUNTIME_ENV:'test', NCM_API_TOKEN:'other-fixture'});
       assert.equal(await mismatch?.canCollectCod(database), false);

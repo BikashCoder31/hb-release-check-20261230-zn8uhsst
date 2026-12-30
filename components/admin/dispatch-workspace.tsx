@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
+import { initialRule, type Rule } from '@/lib/control-centre/features';
+import { bookingBlock } from '@/lib/delivery/booking-choice';
 import {
   dispatchLanes,
   type DispatchLane,
@@ -29,6 +31,7 @@ export function DispatchWorkspace({
   partners,
   ncm,
   canManagePartners,
+  bulkRule = initialRule('bulkBooking'),
   initialLane = 'ready',
 }: {
   parcels: DispatchParcel[];
@@ -37,6 +40,7 @@ export function DispatchWorkspace({
   partners: readonly DispatchPartner[] | null;
   ncm?: NcmDispatchSettings | null;
   canManagePartners: boolean;
+  bulkRule?: Rule;
   initialLane?: DispatchLane;
 }) {
   const router = useRouter();
@@ -62,6 +66,11 @@ export function DispatchWorkspace({
   const uncertain = new Set(ncmResults.filter(({ status }) => status === 'uncertain').map(({ key }) => key));
   const ncmBlocked = new Set(chosen.filter(({ key, ncmBooking }) =>
     uncertain.has(key) || ncmBooking?.state === 'needs_review' || ncmBooking?.state === 'booking').map(({ key }) => key));
+  const review = chosen.map(parcel => ({
+    parcel,
+    reason: bookingBlock(bulkRule, parcel.sellerId, canManagePartners, chosen.length),
+  }));
+  const blocked = review.some(row => row.reason);
 
   function toggle(key: string) {
     setSelected((previous) => {
@@ -155,7 +164,24 @@ export function DispatchWorkspace({
           ) : null}
         />
         <aside aria-label="Book courier" className="min-w-0 space-y-3.5">
-          {chosen.length || pickup ? (
+          {chosen.length > 1 && (
+            <section className={`${dispatchPanel} space-y-3 p-5 text-sm [overflow-wrap:anywhere]`}>
+              <h2 className="text-lg font-semibold">Check {chosen.length} pickups</h2>
+              <p>Each parcel saves separately. Keep the numbers for booked parcels if a later one fails.</p>
+              <ul className="divide-y">
+                {review.map(({parcel, reason}) => (
+                  <li key={parcel.key} className="py-2">
+                    <strong>{parcel.orderNumber} · {parcel.sellerName}</strong>
+                    <p className={reason || ncmBlocked.has(parcel.key) ? 'text-[#A8232E]' : undefined}>
+                      {reason ?? (ncmBlocked.has(parcel.key) ? 'Check the earlier NCM request.' : 'Ready for courier checks')}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              {blocked && <p role="alert">Untick blocked parcels before booking. You can still book one at a time.</p>}
+            </section>
+          )}
+          {blocked ? null : chosen.length || pickup ? (
             <DispatchBookingForm
               parcels={chosen}
               pickup={pickup}

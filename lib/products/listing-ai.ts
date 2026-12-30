@@ -1,7 +1,9 @@
+import { checkoutCommitClock } from '../checkout/commit-policy-guards';
 import { getEffectiveBusinessSetting } from '../db/repositories/business-settings';
 import { listActiveCategories } from '../db/repositories/products';
 import type { SellerCenterAccess } from '../db/repositories/seller-center-access';
 import { CategoryContractError } from './category-contracts';
+import { olderDraftSql } from './draft-visibility';
 import { closedIntakeFields, intakeCommand, intakeId } from './intake-http';
 import { listingAiConfig, privateListingText, suggestListing } from './listing-ai-provider';
 import { reserveListingAi } from './listing-ai-usage';
@@ -49,7 +51,7 @@ const draftSql = `SELECT d.id,d.revision,d.category_id AS categoryId,v.id AS ver
   FROM product_intake_drafts d
   LEFT JOIN product_intake_workspace_heads h ON h.draft_id=d.id
   LEFT JOIN product_intake_workspace_versions v ON v.id=h.version_id AND v.draft_id=d.id AND v.revision=d.revision
-  WHERE d.id=? AND d.owner_id=? AND d.seller_id=?`;
+  WHERE d.id=? AND d.owner_id=? AND d.seller_id=? AND NOT ${olderDraftSql()}`;
 
 async function currentDraft(db: D1Database, owner: Owner, draft: Draft, expectedSwitch?: string, categoryId?: string) {
   const now = Date.now();
@@ -110,13 +112,14 @@ export async function handleListingAi(db: D1Database, owner: Owner, request: Req
   // Check again in the same batch as the quota reservation. Reading and
   // stripping a large photo may take long enough for the draft or switch to change.
   const now = Date.now();
+  const clock = checkoutCommitClock(db);
   const guards = offerGuard(db, `EXISTS(${ownerSql})
     AND EXISTS(${draftSql} AND d.revision=? AND v.id=?
       AND (d.category_id IS NULL OR EXISTS(SELECT 1 FROM categories c WHERE c.id=d.category_id AND c.is_active=1)))
     AND (SELECT id FROM business_setting_versions WHERE setting_key='seller_listing_ai_enabled'
-      AND status='published' AND effective_from<=? AND (effective_until IS NULL OR effective_until>?)
+      AND status='published' AND effective_from<=${clock} AND (effective_until IS NULL OR effective_until>${clock})
       ORDER BY effective_from DESC,version DESC LIMIT 1)=?`,
-  [...ownerValues(owner, now), draft.draftId, owner.userId, owner.sellerId, draft.revision, draft.versionId, now, now, version]);
+  [...ownerValues(owner, now), draft.draftId, owner.userId, owner.sellerId, draft.revision, draft.versionId, version]);
   const usage = await reserveListingAi(db, owner.sellerId, ctx.requestId, now, guards);
   const suggestions = await suggestListing({ config, notes, cover, categories, signal: request.signal }).catch(() => null);
   if (!suggestions) {

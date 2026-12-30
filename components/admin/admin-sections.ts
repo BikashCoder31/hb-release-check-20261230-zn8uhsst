@@ -28,6 +28,9 @@ const definitions = [
   ] },
   { id: 'orders', label: 'Orders', title: 'Orders & delivery', tabs: [
     { href: '/admin/orders', label: 'All orders', title: 'Find and manage orders' },
+    { href: '/admin/orders/inventory', label: 'Warehouse stock', title: 'Warehouse stock', superAdmin: true },
+    { href: '/admin/orders/combined-shipping', label: 'Send parcels together', title: 'Send parcels together', superAdmin: true },
+    { href: '/admin/orders/custody', label: 'Parcel storage', title: 'Stored parcels', superAdmin: true },
     { href: '/admin/orders/dispatch', label: 'Dispatch', title: 'Book pickups' },
     { href: '/admin/shipping', label: 'Parcel problems', title: 'Track parcels and fix delays' },
     { href: '/admin/delivery-rates', label: 'Delivery rates', title: 'Delivery charges' },
@@ -62,6 +65,7 @@ const definitions = [
     { href: '/admin/products', label: 'Product review', title: 'Review products' },
     { href: '/admin/products/intakes', label: 'Help requests', title: 'Help a seller list a product' },
     { href: '/admin/products/publications', label: 'Publishing', title: 'Ready to publish' },
+    { href: '/admin/products/brands', label: 'Brand names', title: 'Manage brand names', superAdmin: true },
     { href: '/admin/catalog', label: 'Categories & occasions', title: 'Categories and gift occasions' },
     { href: '/admin/homepage', label: 'Homepage', title: 'Homepage and banners' },
   ] },
@@ -96,6 +100,9 @@ const definitions = [
   ] },
   { id: 'settings', label: 'Settings', title: 'Settings', tabs: [
     { href: '/admin/team', label: 'Settings', title: 'Settings and staff access' },
+    { href: '/admin/proof-maintenance', label: 'Protect older documents', title: 'Protect older documents', superAdmin: true },
+    { href: '/admin/control-centre', label: 'Control Centre', title: 'Control Centre', superAdmin: true },
+    { href: '/admin/upgrade-fees', label: 'Upgrade fees', title: 'Registered seller fees', superAdmin: true },
     { href: '/admin/business-settings', label: 'Business', title: 'Business settings' },
     { href: '/admin/legal-policies', label: 'Legal & procedures', title: 'Policies and staff instructions', fallback: '/admin/legal-policies/active', fallbackLabel: 'Staff instructions',
       related: [{ href: '/admin/legal-policies/active', label: 'Active staff procedure' }] },

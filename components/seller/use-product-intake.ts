@@ -29,6 +29,8 @@ async function response<T>(request:Promise<Response>,action?:'save'):Promise<T>{
     (data.code==='product_video_count'||data.code==='product_media_total')&&typeof data.error==='string'&&data.error.trim()){
    throw new ProductIntakeMediaError(data.error);
   }
+  if(action==='save'&&result.status===409&&data.phase==='rejected_before_write'&&data.code==='size_chart_paused')
+   throw new ProductIntakeMediaError(message);
   if(action==='save'&&result.status===409)throw new ProductIntakeConflict(message);
   throw [401,403].includes(result.status)?new ProductIntakeAccessError(message):new Error(message);
  }

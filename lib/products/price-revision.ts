@@ -1,3 +1,4 @@
+import { readControl } from '@/lib/control-centre/access';
 import {commandReceipt,type CommandContext} from '../workflows/contracts';
 import {digestFormRequest} from '../forms/submission';
 import {getProductWorkspace,submitRetainedPriceIntake,type IntakeSnapshot} from './intake-workspace';
@@ -18,6 +19,8 @@ export async function submitProductPriceRevision(db:D1Database,ctx:CommandContex
  let retained:{versionId:string;draftRevision:number};
  if(receipt.replayed)retained=receipt.result as typeof retained;
  else{
+  const prices=await readControl(db,'prices',work.sellerId);
+  if(!prices.enabled)throw new OfferError('Price-only requests are off for this shop. You can still edit the full product.',409);
   const publication=work.publication,head=publication?await publicationHead(db,publication.productId):null;
   if(!publication?.current||!head||!head.currentVersionId||publication.currentVersionId!==head.currentVersionId||head.currentVersionId!==input.baseVersionId||String(head.revision)!==ctx.expectedRevision||String(work.revision)!==input.expectedDraftRevision)throw new OfferError('Compare the current public version and private draft before submitting this price request.');
   if(!work.case||input.expectedCaseId!==work.case.caseId||input.expectedCaseRevision!==String(work.case.revision)||input.replaceVersionId!==work.case.versionId)throw new OfferError('The current review case changed. Compare it before choosing which price proposal to submit.');
@@ -45,7 +48,7 @@ export async function submitProductPriceRevision(db:D1Database,ctx:CommandContex
   snapshot.priceRequest={requestId:ctx.requestId,expectedRevision:ctx.expectedRevision,input:structuredClone(input)};
   const versionId=crypto.randomUUID();retained={versionId,draftRevision:work.revision};
   const owner="EXISTS(SELECT 1 FROM product_intake_drafts d JOIN seller_profiles s ON s.id=d.seller_id JOIN users u ON u.id=d.owner_id WHERE d.id=? AND d.revision=? AND d.owner_id=? AND s.user_id=u.id AND u.status='active' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller')))";
-  try{await db.batch([...offerGuard(db,owner,[input.draftId,work.revision,ctx.actorId]),...publicationHeadGuard(db,publication.productId,head),db.prepare("INSERT INTO product_intake_workspace_versions(id,draft_id,revision,kind,base_public_version_id,snapshot_json,created_by,created_at) VALUES(?,?,?,'review_only',?,?,?,?)").bind(versionId,input.draftId,work.revision,input.baseVersionId,JSON.stringify(snapshot),ctx.actorId,ctx.now),receipt.insert(retained)]);}catch(error){const replay=await commandReceipt(db,preparedCtx,source,input);if(replay.replayed)retained=replay.result as typeof retained;else throw new OfferError(/constraint|guard|conflict/i.test(String(error))?'The price request base changed. Your independent private draft remains intact.':'Retaining the price request is uncertain. Retry this exact request.',/constraint|guard|conflict/i.test(String(error))?409:503);}
+  try{await db.batch([...prices.guards(),...offerGuard(db,owner,[input.draftId,work.revision,ctx.actorId]),...publicationHeadGuard(db,publication.productId,head),db.prepare("INSERT INTO product_intake_workspace_versions(id,draft_id,revision,kind,base_public_version_id,snapshot_json,created_by,created_at) VALUES(?,?,?,'review_only',?,?,?,?)").bind(versionId,input.draftId,work.revision,input.baseVersionId,JSON.stringify(snapshot),ctx.actorId,ctx.now),receipt.insert(retained)]);}catch(error){const replay=await commandReceipt(db,preparedCtx,source,input);if(replay.replayed)retained=replay.result as typeof retained;else throw new OfferError(/constraint|guard|conflict/i.test(String(error))?'The price request base changed. Your independent private draft remains intact.':'Retaining the price request is uncertain. Retry this exact request.',/constraint|guard|conflict/i.test(String(error))?409:503);}
  }
  return submitRetainedPriceIntake(db,{...ctx,expectedRevision:input.expectedDraftRevision},{draftId:input.draftId,versionId:retained.versionId,intent:'review',note:input.note,expectedCaseId:input.expectedCaseId,expectedCaseRevision:input.expectedCaseRevision,replaceVersionId:input.replaceVersionId});
 }

@@ -1,3 +1,5 @@
+import {proofRecoverySetup,type SellerProofBindings} from '@/lib/sellers/proof-storage';
+import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
 import { env } from 'cloudflare:workers';
 import { requireSellerApi, SellerAuthorizationError } from '@/lib/auth/seller';
 import { requireDatabase, requireMediaBucket } from '@/lib/db/d1';
@@ -19,11 +21,12 @@ const json = (data: unknown, status: number) =>
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!isTrustedMutationRequest(request)) return json({ error: 'Request origin was not accepted.' }, 403);
   try {
-    const bindings = env as unknown as { DB?: D1Database; MEDIA?: R2Bucket };
+    const bindings = env as unknown as { DB?: D1Database } & SellerProofBindings;
     const db = requireDatabase(bindings);
-    if (!sellerDispatchPhotoUploadEnabled(db)) return json({ error: 'Dispatch evidence is unavailable.' }, 404);
+    const secure=proofRecoverySetup(bindings).ready;
+    if (!secure&&!sellerDispatchPhotoUploadEnabled(db)) return json({ error: 'Dispatch evidence is unavailable.' }, 404);
     const seller = await requireSellerApi();
-    if (hasActorIntentMismatch(request, seller.userId)) {
+    if ((secure&&request.headers.get(ACTOR_INTENT_HEADER)!==seller.userId)||hasActorIntentMismatch(request, seller.userId)) {
       return json({ error: 'The signed-in seller changed. Reopen this order.' }, 403);
     }
     const { id: orderId } = await context.params;
@@ -43,7 +46,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return json({ error: 'Provide the exact order item, upload reference and one photo.' }, 400);
     }
     const result = await saveSellerDispatchPhoto(db, requireMediaBucket(bindings), seller,
-      { orderId, orderItemId, requestId, now: Date.now() }, file);
+      { orderId, orderItemId, requestId, now: Date.now() }, file,bindings);
     return json(result, result.replayed ? 200 : 201);
   } catch (error) {
     if (error instanceof DispatchEvidenceError || error instanceof SellerAuthorizationError) {

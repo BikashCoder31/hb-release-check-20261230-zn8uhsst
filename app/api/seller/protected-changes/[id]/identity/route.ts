@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofSubmission } from '@/lib/sellers/proof-storage';
 import {hasActorIntentMismatch} from '@/lib/http/actor-intent';
 import {env} from 'cloudflare:workers';
 import {requireSellerCenterApi,SellerCenterAuthorizationError} from '@/lib/auth/seller-center';
@@ -25,21 +26,22 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
     const commandId=form.get('commandId'),permissionId=form.get('permissionId'),raw=form.get('values');
     if(typeof commandId!=='string'||typeof permissionId!=='string'||![commandId,permissionId].every(value=>/^[A-Za-z0-9_-]{1,160}$/.test(value))||typeof raw!=='string'||raw.length>8000)
       throw new ProtectedChangeError('A current permission and stable submission reference are required.',400);
-    const values=JSON.parse(raw) as Record<string,string>,files:{document:SellerApplicationDocument;bytes:ArrayBuffer}[]=[];
+    const values=JSON.parse(raw) as Record<string,string>,files:{document:SellerApplicationDocument;bytes:ArrayBuffer;saved:boolean}[]=[];
     for(const kind of kinds){const file=form.get(kind);if(file===null||file instanceof File&&!file.size)continue;
       if(!(file instanceof File))throw new ProtectedChangeError('Attach private evidence files.',400);
       const invalid=validateSellerDocument(file)??await validateSellerDocumentContent(file);if(invalid)throw new ProtectedChangeError(invalid,400);
       const bytes=await file.arrayBuffer(),contentHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
-      const documentId='identity-'+await digestFormRequest({actorId:actor.userId,caseId:id,commandId,permissionId,values,kind,name:file.name,type:file.type,contentHash});
-      files.push({bytes,document:{id:documentId,kind,objectKey:`private/seller-documents/${actor.sellerId}/${documentId}`,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size}});
+      const baseId='identity-'+await digestFormRequest({actorId:actor.userId,caseId:id,commandId,permissionId,values,kind,name:file.name,type:file.type,contentHash});
+      const {id:documentId,saved}=await sellerProofSubmission(db,bindings,actor.sellerId,baseId);
+      files.push({bytes,saved,document:{id:documentId,kind,objectKey:`private/seller-documents/${actor.sellerId}/${documentId}`,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size}});
     }
     const input={sellerId:actor.sellerId,caseId:id,permissionId,actorId:actor.userId,values,documents:files.map(file=>file.document),requestId:commandId,now:Date.now()};
-    const missing=[];for(const file of files)if(!await db.prepare('SELECT 1 FROM seller_documents WHERE id=? AND seller_id=?').bind(file.document.id,actor.sellerId).first())missing.push(file);
+    const missing=files.filter(file=>!file.saved);
     if(missing.length){await inspectProtectedIdentitySubmission(db,input);
       for(const {document,bytes} of missing){
         await db.prepare(`INSERT OR IGNORE INTO audit_logs(id,actor_id,action,subject_type,subject_id,next_json,created_at) VALUES(?,?,'seller.document.upload_started','seller_document',?,?,?)`)
           .bind(`upload-${document.id}`,actor.userId,document.id,JSON.stringify({sellerId:actor.sellerId,objectKey:document.objectKey}),input.now).run();
-        await requireMediaBucket(bindings).put(document.objectKey,bytes,{httpMetadata:{contentType:document.mimeType},customMetadata:{sellerId:actor.sellerId,documentKind:document.kind}});
+        await putSellerProof(bindings,requireMediaBucket(bindings),document.objectKey,bytes,{httpMetadata:{contentType:document.mimeType},customMetadata:{sellerId:actor.sellerId,documentKind:document.kind}});
       }
     }
     await submitProtectedIdentityChange(db,input);return reply({ok:true});

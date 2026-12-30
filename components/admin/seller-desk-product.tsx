@@ -1,4 +1,5 @@
 'use client';
+import { isSizeChart } from '@/lib/products/size-chart';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import { useState } from 'react';
 import Link from 'next/link';
@@ -15,9 +16,9 @@ type Review = Awaited<ReturnType<typeof getProductPublicationReview>>;
 const primary = 'admin-decision min-h-11';
 const secondary = 'admin-button min-h-11';
 
-export function SellerDeskProduct({ view, caseId, disabled, reason, setReason, reviewedAll, setReviewedAll,
+export function SellerDeskProduct({ factFields, view, caseId, disabled, reason, setReason, reviewedAll, setReviewedAll,
   evidence, setEvidence, unverifiedPriceCount, reviewReady, canPublish, publishReady, decide }: {
-  view:Review; caseId:string; disabled:boolean; reason:string; setReason:(value:string)=>void;
+  factFields?:React.ReactNode; view:Review; caseId:string; disabled:boolean; reason:string; setReason:(value:string)=>void;
   reviewedAll:boolean; setReviewedAll:(value:boolean)=>void;
   evidence:Record<string,string>; setEvidence:(value:Record<string,string>)=>void; unverifiedPriceCount:number;
   reviewReady:boolean; canPublish:boolean; publishReady:boolean; decide:(action:PublicationDecisionInput['action'])=>Promise<void>;
@@ -28,7 +29,7 @@ export function SellerDeskProduct({ view, caseId, disabled, reason, setReason, r
   const checks=[
     {title:'Product details and choices',sentence:'Please check the product details and offers so they describe the same item.'},
     {title:'Cover photo',sentence:'Please add a cover photo that shows the actual product.'},
-    ...candidate.mediaIds.filter(id=>view.uploads.some(file=>file.id===id&&file.mimeType.startsWith('image/')))
+    ...candidate.mediaIds.filter(id=>!isSizeChart(id)&&view.uploads.some(file=>file.id===id&&file.mimeType.startsWith('image/')))
       .map((_,index)=>({title:`Photo ${index+1} shows a different product`,sentence:unrelatedPhotoCorrection(index+1)})),
   ];
   function fixButton(sentence:string) {
@@ -38,13 +39,14 @@ export function SellerDeskProduct({ view, caseId, disabled, reason, setReason, r
     }}>{active?'Will ask to fix':'Ask to fix'}</button>;
   }
   const fullReview='/admin/products/publications/'+encodeURIComponent(caseId);
-  return <section aria-label="Product review" className="min-w-0 space-y-3 rounded-xl border border-[#E4DACA] bg-white p-3 md:p-5">
+  return <section aria-label="Product review" className="min-w-0 space-y-2 rounded-xl border border-[#E4DACA] bg-white p-2 md:space-y-3 md:p-5">
     <SubmissionSummary view={view} caseId={caseId} compact actions={unverifiedPriceCount > 0
       ? <UnverifiedDiscountNotice count={unverifiedPriceCount} canOmit={view.canManageAvailability} reviewPath={view.canReview ? fullReview : undefined} />
       : undefined}/>
     {view.pendingVersionId===view.candidate.versionId && <PublishingChecks view={view} canApproveAndPublish={canPublish}/>}
-    <fieldset disabled={disabled} className="flex min-w-0 flex-wrap items-center gap-2">
+    <fieldset disabled={disabled} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 md:gap-y-2">
       <legend className="sr-only">Approve product</legend>
+      {factFields && <div className="w-full min-w-0">{factFields}</div>}
       <ProductReviewConfirmation checked={reviewedAll} onChange={setReviewedAll} />
       {canPublish
         ? <button type="button" data-desk-action="approve" className={(marked.length?secondary:primary)+' disabled:opacity-50'} disabled={!reviewReady||!publishReady} onClick={()=>void decide('approve_and_publish')}>{marked.length?'Approve anyway':'Approve & publish'}</button>

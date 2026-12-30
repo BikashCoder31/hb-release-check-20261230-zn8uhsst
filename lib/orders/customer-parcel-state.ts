@@ -8,9 +8,10 @@ export type CustomerParcelState = {
   label: string;
 };
 
-export function customerParcelState({ status, companyHandled = false, proposedDate = false, bankDue = false, bankReview = false, codPending = false }: {
+export function customerParcelState({ status, companyHandled = false, combinedShipping = false, proposedDate = false, bankDue = false, bankReview = false, codPending = false }: {
   status: string;
   companyHandled?: boolean;
+  combinedShipping?: boolean;
   proposedDate?: boolean;
   bankDue?: boolean;
   bankReview?: boolean;
@@ -19,9 +20,9 @@ export function customerParcelState({ status, companyHandled = false, proposedDa
   switch (status) {
     case 'cancelled': return { actor: 'done', stage: 'placed', label: 'Cancelled' };
     case 'delivered': return { actor: 'done', stage: 'delivered', label: 'Delivered' };
-    case 'returned': return { actor: 'done', stage: 'with-courier', condition: 'problem', label: 'Returned to the seller' };
+    case 'returned': return { actor: 'done', stage: 'with-courier', condition: 'problem', label: combinedShipping ? 'Received by the returns team' : 'Returned to the seller' };
     case 'return_to_origin':
-    case 'returning': return { actor: 'courier', stage: 'with-courier', condition: 'problem', label: 'Going back to the seller' };
+    case 'returning': return { actor: 'courier', stage: 'with-courier', condition: 'problem', label: combinedShipping ? 'Going back to the returns team' : 'Going back to the seller' };
     case 'delivery_failed': return { actor: 'hastabazaar', stage: 'with-courier', condition: 'problem', label: 'Delivery missed' };
     case 'picked_up': return { actor: 'courier', stage: 'with-courier', label: 'Picked up by the courier' };
     case 'in_transit': return { actor: 'courier', stage: 'with-courier', label: 'On the way' };

@@ -19,21 +19,29 @@ export async function GET(
   const { id } = await params;
   const photo = await getReviewPhotoAccess(db, id);
   if (!photo) return missing();
-  if (!photo.isPublic) {
+  const allowedPrivateRead = async () => {
     const identity = await getAuthenticatedUser();
-    if (!identity) return missing();
+    if (!identity) return false;
     const allowed = await db
       .prepare(
-        `SELECT u.id FROM users u LEFT JOIN user_roles r ON r.user_id=u.id WHERE u.auth_subject=? AND u.status='active' AND u.id=? LIMIT 1`,
+        `SELECT u.id FROM users u JOIN user_roles r ON r.user_id=u.id
+         WHERE HEX(u.auth_subject)=HEX(?) AND u.status='active' AND r.role='customer' AND HEX(u.id)=HEX(?) LIMIT 1`,
       )
       .bind(identity.userId, photo.customerId)
       .first();
-    if (!allowed && !(await hasStaffPermissionBySubject(db, identity.userId, 'product.review'))) return missing();
-  }
+    return Boolean(allowed) || await hasStaffPermissionBySubject(db, identity.userId, 'product.review');
+  };
+  if (!photo.isPublic && !await allowedPrivateRead()) return missing();
   const object = await requireMediaBucket(bindings).get(photo.objectKey);
   if (!object) return missing();
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.mimeType))
+  // A moderator can hide a photo while the object is being fetched.
+  const latest = await getReviewPhotoAccess(db, id);
+  if (!latest || latest.objectKey !== photo.objectKey || latest.mimeType !== photo.mimeType ||
+      latest.customerId !== photo.customerId || (!latest.isPublic && !await allowedPrivateRead()) ||
+      !['image/jpeg', 'image/png', 'image/webp'].includes(photo.mimeType)) {
+    await object.body.cancel().catch(() => undefined);
     return missing();
+  }
   return new Response(object.body, {
     headers: {
       ...headers,

@@ -1,3 +1,4 @@
+import { getCurrentSellerProof } from '@/lib/sellers/proof-current';
 import { ManagedMakerAuthorityError } from '@/lib/db/repositories/managed-maker-details';
 import { env } from 'cloudflare:workers';
 import { requireStaffIntentApi } from '@/lib/auth/staff-intent';
@@ -7,7 +8,7 @@ import {
   StaffAuthorizationError,
 } from '@/lib/auth/staff';
 import { requireDatabase, requireMediaBucket } from '@/lib/db/d1';
-import { getSellerDocumentForStaff } from '@/lib/db/repositories/seller-applications';
+import { getSellerDocumentForStaff, recordStaffDocumentAccess } from '@/lib/db/repositories/seller-applications';
 import { PENDING_PAYOUT_PREFIX } from '@/lib/sellers/onboarding';
 import { evidenceFileDisposition } from '@/lib/http/content-disposition';
 import {observedFileBucket} from '@/lib/operations/file-access-health';
@@ -40,7 +41,8 @@ export async function GET(
     );
     if (!document) return json({ error: 'Document not found.' }, 404);
 
-    const object = await observedFileBucket(database,requireMediaBucket(bindings),'private').get(document.objectKey);
+    const object = await getCurrentSellerProof(database, id, bindings, observedFileBucket(database, requireMediaBucket(bindings), 'private'),
+      document.objectKey, document.mimeType);
     if (!object) return json({ error: 'Document file not found.' }, 404);
     // The session, document or right to view private evidence may change during storage I/O.
     const current = await requireStaffApi('seller.application.review', { intendedActorId: staff.id });
@@ -54,6 +56,7 @@ export async function GET(
       const retained=object.customMetadata?.submittedPayout;
       if (!retained?.startsWith(PENDING_PAYOUT_PREFIX)) return json({error:'No retained submitted payout details for this historical file.'},404);
       const details=JSON.parse(retained.slice(PENDING_PAYOUT_PREFIX.length)) as Record<string,unknown>;
+      await recordStaffDocumentAccess(database, current.id, id, latest, 'payout');
       return Response.json({status:'Pending independent verification at submission',
         ...Object.fromEntries(['version','payoutBeneficiary','bankName','bankBranch','bankAccountNumber'].map(key=>[key,details[key]]))},
         {headers:{'Cache-Control':'private, no-store, max-age=0',Vary:'Cookie','X-Content-Type-Options':'nosniff'}});
@@ -66,6 +69,7 @@ export async function GET(
     ]).has(document.mimeType)
       ? document.mimeType
       : 'application/octet-stream';
+    await recordStaffDocumentAccess(database, current.id, id, latest, 'original');
     return new Response(object.body, {
       headers: {
         'Cache-Control': 'private, no-store, max-age=0',

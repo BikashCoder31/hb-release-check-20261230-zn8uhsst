@@ -302,9 +302,13 @@ void test('every staff form keeps its page or receiver permission, including ret
       'staff.system-records-filter', 'staff.incoming-payment-filter', 'staff.customer-directory-search',
       'staff.refund-funding-filter', 'staff.team-people-filter',
       'staff.commercial-combination-preview', 'staff.seller-document-review',
+      'staff.review-edit-decision',
       'staff.seller-document-change-permission', 'staff.protected-change-permission',
       'staff.protected-identity-review', 'staff.protected-change-disposition',
-      'staff.order-preparation',
+      'staff.order-preparation', 'staff.review-handover',
+      // The native help editor requires the maker's chosen Admin. It never
+      // needs a generic published config, which retains the SA-only default.
+      'staff.upgrade-help','staff.conversion',
       // These established native query/finance contracts have no generic Admin
       // config grant; this inventory assertion preserves their current SA default.
       'staff.case-intake-order','system.live-invoice-adjustment','system.managed-live-activation',
@@ -321,7 +325,7 @@ void test('every staff form keeps its page or receiver permission, including ret
       // so its existing default Super Admin guard still applies to reads here.
       'system.security-password-bootstrap', 'system.security-mfa-verify',
       'system.security-mfa-setup', 'system.security-mfa-activation',
-      'system.security-recovery-codes', 'system.fee-terms-followup',
+      'system.security-recovery-codes', 'system.security-mfa-disable', 'system.fee-terms-followup',
       'system.ncm-parcel-action',
     ];
     const registered = Object.values(FORM_REGISTRY).filter((form) => form.audience === 'staff').map((form) => form.id).sort();

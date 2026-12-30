@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofId, type SellerProofBindings } from '@/lib/sellers/proof-storage';
 import { validWard, wardNumberError } from '@/lib/checkout/nepal-address';
 import { draftLifetimeMs, draftFileNames, SellerDraftError, type SellerDraft, type DraftSave, type DraftFile } from './draft-contract';
 
@@ -25,7 +26,7 @@ function guard(db: D1Database, predicate: string, values: (string | number)[]) {
 
 /** Files have already passed the same content validators as final applications. */
 export async function saveSellerDraft(db: D1Database, bucket: R2Bucket, userId: string, input: DraftSave,
-  uploads: Record<string, File>, now = Date.now()): Promise<SellerDraft> {
+  uploads: Record<string, File>, now = Date.now(), bindings: SellerProofBindings = {}): Promise<SellerDraft> {
   if (!await db.prepare(`SELECT 1 WHERE ${draftOwner}`).bind(userId).first()) throw new SellerDraftError('Current registration access is required to save progress.', 403);
   const previous = await readSellerDraft(db, userId, now);
   if (previous?.revision === input.changeId) return previous; // Recover a lost response without writing again.
@@ -42,11 +43,11 @@ export async function saveSellerDraft(db: D1Database, bucket: R2Bucket, userId: 
   // writes and lost commit responses remain eligible for bounded expiry cleanup.
   for (const [field, file] of Object.entries(uploads)) {
     if (!draftFileNames.has(field)) throw new SellerDraftError('Invalid draft file.');
-    const id = crypto.randomUUID();
+    const id = sellerProofId(bindings, crypto.randomUUID());
     const key = `private/seller-drafts/${userId}/${id}`;
     await db.prepare(`INSERT INTO seller_application_draft_uploads(id,user_id,object_key,status,expires_at) VALUES (?,?,?,'uploading',?)`)
       .bind(id, userId, key, expiresAt).run();
-    await bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+    await putSellerProof(bindings, bucket, key, file, { httpMetadata: { contentType: file.type } });
     await db.prepare(`UPDATE seller_application_draft_uploads SET status='ready' WHERE id=? AND user_id=? AND status='uploading'`)
       .bind(id, userId).run();
     files[field] = { id, name: file.name.slice(0, 180), type: file.type, size: file.size };

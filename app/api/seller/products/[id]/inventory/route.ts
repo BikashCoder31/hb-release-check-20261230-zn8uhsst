@@ -32,7 +32,7 @@ export async function PATCH(
   try {
     const seller = await requireSellerApi();
     const { id } = await context.params;
-    let body: { quantity?: unknown; reason?: unknown; requestId?: unknown;
+    let body: { quantity?: unknown; expectedQuantity?: unknown; reason?: unknown; requestId?: unknown;
       formVersion?: unknown; customAnswers?: unknown };
     try {
       body = await readBoundedJsonObject(request) as typeof body;
@@ -41,11 +41,15 @@ export async function PATCH(
       return json({ error: 'The inventory request is invalid.' }, 400);
     }
     if (!body || Array.isArray(body) || Object.keys(body).some((key) =>
-      !['quantity', 'reason', 'requestId', 'formVersion', 'customAnswers'].includes(key)) ||
+      !['quantity', 'expectedQuantity', 'reason', 'requestId', 'formVersion', 'customAnswers'].includes(key)) ||
       typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(body.requestId) ||
       !Number.isSafeInteger(body.formVersion) || !Array.isArray(body.customAnswers))
       return json({ error: 'The inventory form request is invalid.' }, 400);
     const quantity = body.quantity;
+    if (body.expectedQuantity !== undefined && (!Number.isSafeInteger(body.expectedQuantity) ||
+        Number(body.expectedQuantity) < 0 || Number(body.expectedQuantity) > 1_000_000)) {
+      return json({ error: 'Refresh to check the last stock count.' }, 400);
+    }
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (!Number.isInteger(quantity) || Number(quantity) < 0 || Number(quantity) > 1_000_000) {
       return json({ error: 'Inventory must be a whole number from 0 to 1,000,000.' }, 400);
@@ -62,6 +66,7 @@ export async function PATCH(
         sellerId: seller.sellerId,
         actorId: seller.userId,
         quantity: Number(quantity),
+        expectedQuantity: body.expectedQuantity === undefined ? null : Number(body.expectedQuantity),
         reason,
         now: Date.now(),
         form: { requestId: body.requestId, versionId: form.versionId, answers: form.answers },
@@ -73,7 +78,7 @@ export async function PATCH(
       return json({ error: error.message }, error.status);
     }
     if (error instanceof InventoryConflictError) {
-      return json({ error: error.message }, 409);
+      return json({ error: error.message, code: 'stock_conflict' }, 409);
     }
     if (error instanceof FormRequestConflictError) return json({ error: error.message, code: 'request_id_conflict' }, 409);
     if (error instanceof FormRuntimeError) return json({ error: error.message, code: error.code }, error.code === 'stale_version' ? 409 : 503);

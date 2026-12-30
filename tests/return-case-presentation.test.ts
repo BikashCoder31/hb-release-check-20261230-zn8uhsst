@@ -22,7 +22,7 @@ async function load(file: string, append = '', stubs: Record<string, string> = {
     } }],
   });
   const result = { exports: {} as Record<string, unknown> };
-  runInNewContext(compiled.outputFiles[0].text, { require: createRequire(import.meta.url), module: result, exports: result.exports, process, crypto, URL, URLSearchParams });
+  runInNewContext(compiled.outputFiles[0].text, { require: createRequire(import.meta.url), module: result, exports: result.exports, process, crypto, URL, URLSearchParams, TextEncoder, TextDecoder });
   return result.exports;
 }
 

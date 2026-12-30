@@ -60,7 +60,8 @@ export async function readRegistrationOwnerState(db: D1Database, sellerId: strin
   const approved = profile.status === 'approved' && profile.route === 'registered_seller' && profile.stage === 'active' && Number(profile.sellerRole) === 1;
   const approvedManaged = profile.route === 'managed_maker' && profile.status === 'under_review' &&
     ['approved_for_activation', 'active'].includes(profile.stage);
-  return { ...profile, approved, approvedManaged, editable: approved || ['submitted', 'under_review', 'needs_changes'].includes(profile.status) };
+  const retainedConversion=approved && Boolean(await db.prepare("SELECT 1 FROM audit_logs WHERE subject_type='seller_conversion' AND subject_id=? AND action='seller.conversion.applied' LIMIT 1").bind(sellerId).first());
+  return { ...profile, approved, approvedManaged, retainedConversion, editable: !retainedConversion && (approved || ['submitted', 'under_review', 'needs_changes'].includes(profile.status)) };
 }
 
 export async function readRegistrationProgress(db: D1Database, record: RegistrationRecord, email: string, now: number) {

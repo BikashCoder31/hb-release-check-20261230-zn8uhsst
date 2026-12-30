@@ -6,6 +6,7 @@ import { ApprovePreparedPayoutButton, PayoutWorkflowActions } from '@/components
 import { PayoutHoldButton } from '@/components/admin/payout-hold-button';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { withAdminReturnTo } from '@/lib/admin/return-context';
+import { pendingDecisionBlock } from '@/lib/admin/pending-decision';
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
 import { getPayoutDetail } from '@/lib/db/repositories/payouts';
@@ -28,7 +29,9 @@ export default async function PayoutDetailPage({ params }: { params: Promise<{ i
   const canApprove = can(staff, 'payout.approve');
   const canProcess = can(staff, 'payout.mark_paid');
   const approvalStage = ['prepared', 'scheduled'].includes(payout.status);
-  const approving = approvalStage && canApprove && !bank?.pendingChange;
+  const decisionBlock = approvalStage && canApprove
+    ? pendingDecisionBlock(db, staff.id, payout.preparedBy) : null;
+  const approving = approvalStage && canApprove && !bank?.pendingChange && !decisionBlock;
   const transferHref = withAdminReturnTo('/admin/payments/payouts?model=registered&payout=' + encodeURIComponent(payout.id), '/admin/payouts/' + encodeURIComponent(id));
   const workflow = {
     payoutId: payout.id, status: payout.status, isPreparer: payout.preparedBy === staff.id, canApprove, canProcess,
@@ -43,6 +46,7 @@ export default async function PayoutDetailPage({ params }: { params: Promise<{ i
         row={nativePayoutRow(payout)} bank={bank} lines={lines} payout={payout} heading="h1" finalApproval={approving}
         canViewOrders={can(staff, 'order.manage')}
         actions={approvalStage && canApprove ? <>
+          {decisionBlock ? <p>{decisionBlock}</p> : null}
           {approving ? <ApprovePreparedPayoutButton {...workflow} amount={payoutAmount(payout.amountPaisa)} /> : null}
           <PayoutHoldButton bankChange={bank?.pendingChange} />
         </> : canProcess && ['approved', 'processing'].includes(payout.status) ? (
@@ -89,7 +93,7 @@ export default async function PayoutDetailPage({ params }: { params: Promise<{ i
               ))}
             </ul> : <p className="text-sm text-muted-foreground">No ledger entries recorded.</p>}
           </details>
-          {approvalStage && canApprove ? (
+          {approvalStage && canApprove && !decisionBlock ? (
             <details>
               <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Reject payout</summary>
               <PayoutWorkflowActions {...workflow} decisionOnly="reject" />

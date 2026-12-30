@@ -15,6 +15,7 @@ const sections: { title: string; rows: Row[] }[] = [
     { name: 'My automatic logout', detail: 'Choose how long you can be away', href: '/admin/runtime-controls#logout', icon: CalendarClock },
   ] },
   { title: 'Shop settings', rows: [
+    { name: 'Control Centre', detail: 'Turn features on or off, choose shops and schedule changes', href: '/admin/control-centre', icon: ShieldCheck, keywords: 'switches feature history packing draft price requests checkout gift reviews' },
     { name: 'Selling fees & payments', detail: 'Seller fees, payment day and waiting time', href: '/admin/business-settings', icon: Coins, keywords: 'commission business settings' },
     { name: 'Edit forms', detail: 'Preview and change questions', href: '/admin/forms', icon: NotebookPen },
     { name: 'AI listing help', detail: 'Optional writing help and daily limits for sellers', href: '/admin/business-settings?setting=seller_listing_ai_enabled', icon: Sparkles, keywords: 'seller product budget' },

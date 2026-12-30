@@ -1,3 +1,5 @@
+import { showControl } from '@/lib/control-centre/access';
+import { isSizeChart } from '@/lib/products/size-chart';
 import { getEffectiveBusinessSetting } from '@/lib/db/repositories/business-settings';
 import { productPhotoResponse, productPhotoUnavailable } from '@/lib/products/watermark-delivery';
 import { hasStaffPermissionBySubject } from '@/lib/db/repositories/staff-permissions';
@@ -64,6 +66,9 @@ export async function GET(
   if (!media) return notFound();
 
   const isPublic = media.productStatus === 'published';
+  const zoom = new URL(request.url).searchParams.has('zoom');
+  if (zoom &&
+      (!isPublic || isSizeChart(id) || !media.mimeType.startsWith('image/') || !await showControl(database,'mediaZoom',media.sellerId))) return notFound();
   if (!isPublic) {
     const identity = await getAuthenticatedUser();
     if (!identity || !(await canViewPrivateMedia(database, identity.userId, media.sellerId))) {
@@ -75,7 +80,7 @@ export async function GET(
   if (['image/jpeg', 'image/png', 'image/webp'].includes(media.mimeType)) {
     try {
       const setting = await getEffectiveBusinessSetting(database, 'product_photo_watermark', Date.now());
-      return productPhotoResponse({ bucket, mediaId: id, publicRequest: isPublic ? request : undefined,
+      return productPhotoResponse({ bucket, mediaId: id, publicRequest: isPublic && !zoom && !isSizeChart(id) ? request : undefined,
         objectKey: media.objectKey, mimeType: media.mimeType, policy: setting.value,
         policyVersion: setting.versionId ?? 'default' });
     } catch { return productPhotoUnavailable(); }

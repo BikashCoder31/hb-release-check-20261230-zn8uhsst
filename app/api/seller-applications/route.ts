@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofId } from '@/lib/sellers/proof-storage';
 import {registrationAddressIssue} from '@/lib/sellers/registration-address';
 import { validateSellerDocumentContent } from '@/lib/documents/document-content';
 import { requireSellerTermsApi, SellerTermsAuthorizationError } from '@/lib/auth/seller-commercial-access';
@@ -229,9 +230,9 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     for (const { file, kind } of files) {
-      const documentId = crypto.randomUUID();
+      const documentId = sellerProofId(bindings, crypto.randomUUID());
       const objectKey = `private/seller-documents/${sellerId}/${documentId}`;
-      await bucket!.put(objectKey, file.stream(), {
+      await putSellerProof(bindings, bucket!, objectKey, file, {
         httpMetadata: { contentType: file.type },
         customMetadata: { sellerId, documentKind: kind,
           ...(kind==='bank_verification' && parsed.input.onboarding ? { submittedPayout:pendingPayoutReference(parsed.input.onboarding) } : {}) },

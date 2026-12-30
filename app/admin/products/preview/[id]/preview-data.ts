@@ -1,3 +1,7 @@
+import { showControl } from '@/lib/control-centre/access';
+import { currentBrandNames } from '@/lib/products/brand-directory';
+import { visibleBrand } from '@/lib/products/brand-names';
+import { isSizeChart } from '@/lib/products/size-chart';
 import { staffMutationGuard } from '@/lib/db/repositories/staff-mutation-guard';
 import type { PublicProductRow } from '@/lib/db/repositories/products';
 import { detailText, type ProductDetailKey } from '@/lib/products/category-fields';
@@ -111,11 +115,15 @@ export async function readProductPreview(
   const snapshot = JSON.parse(row.snapshot) as IntakeSnapshot;
   await applyPackedWeightCorrections(db,row.draftId,snapshot.priceRequest ? 0 : row.savedAt,snapshot);
   const text = (key: ProductDetailKey) => detailText(snapshot.answers, key);
+  const brand=text('brand')?visibleBrand(text('brand'),await currentBrandNames(db)):'';
   const name = text('nameEn') || 'Product name not provided';
-  const [media, category] = await Promise.all([
+  const [attached, category] = await Promise.all([
     attachedMedia(db, row.draftId, snapshot.mediaIds, name),
     snapshot.categoryId ? db.prepare('SELECT name_en AS name FROM categories WHERE id=?').bind(snapshot.categoryId).first<{ name: string }>() : null,
   ]);
+  const chart = attached.find(file=>isSizeChart(file.id) && file.mimeType.startsWith('image/'));
+  const chartId = chart && await showControl(db, 'sizeChartImages', row.sellerId) ? chart.id : undefined;
+  const media = attached.filter(file=>!isSizeChart(file.id));
   // A private draft never inherits price proof from another submitted or approved version.
   const launchPricing = await variantPricingMode(db);
   const candidate = row.caseId ? await db.prepare(`SELECT pc.product_id AS productId,pc.offer_version_id AS offerVersion,
@@ -166,15 +174,15 @@ export async function readProductPreview(
     warranty: text('warrantyOffered') === 'yes' ? warrantyFields.map(text).filter(Boolean).join('\n') : null,
     madeToOrder: text('madeToOrder') === 'yes' ? 1 : 0, preparationDays: preparationRecorded ? Number(preparation) : 0,
     manufacturedAt: dateOf(text('manufacturedAt')), expiresAt: dateOf(text('expiresAt')),
-    offerSet: offers.length || axes.length ? {
+    offerSet: offers.length || axes.length || text('sizeGuide') ? {
       productId: row.draftId, versionId: row.versionId, publicVersionId: null, orderable: false,
       axes: axes.map(axis => ({ ...axis, values: axis.values.filter(value => value.label.trim()) })),
       offers, display,
       details: {
-        ...Object.fromEntries((['brand', 'model', 'unitContents', 'packQuantity', 'sizeGuide'] as const).map(key => [key, text(key)])),
+        ...Object.fromEntries((['brand', 'model', 'unitContents', 'packQuantity', 'sizeGuide'] as const).map(key => [key, key==='brand'?brand:text(key)])),
         ...publicPromises(snapshot.answers),
       },
     } : null,
   });
-  return { product, versionId: row.versionId, preparationRecorded };
+  return { product, versionId: row.versionId, preparationRecorded, chartId };
 }

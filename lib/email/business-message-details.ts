@@ -2,6 +2,7 @@ import { readCustomerDelayQuestions } from '../orders/customer-delay-answer';
 import { responseScopeContains } from '../orders/response-sql';
 import { isCourierNoticeTemplate, readCourierEmailNoticeSource } from '../operations/courier-email-notices';
 import { MANUAL_PAYMENT_REVIEW_WITHOUT_DEADLINE } from '../payments/manual-payment-deadline';
+import { issuedBankAccountSql } from '../payments/issued-bank-account';
 import type { BusinessEmailData } from './business-message';
 import { reviewMessages } from '../operations/message-event-catalog';
 
@@ -19,14 +20,16 @@ export async function addBusinessEmailDetails(
   } else if (row.relatedType === 'order_payment') {
     const source = await db.prepare(`SELECT o.order_number AS orderNumber,b.payable_paisa AS amountPaisa,
       b.received_paisa AS receivedPaisa,w.issued_at AS issuedAt,w.deadline_at AS deadlineAt,
-      w.cutoff_at AS cutoffAt,w.paid_at AS paidAt,w.released_at AS releasedAt
+      w.cutoff_at AS cutoffAt,w.paid_at AS paidAt,w.released_at AS releasedAt,
+      CASE WHEN ${issuedBankAccountSql('w.order_id')} THEN 0 ELSE 1 END AS accountReview
       FROM manual_payment_cutoffs w JOIN orders o ON o.id=w.order_id
       JOIN manual_payment_balances b ON b.order_id=w.order_id WHERE w.order_id=? AND o.customer_id=?`)
       .bind(row.relatedId, row.userId)
       .first<{ orderNumber: string; amountPaisa: number; receivedPaisa: number; issuedAt: number; deadlineAt: number;
-        cutoffAt: number; paidAt: number | null; releasedAt: number | null }>();
+        cutoffAt: number; paidAt: number | null; releasedAt: number | null; accountReview: number }>();
     if (source) {
       row.orderNumber = source.orderNumber;
+      row.requiresAccountReview = Boolean(source.accountReview);
       row.amountPaisa = Number(source.amountPaisa);
       row.receivedPaisa = Number(source.receivedPaisa);
       row.awaitingBankVerification = source.paidAt == null && Number(source.cutoffAt) === MANUAL_PAYMENT_REVIEW_WITHOUT_DEADLINE;

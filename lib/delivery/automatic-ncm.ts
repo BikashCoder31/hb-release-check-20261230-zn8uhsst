@@ -128,6 +128,9 @@ async function processReady(db: D1Database, runtime: unknown, actor: string, req
     JOIN ncm_partner_settings ns ON ns.partner_id=partner.id AND ns.connected_at IS NOT NULL
     WHERE ${scope}
       AND json_extract(a.next_json,'$.packedParcelWeightGrams')=w.weight_grams
+      AND NOT EXISTS(SELECT 1 FROM order_items held JOIN order_fulfillment_holds hold ON hold.order_item_id=held.id
+        WHERE held.order_id=w.order_id AND held.seller_id=w.seller_id
+          AND hold.ended_at IS NULL AND hold.prevents_handoff=1)
       AND o.status IN ('confirmed','packing','ready_for_pickup','dispatched')
       AND ((o.payment_mode='cod' AND o.payment_status='pending')
         OR (o.payment_mode='prepaid' AND o.payment_status='paid'))

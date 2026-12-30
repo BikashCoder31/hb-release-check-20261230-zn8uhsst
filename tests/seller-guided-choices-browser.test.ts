@@ -5,6 +5,9 @@ import { build } from 'esbuild';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import { chromium, type Locator } from 'playwright';
+import { readControl, showControl } from '../lib/control-centre/access';
+import { saveControl } from '../lib/control-centre/management';
+import { packedWeightSchemaAvailable } from '../lib/shipping/packed-weight-storage';
 import { getCategoryDetailGroups } from '../lib/products/category-contracts';
 import { getProductWorkspace, saveProductWorkspace } from '../lib/products/intake-workspace';
 import { recoverFirstProductSave } from '../lib/products/intake-starter';
@@ -27,7 +30,7 @@ void test('guided seller saves recover only the right draft, require a count con
       import {createRoot} from 'react-dom/client';
       import {ProductIntakeWorkspace} from './components/seller/product-intake-workspace';
       createRoot(document.body).render(<main className="p-4"><ProductIntakeWorkspace actorId="registered-owner"
-        guided studio packedWeightAvailable maxPackedWeightGrams={15000} categories={[]} occasions={[]}
+        guided studio listingGuides sizeChartImages={window.fixture.charts} tradingName="Fictional shop" packedWeightAvailable maxPackedWeightGrams={15000} categories={[]} occasions={[]}
         initial={window.fixture.initial} initialCategoryModel={window.fixture.category} /></main>);
     ` },
   });
@@ -38,11 +41,17 @@ void test('guided seller saves recover only the right draft, require a count con
   const f = await completeVersionFixture();
   try {
     assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row => row.file === ''));
-    f.sqlite.exec(`ALTER TABLE products ADD COLUMN packed_weight_grams INTEGER;
-      CREATE TABLE seller_parcel_weights (order_id TEXT, seller_id TEXT, weight_grams INTEGER,
-        item_count INTEGER, recorded_by TEXT, recorded_at INTEGER, request_id TEXT, PRIMARY KEY(order_id,seller_id))`);
+    // The legacy test preload skips 0168. The complete fixture already includes it.
+    if (!await packedWeightSchemaAvailable(f.db)) {
+      f.sqlite.exec(await readFile(new URL('../drizzle/0168_packed_parcel_weight.sql', import.meta.url), 'utf8'));
+    }
+    assert.equal(await packedWeightSchemaAvailable(f.db), true, 'Packed weight must be available before rendering the editor.');
     const actorId = 'registered-owner', sellerId = 'registered';
     const category = await getCategoryDetailGroups(f.db, null);
+    const setCharts = async (mode:'on'|'paused')=>{
+      const key='sizeChartImages', {setting}=await readControl(f.db,key);
+      await saveControl(f.db,'reviewer',{key,rule:{mode,shops:[],checks:[]},reason:'Test this chart edit',revision:setting.revision,starts:null,currentStart:null});
+    };
     let now = f.now;
     for (const width of [320, 1280]) {
       const page = await browser.newPage({ viewport: { width, height: 840 }, offline: true, serviceWorkers: 'block' });
@@ -71,9 +80,19 @@ void test('guided seller saves recover only the right draft, require a count con
           const id = query.get('draftId') || await recoverFirstProductSave(f.db, actorId, sellerId, query.get('saveId') ?? '');
           const initial = id ? await read(id) : null;
           return route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>' + styles.css + '</style><body><script>window.fixture='
-            + JSON.stringify({initial, category}) + '</script><script src="/app.js"></script></body>' });
+            + JSON.stringify({initial, category, charts:await showControl(f.db,'sizeChartImages',sellerId)}) + '</script><script src="/app.js"></script></body>' });
         }
         if (url.pathname === '/app.js') return route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text});
+        if (url.pathname === '/api/seller/product-intakes/media') {
+          const body = await new Response(new Uint8Array(request.postDataBuffer()!),{headers:request.headers()}).formData();
+          assert.equal(body.get('purpose'),'size-chart');
+          const id='sizechart_'+width, draftId=body.get('draftId'), requestId=body.get('requestId');
+          assert.ok(typeof draftId==='string' && typeof requestId==='string');
+          f.sqlite.prepare("INSERT INTO product_intake_media(id,draft_id,owner_id,request_id,object_key,mime_type,size_bytes,original_name,content_digest,state,created_at,completed_at) VALUES(?,?,?, ?,?,'image/png',100,'chart.png',?,'ready',1,1)")
+            .run(id,draftId,actorId,requestId,'private/'+id,id);
+          return route.fulfill({json:{id}});
+        }
+        if (url.pathname.startsWith('/api/seller/product-intakes/media/')) return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"></svg>'});
         if (url.pathname !== '/api/seller/product-intakes/workspace') return route.abort();
         if (query.has('categoryId')) return route.fulfill({json:category});
         if (query.has('categories')) return route.fulfill({json:{categories:[]}});
@@ -161,7 +180,49 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.equal(await page.locator('#studio-productMode').inputValue(),'size');
       await step(4);
       await page.getByText('One colour for every buyer.').waitFor();
+      const brandField=page.locator('#studio-brand');
+      await page.getByRole('button',{name:'Use my shop name · Fictional shop'}).click();
+      assert.equal(await brandField.inputValue(),'Fictional shop');
+      await page.getByRole('button',{name:'No brand',exact:true}).click();
+      assert.equal(await brandField.inputValue(),'Unbranded');
+      await page.getByRole('button',{name:'Enter another brand'}).click();
+      assert.ok(await brandField.evaluate(element=>element===document.activeElement));
+      await brandField.fill('Fictional studio');
+      await page.getByText('See a size example',{exact:true}).click();
+      await page.getByRole('cell',{name:'50.80',exact:true}).waitFor();
       await page.getByText('Buyers choose from the sizes in Step 3.').waitFor();
+      await page.getByLabel(/armpit to armpit/).waitFor();
+      const chart=page.getByLabel('Add size chart');
+      await chart.setInputFiles({name:'chart.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')});
+      await page.getByRole('img',{name:'Your size chart'}).waitFor();
+      await page.getByRole('textbox',{name:'Width (cm) for Large'}).fill('25.4');
+      await save();
+      const withChart=await read(id);
+      assert.deepEqual(withChart.mediaIds,['sizechart_'+width]);
+      assert.ok(withChart.guidance.publication.some(issue=>issue.field==='coverImage'));
+      assert.match(String(withChart.answers.sizeGuide),/Large: Width 25.4 cm/);
+      await step(5);
+      const previewGuide=page.getByRole('region',{name:'How customers will see your product page'})
+        .getByRole('region',{name:'Size guide',exact:true});
+      const previewChart=previewGuide.getByRole('img',{name:'Size chart for Blue cup'});
+      await previewChart.waitFor();
+      await capture(previewGuide,'chart-on');
+      await setCharts('paused');
+      await page.reload();
+      await step(4);
+      await page.getByRole('img',{name:'Your size chart'}).waitFor();
+      await page.getByText(/Chart photos are off for this shop/).waitFor();
+      await step(5);
+      await previewGuide.getByText('Width 25.4 cm',{exact:true}).waitFor();
+      assert.equal(await previewChart.count(),0);
+      assert.equal(await previewGuide.getByRole('link').count(),0);
+      await capture(previewGuide,'chart-paused');
+      await step(4);
+      assert.equal(await page.getByLabel('Replace size chart').count(),0);
+      await page.getByRole('button',{name:'Remove chart from this draft'}).click();
+      await save();
+      assert.deepEqual((await read(id)).mediaIds,[]);
+      await setCharts('on');
       const shared = page.locator('#intake-packedWeightGrams');
       const unit = page.getByRole('combobox',{name:'Unit for Shared packed weight'});
       await shared.fill('0.45');
@@ -181,6 +242,7 @@ void test('guided seller saves recover only the right draft, require a count con
       await save();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       const work = await read(id);
+      assert.equal(work.answers.brand,'Fictional studio');
       assert.deepEqual(work.offers.offers.map(row=>row.stockIntent),['3','2']);
       assert.equal(work.answers.returnEligible,'no');
       assert.equal(work.answers.exchangeEligible,'yes');

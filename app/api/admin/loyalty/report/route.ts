@@ -78,7 +78,7 @@ export async function GET(request: Request) {
         ],
         report.activity.map((row) => [
           row.id,
-          row.kind === 'daily_claim' ? 'Daily claim' : 'Redemption',
+          row.kind === 'daily_claim' ? 'Daily claim' : row.kind === 'review_reward' ? 'Review reward' : 'Redemption',
           row.customerId,
           row.customerName,
           row.customerEmail,

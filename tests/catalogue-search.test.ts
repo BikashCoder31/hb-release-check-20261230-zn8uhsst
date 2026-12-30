@@ -5,8 +5,13 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { productSearch, productSearchHref } from '../lib/catalog/product-search';
 import { readSearchSuggestions } from '../lib/catalog/search-suggestions';
-import { countPublishedProducts, listPublishedProducts, readPublishedPage } from '../lib/db/repositories/products';
+import { countPublishedProducts, listHomepageLatestProducts, listPublishedProducts, listPublishedSizes, readPublishedPage } from '../lib/db/repositories/products';
+import { listPublishedProductsByMaker, listWishlist, setWishlistItem } from '../lib/db/repositories/customers';
+import { resolveRecentlyViewedProducts } from '../lib/db/repositories/recently-viewed';
+import { holidaySellersSql, saveShopHoliday } from '../lib/sellers/holiday-mode';
+import { productStructuredData } from '../lib/seo/discovery';
 import { PublicCatalogueRequest } from '../lib/products/public-catalogue-query';
+import { maxBrandLength } from '../lib/products/brand-names';
 import { VARIANT_PRICING_CAPABILITY } from '../lib/products/variant-pricing';
 import { publishedOfferFixture } from './helpers/public-offer-fixture';
 
@@ -16,7 +21,7 @@ registerHooks({ resolve(specifier, context, next) {
   const stubs: Record<string, string> = {
     'cloudflare:workers': 'export const env = globalThis.catalogueSearchBindings',
     'next/link': 'export default function Link({prefetch,...props}){return globalThis.React.createElement("a",props)}',
-    'next/image': 'export default function Image({unoptimized,...props}){return globalThis.React.createElement("img",props)}',
+    'next/image': 'export default function Image({unoptimized,fill,priority,...props}){return globalThis.React.createElement("img",props)}',
     '@/components/layout/site-header': 'export function SiteHeader(){return null}',
     '@/components/layout/site-footer': 'export function SiteFooter(){return null}',
     '@/components/homepage/homepage-banner': 'export function HomepageBanner(){return null}',
@@ -25,11 +30,11 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 
-async function shopHtml(db: D1Database, q: string) {
+async function shopHtml(db: D1Database, q: string, criteria: Record<string, string> = {}) {
   const { default: Shop } = await import('../app/shop/page');
   bindings.DB = db;
   try {
-    return renderToStaticMarkup(await Shop({ searchParams: Promise.resolve({ q }) }));
+    return renderToStaticMarkup(await Shop({ searchParams: Promise.resolve({ q, ...criteria }) }));
   } finally {
     bindings.DB = undefined;
   }
@@ -81,6 +86,15 @@ void test('compound names have the same ranking, suggestions, clamped pages and 
     assert.equal(html.match(/<img[^>]*fetchPriority="high"/gi)?.length, 1);
     assert.equal(html.match(/loading="lazy"/g)?.length, 3);
     assert.doesNotMatch(html, /-media-0/);
+    assert.match(html,/Find a gift/);
+    const { saveControl } = await import('../lib/control-centre/management');
+    await saveControl(f.db, 'reviewer', {
+      key:'gifts', rule:{ mode:'off', shops:[], checks:[] }, revision:null,
+      starts:null, currentStart:null, reason:'Use the standard shop search',
+    });
+    const ordinary = await shopHtml(db, 'hand-bag');
+    assert.doesNotMatch(ordinary,/Find a gift/);
+    assert.match(ordinary,/\/products\/bag-1/);
   } finally { f.dispose(); }
 });
 
@@ -136,6 +150,128 @@ void test('a search opens the published colour and filters price and stock for t
     assert.deepEqual(await readSearchSuggestions(db, 'Indigo'), []);
     assert.equal((await readPublishedPage(db, { query: 'indigo' }, catalogue)).total, 0);
   } finally { f.dispose(); }
+});
+
+void test('a shop break updates ready counts, size filters and public lists without changing prices or physical stock', async t => {
+  const f = await publishedOfferFixture({ colours: true, packSizes: true });
+  t.after(() => f.dispose());
+  const { db, sqlite, productId } = f;
+  const owner = { sellerId: 'registered', userId: 'registered-owner', authSubject: 'registered-owner' };
+  sqlite.prepare('UPDATE products SET made_to_order=0,preparation_days=0 WHERE id=?').run(productId);
+  const query = 'indigo cup';
+  const filters = { query, sizes: ['Medium'] };
+  const ready = { ...filters, readyToDispatch: true };
+  const request = new PublicCatalogueRequest(db);
+  const [before] = await listPublishedProducts(db, ready, request);
+  assert.equal(before.purchasable, true);
+  assert.equal(before.inventoryQuantity, 5);
+  assert.equal(await countPublishedProducts(db, ready, request), 1);
+  const plan = sqlite.prepare('EXPLAIN QUERY PLAN ' + holidaySellersSql(db)).all();
+  assert.ok(plan.some(row => String(row.detail).includes('SEARCH marketplace_settings USING INDEX')));
+  const paused = await saveShopHoliday(db, owner, { sellerId: owner.sellerId, paused: true, revision: null });
+  assert.equal(await countPublishedProducts(db, ready, request), 0);
+  assert.equal((await readPublishedPage(db, ready, request)).total, 0);
+  assert.deepEqual(await listPublishedProducts(db, ready, request), []);
+  assert.deepEqual(await listPublishedSizes(db, { query, readyToDispatch: true }), []);
+  assert.equal(await countPublishedProducts(db, filters, request), 1);
+  const page = await readPublishedPage(db, filters, request);
+  const [item] = page.products;
+  assert.equal(item.pricePaisa, before.pricePaisa);
+  assert.equal(item.inventoryQuantity, before.inventoryQuantity);
+  assert.equal(item.canSaveToCart, true);
+  const schema = productStructuredData({ ...item, media: [] }, { count: 0, average: null });
+  assert.equal(schema.offers?.availability, 'https://schema.org/OutOfStock');
+  const { PhoneProductSummary, ProductOfferPrice, ProductOfferProvider } =
+    await import('../components/catalog/product-offer-selection');
+  const detail = {
+    productId, offerSet: item.offerSet, initialOfferId: 'medium',
+    children: [
+      React.createElement(PhoneProductSummary, { ...item, name: item.nameEn, key: 'phone' }),
+      React.createElement(ProductOfferPrice, { ...item, key: 'price' }),
+    ],
+  };
+  const status = renderToStaticMarkup(React.createElement(ProductOfferProvider, detail));
+  assert.equal(status.match(/Shop on a break/g)?.length, 2);
+  assert.doesNotMatch(status, /Available to order|available for this option/);
+  assert.match(await shopHtml(db, query), /Shop on a break/);
+  const now = Date.now();
+  await setWishlistItem(db, { userId: owner.userId, productId, saved: true, now });
+  for (const rows of [page.products, await listPublishedProductsByMaker(db, owner.sellerId),
+    await listWishlist(db, owner.userId), await listHomepageLatestProducts(db),
+    await resolveRecentlyViewedProducts(db, { productIds: [productId], now, policy: { maxItems: 12, retentionDays: 90 } })]) {
+    assert.equal(rows[0]?.shopPaused, true);
+    assert.equal(rows[0]?.purchasable, false);
+  }
+  await saveShopHoliday(db, owner, { sellerId: owner.sellerId, paused: false, revision: paused.revision });
+  assert.equal(await countPublishedProducts(db, ready, request), 1);
+  assert.equal((await readPublishedPage(db, ready, request)).products[0].purchasable, true);
+  assert.deepEqual((await listPublishedSizes(db, { query, readyToDispatch: true })).map(row => row.label), ['Medium']);
+  assert.doesNotMatch(await shopHtml(db, query), /Shop on a break/);
+});
+
+void test('the brand filter shows the longest allowed label and rejects invalid labels in shared links and direct counts', async t => {
+  const brand = 'A'.repeat(maxBrandLength);
+  const f = await publishedOfferFixture({ brand });
+  t.after(f.dispose);
+  const html = await shopHtml(f.db, '', { brand });
+  assert.ok(html.includes(brand + ' (1)'));
+  assert.match(html, /Fictional new cup/);
+  assert.equal(await countPublishedProducts(f.db, { brands: [brand] }), 1);
+  for (const invalid of [brand + 'X', 'bad<name', 'bad\u0001name']) {
+    assert.match(await shopHtml(f.db, '', { brand: invalid }), /Choose up to 100 brands from the list/);
+    await assert.rejects(countPublishedProducts(f.db, { brands: [invalid] }), /Choose up to 100 brands from the list/);
+  }
+});
+
+void test('a scheduled order pause stops dispatch suggestions and availability labels but leaves stock and browsing intact', async t => {
+  const f = await publishedOfferFixture({ colours: true });
+  t.after(f.dispose);
+  const { db, sqlite, productId } = f;
+  sqlite.prepare('UPDATE products SET made_to_order=0,preparation_days=0 WHERE id=?').run(productId);
+  const { saveControl } = await import('../lib/control-centre/management');
+  const { showControl } = await import('../lib/control-centre/access');
+  const { StorefrontProductDetail } = await import('../components/catalog/storefront-product-detail');
+  const { getPublishedProductBySlug } = await import('../lib/db/repositories/products');
+  const { publicComparison } = await import('../lib/catalog/public-comparison');
+  const now = Date.now(), starts = now + 120000;
+  await saveControl(db, 'reviewer', {
+    key: 'orders', revision: null, currentStart: null, starts,
+    rule: { mode: 'paused', shops: [], checks: [] }, reason: 'Test the public dispatch filter',
+  }, now);
+  const query = 'indigo cup';
+  const filters = { query, readyToDispatch: true };
+  let clock = starts - 1;
+  t.mock.method(Date, 'now', () => clock);
+  const before = await readPublishedPage(db, filters);
+  assert.equal(before.total, 1);
+  assert.match(await shopHtml(db, query), /Ready to dispatch only/);
+  assert.equal((await listHomepageLatestProducts(db))[0].purchasable, true);
+  clock = starts;
+  assert.equal(await countPublishedProducts(db, filters), 0);
+  assert.equal((await readPublishedPage(db, filters)).total, 0);
+  assert.deepEqual(await listPublishedSizes(db, filters), []);
+  const [after] = await listPublishedProducts(db, { query });
+  assert.equal(after.inventoryQuantity, before.products[0].inventoryQuantity);
+  assert.equal(after.pricePaisa, before.products[0].pricePaisa);
+  assert.equal((await listHomepageLatestProducts(db))[0].purchasable, false);
+  const shop = await shopHtml(db, query);
+  assert.match(shop, /Find a gift/);
+  assert.match(shop, /New orders are paused/);
+  assert.match(shop, /Fictional new cup/);
+  assert.doesNotMatch(shop, /Ready to dispatch|name="ready"/);
+  assert.match(await shopHtml(db, query, { ready: '1' }), /Clear the dispatch filter/);
+  const comparison = await publicComparison(db, f.slug);
+  assert.equal(comparison.status, 'ready');
+  assert.equal(comparison.products[0].availability, 'New orders paused');
+  assert.ok(comparison.products[0].options.every(item => !item.available));
+  const product = await getPublishedProductBySlug(db, f.slug);
+  assert.ok(product);
+  const detail = renderToStaticMarkup(React.createElement(StorefrontProductDetail, {
+    product, deliveryRates: null, initialChoice: { offer: 'medium' },
+    newOrdersPaused: !await showControl(db, 'orders'),
+  }));
+  assert.equal(detail.match(/New orders paused/g)?.length, 2);
+  assert.doesNotMatch(detail, /Available to order|available for this option|Ready to dispatch/);
 });
 
 void test('English search joins words in any order, handles plurals, and puts direct matches first', async () => {

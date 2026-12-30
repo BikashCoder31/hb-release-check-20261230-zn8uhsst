@@ -1,3 +1,11 @@
+import { catalogueLabel, countLabel, withCounts } from '@/lib/catalog/filter-labels';
+import { filterEntries, resolveShopSearch, values, type ShopSearchParams } from '@/lib/catalog/shop-search';
+import { readControl, readGiftGuide, showControl } from '@/lib/control-centre/access';
+import { ComparePicker, ComparisonSummary } from '@/components/catalog/compare-picker';
+import { arrangeOccasions } from '@/lib/catalog/gift-seasons';
+import { listingOrderBlock } from '@/lib/catalog/order-availability';
+import { GiftFinder } from '@/components/catalog/gift-finder';
+import { nepalDayIso } from '@/lib/dates/nepal-calendar';
 import { env } from 'cloudflare:workers';
 import type { Metadata } from 'next';
 import Image from 'next/image';
@@ -12,22 +20,22 @@ import { ShopSort } from '@/components/catalog/shop-sort';
 import { HomepageBanner } from '@/components/homepage/homepage-banner';
 import { SiteFooter } from '@/components/layout/site-footer';
 import { SiteHeader } from '@/components/layout/site-header';
-import { loadShopQueryConfig, parseShopQueryCriteria, queryFieldPresentation } from '@/lib/catalog/shop-query';
+import { queryFieldPresentation } from '@/lib/catalog/shop-query';
+import { brandKey } from '@/lib/products/brand-names';
 import { productSearchHref } from '@/lib/catalog/product-search';
 import { companyPublicContacts } from '@/lib/content/company-details';
 import { storefrontPreview } from '@/lib/seo/brand';
 import { requireDatabase } from '@/lib/db/d1';
-import { PublicCatalogueRequest } from '@/lib/products/public-catalogue-query';
 import {
   readPublishedPage,
-  listActiveOccasions,
-  listPublicDiscoveryCategories,
+  listPublishedSizes,
+  listDiscoveryCounts,
+  listPublishedBrands,
   listPublishedProducts,
   type PublicCatalogueFilters,
   type PublicProductRow,
 } from '@/lib/db/repositories/products';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
-import { homepageBannerCatalogue, readShopHomepageBanners } from '@/lib/homepage/banner-storefront';
 import { mediaFrameClass, mediaObjectClass, mediaSizes } from '@/lib/media/responsive-media';
 
 export const dynamic = 'force-dynamic';
@@ -44,8 +52,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
   };
 }
 
-type ShopSearchParams = Record<string, string | string[] | undefined>;
-type TaxonomyOption = { slug: string; nameEn: string };
+type TaxonomyOption = { total?: number; slug: string; nameEn: string; nameNe?: string | null };
 type CatalogueSort = NonNullable<PublicCatalogueFilters['sort']>;
 const sortOptions = new Set<CatalogueSort>(['relevance', 'newest', 'price-low', 'price-high', 'name']);
 const shopShell = 'mx-auto w-[calc(100%-2rem)] max-w-[1264px] md:w-[calc(100%-6rem)]';
@@ -53,29 +60,10 @@ const chipClass = 'inline-flex min-h-11 cursor-pointer items-center justify-cent
 const chipColour = (active: boolean) => active ? 'border-[#14213d] bg-[#14213d] text-white' : 'border-[#d9c8ae] bg-[#fffdf9] text-[#14213d] hover:border-primary';
 const money = (paisa: number) => formatPaisaExact(paisa).replace(/\.00$/, '');
 
-function values(value: string | string[] | undefined) {
-  return [...new Set((Array.isArray(value) ? value : value ? [value] : []).map(item => item.trim()).filter(Boolean))];
-}
-
-function filterEntries(params: ShopSearchParams, omit: readonly string[] = []): [string, string][] {
-  const keys = ['q', 'sort', 'category', 'occasion', 'ready', 'maxPrice', 'custom.minimum_price_npr', 'banner'];
-  return keys.filter(key => !omit.includes(key)).flatMap(key => values(params[key]).map((value): [string, string] => [key, value]));
-}
-
 function shopHref(params: ShopSearchParams, key: string, next: readonly string[] = []) {
   const query = new URLSearchParams(filterEntries(params, [key]));
   for (const value of next) query.append(key, value);
   return query.size ? `/shop?${query}` : '/shop';
-}
-
-function readMaximumPrice(raw: string | string[] | undefined) {
-  if (raw === undefined || raw === '') return undefined;
-  if (typeof raw !== 'string' || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(raw))
-    throw new RangeError('Enter a maximum price in NPR using up to two decimal places.');
-  const [rupees, fraction = ''] = raw.split('.');
-  const amount = Number(rupees) * 100 + Number(fraction.padEnd(2, '0'));
-  if (amount > 100_000_000_000) throw new RangeError('The maximum price is outside the supported NPR range.');
-  return amount;
 }
 
 function HiddenFilters({ entries }: { entries: readonly [string, string][] }) {
@@ -83,7 +71,7 @@ function HiddenFilters({ entries }: { entries: readonly [string, string][] }) {
 }
 
 function TaxonomyFilter({ name, label, options, selected, params }: {
-  name: 'category' | 'occasion';
+  name: 'category' | 'occasion' | 'size' | 'brand' | 'material';
   label: string;
   options: readonly TaxonomyOption[];
   selected: readonly string[];
@@ -102,8 +90,8 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
           return (
             <li key={option.slug}>
               <Link href={shopHref(params, name, on ? selected.filter(slug => slug !== option.slug) : [...selected, option.slug])}
-                className="flex min-h-11 items-center rounded-lg px-2.5 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary">
-                {option.nameEn}{on ? <span className="ml-1 text-muted-foreground"> · Selected</span> : null}
+                className="flex min-h-11 items-center wrap-anywhere rounded-lg px-2.5 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary">
+                {catalogueLabel(option)}{on ? <span className="ml-1 text-muted-foreground"> · Selected</span> : null}
               </Link>
             </li>
           );
@@ -115,60 +103,45 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
 
 export default async function ShopPage({ searchParams }: { searchParams: Promise<ShopSearchParams> }) {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
-  const [params, categories, occasions, formState] = await Promise.all([
-    searchParams,
-    listPublicDiscoveryCategories(database),
-    listActiveOccasions(database),
-    loadShopQueryConfig(database).then((config) => ({ config, unavailable: false }),
-      () => ({ config: { formId: 'catalog.filters', version: 0, publishedAt: 0, fields: [] }, unavailable: true })),
+  const [search, giftGuide, compare, ordersOpen, ideas] = await Promise.all([
+    Promise.resolve(searchParams).then(params => resolveShopSearch(database, params)),
+    readGiftGuide(database),
+    showControl(database,'productCompare'),
+    showControl(database,'orders'),
+    readControl(database,'recipientIdeas').then(result => result.enabled ? result.setting.rule.recipientIdeas ?? [] : [], () => []),
   ]);
-  const formConfig = formState.config;
-  let priceCriteria: ReturnType<typeof parseShopQueryCriteria> = {};
-  let maximumPricePaisa: number | undefined;
-  let queryError = formState.unavailable ? 'Shop filters are unavailable. Refresh the page and try again.' : '';
-  try {
-    if (!formState.unavailable) priceCriteria = parseShopQueryCriteria(formConfig, params);
-    maximumPricePaisa = readMaximumPrice(params.maxPrice);
-  } catch (error) {
-    queryError = error instanceof Error ? error.message : 'Shop filters are unavailable.';
-  }
-
-  const query = (Array.isArray(params.q) ? params.q[0] : params.q)?.trim().slice(0, 100) ?? '';
-  const categorySet = new Set(categories.map(item => item.slug));
-  const occasionSet = new Set(occasions.map(item => item.slug));
-  const selectedCategories = values(params.category).filter(slug => categorySet.has(slug));
-  const selectedOccasions = values(params.occasion).filter(slug => occasionSet.has(slug));
+  const { categories, occasions, formState, formConfig, sizeFilters, brandFilters, discovery, params,
+    selectedMaterials, selectedSizes, selectedCategories, selectedOccasions, verifiedOrigin,
+    priceCriteria, maximumPricePaisa, maximumPriceNpr, queryError, query, categoryPage,
+    bannerId, catalogue, banners, collection, readyToDispatch, filterValues } = search;
+  let { selectedBrands } = search;
   const occasionTitle = occasions.filter(item => selectedOccasions.includes(item.slug)).map(item => item.nameEn).join(', ');
-  const categoryPage = selectedCategories.length === 1 && !query
-    ? categories.find(category => category.slug === selectedCategories[0]) : undefined;
-  const bannerId = values(params.banner)[0]?.slice(0, 80);
-  const catalogue = new PublicCatalogueRequest(database);
-  const banners = await readShopHomepageBanners(database, categories, { categoryId: categoryPage?.id, bannerId }, catalogue.now, catalogue)
-    .catch(() => []);
-  const collection = bannerId ? banners[0] : undefined;
-  const collectionFilters = collection ? homepageBannerCatalogue(collection, categories) : null;
-  if (bannerId && !collection) queryError = 'This collection is no longer available.';
-  const readyToDispatch = params.ready === '1';
-  const maximumPriceNpr = maximumPricePaisa === undefined ? undefined : String(maximumPricePaisa / 100);
   const sortValue = values(params.sort)[0] as CatalogueSort | undefined;
   const sort = sortValue && sortOptions.has(sortValue) ? sortValue : query ? 'relevance' : 'newest';
   const pageValue = Number(Array.isArray(params.page) ? params.page[0] : params.page);
   const page = Number.isInteger(pageValue) && pageValue > 0 ? Math.min(pageValue, 10_000) : 1;
   const pageSize = 20;
-  const activeCount = selectedCategories.length + selectedOccasions.length + Number(readyToDispatch)
+  const activeCount = selectedMaterials.length + Number(verifiedOrigin) + selectedBrands.length + selectedSizes.length + selectedCategories.length + selectedOccasions.length + Number(readyToDispatch)
     + Number(maximumPricePaisa !== undefined) + Number(priceCriteria.minimumPricePaisa !== undefined);
-  const collectionCategory = collectionFilters?.categorySlugs?.[0];
-  const outsideCollection = collectionCategory && selectedCategories.length > 0 && !selectedCategories.includes(collectionCategory);
-  const filterValues = { query,
-    categorySlugs: collectionFilters?.categorySlugs ?? selectedCategories,
-    productIds: outsideCollection ? [] : collectionFilters?.productIds,
-    occasionSlugs: selectedOccasions,
-    minimumPricePaisa: priceCriteria.minimumPricePaisa, maximumPricePaisa, readyToDispatch };
-  const { total, products } = queryError ? { total: 0, products: [] }
-    : await readPublishedPage(database, { ...filterValues, sort, page, limit: pageSize }, catalogue);
+  const [{total,products}, sizeCounts, brandCounts, counts] = await Promise.all([
+    queryError ? {total:0,products:[]} : readPublishedPage(database, { ...filterValues, sort, page, limit: pageSize }, catalogue),
+    !sizeFilters||queryError ? [] : listPublishedSizes(database,filterValues,catalogue),
+    !brandFilters||queryError ? [] : listPublishedBrands(database,filterValues,catalogue),
+    !discovery || queryError ? undefined : listDiscoveryCounts(database, filterValues, catalogue),
+  ]);
+  selectedBrands=[...new Set(selectedBrands.map(value=>brandCounts.find(row=>brandKey(row.label)===brandKey(value))?.label??value))];
+  params.brand=selectedBrands;
+  const brandOptions = brandCounts.map(({label,total})=>({slug:label,nameEn:label+' ('+total+')'}));
+  const sizeOptions = [...sizeCounts,...selectedSizes.filter(label=>!sizeCounts.some(row=>row.label===label)).map(label=>({label,total:0}))]
+    .map(({label,total})=>({slug:label,nameEn:label+' ('+total+')'}));
+  const filterCategories = withCounts(categories, counts?.categories);
+  const filterOccasions = withCounts(occasions, counts?.occasions);
+  const materialOptions = counts ? [...counts.materials,
+    ...selectedMaterials.filter(label => !counts.materials.some(row => row.label === label)).map(label => ({label, total: 0}))]
+    .map(({label, total}) => ({slug: label, nameEn: countLabel(label, total)})) : [];
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages);
-  const alternatives = !collection && !queryError && !products.length && (query || activeCount)
+  const alternatives = !verifiedOrigin && !selectedMaterials.length && !collection && !queryError && !products.length && (query || activeCount)
     ? await listPublishedProducts(database, { categorySlugs: selectedCategories, limit: 4 }, catalogue) : [];
   const suggestedCategory = categories.find(category => category.slug === selectedCategories[0])
     ?? categories.find(category => category.nameEn === alternatives[0]?.categoryName);
@@ -176,6 +149,9 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const shorterQueries = [...new Set([words.slice(0, 2).join(' '), words.at(-1) ?? ''])]
     .filter(candidate => candidate.length > 1 && candidate !== query);
   const searchField = queryFieldPresentation('catalog.filters', formConfig, 'q', { label: 'Search the shop', placeholder: 'Search within these filters…' });
+  const suggestionFilters = new URLSearchParams(filterEntries(params, ['q', 'sort'])).toString();
+  const categoryField = queryFieldPresentation('catalog.filters', formConfig, 'category', { label: 'Category' });
+  const occasionField = queryFieldPresentation('catalog.filters', formConfig, 'occasion', { label: 'Occasion' });
   const sortField = queryFieldPresentation('catalog.filters', formConfig, 'sort', { label: 'Sort' });
   return (
     <div className="min-h-screen bg-[#f5efe3] text-[#14213d]">
@@ -198,19 +174,74 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
             className="flex min-h-14 items-center gap-2 rounded-2xl border border-[#d9c8ae] bg-[#fffdf9] p-1.5 pl-3 focus-within:border-[#14213d] focus-within:ring-2 focus-within:ring-[#14213d]/15 sm:gap-3 sm:pl-5">
             <HiddenFilters entries={filterEntries(params, ['q'])} />
             <Search className="size-5 shrink-0 text-[#675b4e]" aria-hidden="true" />
-            <SearchSuggestionField key={query} id="shop-results-search" initialQuery={query} label={searchField.label}
+            <SearchSuggestionField key={JSON.stringify([query,suggestionFilters])} filters={suggestionFilters} id="shop-results-search" initialQuery={query} label={searchField.label}
               placeholder={searchField.placeholder} helpId={searchField.helpText ? 'shop-results-search-help' : undefined}
               className="min-h-11 w-full border-0 bg-transparent p-0 text-base text-[#14213d] placeholder:text-muted-foreground focus-visible:ring-0" />
             <button type="submit" className="min-h-11 shrink-0 rounded-xl bg-[#a8232e] px-3.5 text-sm font-semibold text-white hover:bg-[#8f1b25] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Search</button>
           </form>
           {searchField.helpText ? <p id="shop-results-search-help" className="mt-1 text-sm text-muted-foreground">{searchField.helpText}</p> : null}
         </search>
+        {!ordersOpen && (
+          <p className="text-sm font-semibold">
+            New orders are paused. You can still browse and save items.
+            {readyToDispatch && <Link className="ml-2 inline-flex min-h-11 items-center underline" href={shopHref(params, 'ready')}>Clear the dispatch filter</Link>}
+          </p>
+        )}
+        {compare && <ComparisonSummary/>}
+        {giftGuide && !queryError && !bannerId ? (
+          <GiftFinder {...await arrangeOccasions(database, occasions, catalogue.now)} guide={giftGuide} ideas={ideas} ordersOpen={ordersOpen} categories={categories} occasions={occasions} today={nepalDayIso(catalogue.now)} />
+        ) : null}
         {queryError ? <p role="alert" className="rounded-xl border border-destructive p-4 text-sm text-destructive">{queryError} <Link href="/shop" className="inline-flex min-h-11 items-center font-semibold underline">Clear all filters</Link></p> : null}
 
+        {!queryError && (
+            <div aria-label="Quick filters" className="flex flex-wrap items-start gap-2">
+              {ordersOpen && <Link href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
+                className={`${chipClass} ${chipColour(readyToDispatch)}`}>
+                {countLabel('Ready to dispatch', counts?.ready)}{readyToDispatch ? <span className="sr-only"> · Selected, remove filter</span> : null}
+              </Link>}
+              {counts && <Link href={shopHref(params, 'verifiedOrigin', verifiedOrigin ? [] : ['1'])}
+                className={`${chipClass} ${chipColour(verifiedOrigin)}`}>
+                {countLabel('Verified origin', counts.verifiedOrigin)}
+                {verifiedOrigin && <span className="sr-only"> · Selected, remove filter</span>}
+              </Link>}
+              <details className="relative">
+                <summary className={`${chipClass} ${chipColour(maximumPricePaisa !== undefined)} list-none [&::-webkit-details-marker]:hidden`}>
+                  {maximumPricePaisa === undefined ? 'Price' : `Up to ${money(maximumPricePaisa)}`}
+                </summary>
+                <form data-form-id="catalog.filters" action="/shop" method="get" className="z-30 mt-2 w-48 max-w-[calc(100vw-3rem)] space-y-2 rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-3 shadow-lg sm:absolute">
+                  <HiddenFilters entries={filterEntries(params, ['maxPrice'])} />
+                  <label htmlFor="quick-max-price" className="block text-sm font-semibold">Maximum price in NPR</label>
+                  <input id="quick-max-price" name="maxPrice" type="number" min="0" max="1000000000" step="0.01" inputMode="decimal"
+                    defaultValue={maximumPriceNpr} className="min-h-11 w-full rounded-lg border bg-white px-2" />
+                  <button type="submit" className="min-h-11 w-full rounded-lg bg-[#14213d] px-3 text-sm font-semibold text-white">Apply price</button>
+                  {maximumPricePaisa !== undefined ? <Link href={shopHref(params, 'maxPrice')} className="inline-flex min-h-11 items-center text-sm text-primary underline">Clear price</Link> : null}
+                </form>
+              </details>
+              <TaxonomyFilter name="category" label={categoryField.label} options={filterCategories} selected={selectedCategories} params={params} />
+              <TaxonomyFilter name="brand" label="Brand" options={brandOptions} selected={selectedBrands} params={params} />
+              <TaxonomyFilter name="material" label="Checked material" options={materialOptions} selected={selectedMaterials} params={params} />
+              <TaxonomyFilter name="size" label="Size" options={sizeOptions} selected={selectedSizes} params={params} />
+              <TaxonomyFilter name="occasion" label={occasionField.label} options={filterOccasions} selected={selectedOccasions} params={params} />
+              <MobileCatalogFilters chip activeCount={activeCount}>
+                <CatalogueFilters query={query} categories={filterCategories} occasions={filterOccasions}
+                  discovery={counts && {verifiedOrigin, verifiedCount: counts.verifiedOrigin, readyCount: counts.ready}}
+                  materials={materialOptions} selectedMaterials={selectedMaterials} selectedCategories={selectedCategories}
+                  selectedOccasions={selectedOccasions} sort={sort} config={formConfig} unavailable={formState.unavailable}
+                  brands={brandOptions} selectedBrands={selectedBrands}
+                  bannerId={collection?.id} sizes={sizeOptions} selectedSizes={selectedSizes}
+                  minimumPriceNpr={priceCriteria.minimumPriceNpr} shopperFilters={{ maximumPriceNpr, readyToDispatch, ordersOpen }}
+                  idPrefix="full-catalogue" presentation="sheet" />
+              </MobileCatalogFilters>
+            </div>
+        )}
         {!queryError && !products.length && (query || activeCount) && !collection ? (
           <>
             <section className="max-w-[55rem] space-y-4 rounded-2xl border border-[#e2d6c2] bg-[#fffdf9] p-5 sm:p-8">
               <h1 className="wrap-break-word font-heading text-3xl font-semibold">{query ? `No results for “${query}”` : 'No products match these filters'}</h1>
+              {verifiedOrigin && <Link href={shopHref(params,'verifiedOrigin')} className="inline-flex min-h-11 items-center font-semibold underline">Clear verified origin</Link>}
+              {selectedMaterials.length>0 && <Link href={shopHref(params,'material')} className="inline-flex min-h-11 items-center font-semibold underline">Clear material filter</Link>}
+              {selectedBrands.length>0&&<Link href={shopHref(params,'brand')} className="inline-flex min-h-11 items-center font-semibold underline">Clear brand filter</Link>}
+              {selectedSizes.length>0&&<Link href={shopHref(params,'size')} className="inline-flex min-h-11 items-center font-semibold underline">Clear size filter</Link>}
               <p className="text-[#46536f]">Try fewer words, or browse one of these:</p>
               <div className="flex flex-wrap gap-2">
                 {shorterQueries.map(candidate => <Link key={candidate} href={shopHref({}, 'q', [candidate])} className={`${chipClass} ${chipColour(false)} wrap-break-word`}>{candidate}</Link>)}
@@ -223,7 +254,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
                   className="inline-flex min-h-11 items-center font-semibold text-[#a8232e] underline">Ask us on WhatsApp</a> and we’ll help you look.</span>
               </p>
             </section>
-            {alternatives.length ? <section aria-label="You might like" className="space-y-4"><h2 className="text-lg font-semibold">You might like</h2><ShopProductGrid products={alternatives} /></section> : null}
+            {alternatives.length ? <section aria-label="You might like" className="space-y-4"><h2 className="text-lg font-semibold">You might like</h2><ShopProductGrid products={alternatives} compare={compare} ordersOpen={ordersOpen}/></section> : null}
           </>
         ) : (
           <>
@@ -238,35 +269,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
               </div>
               <ShopSort entries={filterEntries(params, ['sort'])} value={sort} {...sortField} />
             </div>
-            <div aria-label="Quick filters" className="flex flex-wrap items-start gap-2">
-              <Link href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
-                className={`${chipClass} ${chipColour(readyToDispatch)}`}>
-                Ready to dispatch{readyToDispatch ? <span className="sr-only"> · Selected, remove filter</span> : null}
-              </Link>
-              <details className="relative">
-                <summary className={`${chipClass} ${chipColour(maximumPricePaisa !== undefined)} list-none [&::-webkit-details-marker]:hidden`}>
-                  {maximumPricePaisa === undefined ? 'Price' : `Up to ${money(maximumPricePaisa)}`}
-                </summary>
-                <form data-form-id="catalog.filters" action="/shop" method="get" className="z-30 mt-2 w-48 max-w-[calc(100vw-3rem)] space-y-2 rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-3 shadow-lg sm:absolute">
-                  <HiddenFilters entries={filterEntries(params, ['maxPrice'])} />
-                  <label htmlFor="quick-max-price" className="block text-sm font-semibold">Maximum price in NPR</label>
-                  <input id="quick-max-price" name="maxPrice" type="number" min="0" max="1000000000" step="0.01" inputMode="decimal"
-                    defaultValue={maximumPriceNpr} className="min-h-11 w-full rounded-lg border bg-white px-2" />
-                  <button type="submit" className="min-h-11 w-full rounded-lg bg-[#14213d] px-3 text-sm font-semibold text-white">Apply price</button>
-                  {maximumPricePaisa !== undefined ? <Link href={shopHref(params, 'maxPrice')} className="inline-flex min-h-11 items-center text-sm text-primary underline">Clear price</Link> : null}
-                </form>
-              </details>
-              <TaxonomyFilter name="category" label="Category" options={categories} selected={selectedCategories} params={params} />
-              <TaxonomyFilter name="occasion" label="Occasion" options={occasions} selected={selectedOccasions} params={params} />
-              <MobileCatalogFilters chip activeCount={activeCount}>
-                <CatalogueFilters query={query} categories={categories} occasions={occasions} selectedCategories={selectedCategories}
-                  selectedOccasions={selectedOccasions} sort={sort} config={formConfig} unavailable={formState.unavailable}
-                  bannerId={collection?.id}
-                  minimumPriceNpr={priceCriteria.minimumPriceNpr} shopperFilters={{ maximumPriceNpr, readyToDispatch }}
-                  idPrefix="full-catalogue" presentation="sheet" />
-              </MobileCatalogFilters>
-            </div>
-            {products.length ? <ShopProductGrid products={products} sponsored={collection?.campaign?.type === 'sponsored'} /> : !queryError ? (
+            {products.length ? <ShopProductGrid showOrigin={Boolean(counts && verifiedOrigin)} showMaterials={Boolean(counts && selectedMaterials.length)} products={products} compare={compare} ordersOpen={ordersOpen} sponsored={collection?.campaign?.type === 'sponsored'} /> : !queryError ? (
               <div className="rounded-2xl border border-[#e2d6c2] bg-[#fffdf9] px-6 py-14 text-center">
                 <PackageOpen className="mx-auto size-10 text-primary" aria-hidden="true" />
                 <h2 className="mt-4 font-heading text-2xl">{collection ? 'No products match these filters' : 'The first collection is being prepared'}</h2>
@@ -286,14 +289,19 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   );
 }
 
-function ShopProductGrid({ products, sponsored = false }: { products: readonly PublicProductRow[]; sponsored?: boolean }) {
+function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, showOrigin, showMaterials }: {
+  showOrigin?: boolean; showMaterials?: boolean;
+  products: readonly PublicProductRow[]; sponsored?: boolean; compare: boolean; ordersOpen: boolean;
+}) {
   const firstPhoto = products.findIndex(product => product.primaryMediaId);
   return (
     <div className="grid grid-cols-2 gap-x-4 gap-y-6 md:gap-x-5 lg:grid-cols-4">
       {products.map((product, index) => {
-        const ready = product.purchasable && product.inventoryQuantity > 0 && !product.madeToOrder && product.preparationDays === 0;
+        const blocked = listingOrderBlock(product, ordersOpen);
+        const ready = !blocked && !product.madeToOrder && product.preparationDays === 0;
         return (
-          <Link key={product.id} href={productSearchHref(product.slug, product.matchedColour?.id)} prefetch={false} className="group min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
+          <div key={product.id} className="min-w-0">
+          <Link href={productSearchHref(product.slug, product.matchedColour?.id, product.matchedSizeOffer)} prefetch={false} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
             <div data-media-frame="cover" className={mediaFrameClass('cover', 'aspect-square rounded-[14px] border border-[#e2d6c2] bg-[#fffdf9]')}>
               {product.primaryMediaId ? (
                 <Image src={`/api/product-media/${product.primaryMediaId}`} alt={product.nameEn} data-media-mode="cover" width={720} height={720}
@@ -314,8 +322,12 @@ function ShopProductGrid({ products, sponsored = false }: { products: readonly P
             </p>
             <p className="mt-2 font-semibold">{product.pricePaisa === null ? 'Price unavailable'
               : <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />}</p>
-            {!product.purchasable || product.inventoryQuantity < 1 ? <p className="mt-1 text-xs text-[#675b4e]">Currently unavailable to order</p> : null}
+            {showOrigin && product.originEvidenceStatus === 'verified' && <p className="mt-1 text-sm wrap-anywhere">Verified origin · {product.originDisclosure}</p>}
+            {showMaterials && product.materials && <p className="mt-1 text-sm wrap-anywhere">Checked materials · {product.materials}</p>}
+            {blocked && <p className="mt-1 text-xs text-[#675b4e]">{blocked}</p>}
           </Link>
+          {compare && <ComparePicker slug={product.slug} name={product.nameEn}/>}
+          </div>
         );
       })}
     </div>

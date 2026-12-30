@@ -1,3 +1,4 @@
+import { reviewLedgerPresent } from '../incentives/review-reward-funding';
 import { logDatabaseFailure } from '../db/safe-error';
 import { independentLedgerSql as independent, independentOrderItemSql } from '../payments/company-owned';
 import { managedSettlementReadySql } from '../managed-commerce/settlement-readiness';
@@ -446,7 +447,7 @@ function definitions(): Definition[] {
   return out;
 }
 
-function sourceRows(group: AccountingGroup): string[] {
+function sourceRows(group: AccountingGroup, includeReviewRewards: boolean): string[] {
   function row(
     kind: SourceKind,
     table: string,
@@ -596,6 +597,8 @@ function sourceRows(group: AccountingGroup): string[] {
       ];
     case 'loyalty':
       return [
+        ...(includeReviewRewards ? [row('review_reward', 'review_points_awards', 'id', 'NULL',
+          'created_at', "'verified review points'", 'NULL', 'id', 'awarded_points')] : []),
         row(
           'loyalty_claim',
           'loyalty_daily_claims',
@@ -669,6 +672,7 @@ const sectionKinds: Record<
     'referral_redemption',
     'promo_redemption',
     'loyalty_claim',
+    'review_reward',
     'loyalty_redemption',
     'gift_card',
   ],
@@ -756,7 +760,8 @@ async function readSnapshot(db: D1Database, query: AccountingQuery, observedAt: 
     ctes.push(
       makerCte(mariaDb),
     );
-  const rows = [...available].flatMap(sourceRows).map(sql => unionBranch(sql, mariaDb, true));
+  const includeReviewRewards = available.has('loyalty') && await reviewLedgerPresent(db);
+  const rows = [...available].flatMap(group=>sourceRows(group,includeReviewRewards)).map(sql => unionBranch(sql, mariaDb, true));
   const emptyRows =
     "SELECT '' AS sourceKind,'' AS sourceId,0 AS recordedAt,NULL AS amount,NULL AS points,'' AS state,NULL AS model,'' AS reference WHERE 1=0";
   ctes.push(
@@ -768,7 +773,7 @@ async function readSnapshot(db: D1Database, query: AccountingQuery, observedAt: 
     const count = available.has(group)
       ? group === 'suppliers'
         ? '(SELECT COUNT(*) FROM managed_supplier_obligations)'
-        : `(SELECT COUNT(*) FROM (${sourceRows(group).map(sql => unionBranch(sql, mariaDb, true)).join(' UNION ALL ')}) counted)`
+        : `(SELECT COUNT(*) FROM (${sourceRows(group,includeReviewRewards).map(sql => unionBranch(sql, mariaDb, true)).join(' UNION ALL ')}) counted)`
       : 'NULL';
     parts.push(blank('coverage', group, text(count)));
   }

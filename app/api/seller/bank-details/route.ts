@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofSubmission } from '@/lib/sellers/proof-storage';
 import {hasActorIntentMismatch} from '@/lib/http/actor-intent';
 import { env } from 'cloudflare:workers';
 import { requireSellerCenterApi, SellerCenterAuthorizationError } from '@/lib/auth/seller-center';
@@ -59,16 +60,17 @@ export async function POST(request: Request) {
     const error = validateSellerDocument(file) ?? await validateSellerDocumentContent(file);
     if (error) throw new SellerBankError(error, 400);
     const bytes=await file.arrayBuffer(),contentHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
-    const id='bank-'+await digestFormRequest({actorId:actor.userId,commandId,revision,details,name:file.name,type:file.type,contentHash,changeRequestId,permissionId});
+    const baseId='bank-'+await digestFormRequest({actorId:actor.userId,commandId,revision,details,name:file.name,type:file.type,contentHash,changeRequestId,permissionId});
+    const {id,saved}=await sellerProofSubmission(db,bindings,profile.sellerId,baseId);
     const objectKey = `private/seller-documents/${profile.sellerId}/${id}`;
-    if(!await db.prepare('SELECT 1 FROM seller_documents WHERE id=? AND seller_id=?').bind(id,profile.sellerId).first()){
+    if(!saved){
       const current = await sellerBankState(db, profile.sellerId,typeof changeRequestId==='string'?changeRequestId:undefined);
       if (current.revision !== revision) throw new SellerBankError('Bank details changed. Review the current bank record before submitting.');
       if(current.status==='verified'||changeRequestId){if(typeof changeRequestId!=='string'||typeof permissionId!=='string')throw new SellerBankError('Request scoped permission before replacing reviewed bank details.');
         await currentProtectedPermission(db,profile.sellerId,changeRequestId,permissionId,actor.userId);}
       await db.prepare(`INSERT OR IGNORE INTO audit_logs(id,actor_id,action,subject_type,subject_id,next_json,created_at)
         VALUES(?,?,'seller.document.upload_started','seller_document',?,?,?)`).bind(`upload-${id}`,actor.userId,id,JSON.stringify({sellerId:profile.sellerId,objectKey}),Date.now()).run();
-      await requireMediaBucket(bindings).put(objectKey,bytes,{httpMetadata:{contentType:file.type},customMetadata:{sellerId:profile.sellerId,documentKind:'bank_verification'}});
+      await putSellerProof(bindings,requireMediaBucket(bindings),objectKey,bytes,{httpMetadata:{contentType:file.type},customMetadata:{sellerId:profile.sellerId,documentKind:'bank_verification'}});
     }
     await submitSellerBankDetails(db, { sellerId: profile.sellerId, actorId: actor.userId, revision, details,commandId, now: Date.now(),
       ...(typeof changeRequestId==='string'&&typeof permissionId==='string'?{changeRequestId,permissionId}:{}),

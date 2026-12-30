@@ -1,6 +1,8 @@
+import { showControl } from '@/lib/control-centre/access';
 import { publicTrackingReferenceSql } from '../riders/public-tracking';
 import { ONE_HOUR_BANK_TRANSFER_NOTICE } from '../commerce/order-presentation';
 import { MANUAL_BANK_TRANSFER_WINDOW_MS } from '../payments/manual-payment-deadline';
+import { pendingBankTransfer } from '../payments/issued-bank-account';
 import {emailApplicationOrigin} from './origin';
 import { payableOrderTotalSql } from '../db/repositories/platform-service-fee';
 import { orderProgress } from '../orders/progress';
@@ -15,6 +17,7 @@ import {
   orderEmailSkipReason,
 } from './order-update-policy';
 export interface OrderEmailData {
+  reviewsOpen?: boolean;
   firstCodPending?: boolean | number;
   orderId?: string;
   customerId?: string | null;
@@ -109,7 +112,7 @@ export function buildOrderEmail(data: OrderEmailData, origin: string, options: {
     emailMoney(data.promoPaisa),
   ]);
   if (data.trackingCode) facts.push(['Delivery reference', data.trackingCode]);
-  const rating = status === 'delivered' && data.customerId;
+  const rating = status === 'delivered' && data.customerId && data.reviewsOpen !== false;
   const phone = status === 'awaiting_cod_confirmation' && data.maskedPhone;
   const help = status === 'delivered' && data.returnDays
     ? 'For eligible items, request a change-of-mind return within ' + data.returnDays + ' days of delivery. For other concerns, use Get help on the order.'
@@ -135,14 +138,13 @@ export function buildOrderEmail(data: OrderEmailData, origin: string, options: {
 
 type OrderEmailRow = OrderEmailData & { customerPhone?: string; returnSnapshot?: string };
 
-async function orderEmailDetails(db: D1Database, data: OrderEmailRow) {
+async function orderEmailDetails(db: D1Database, data: OrderEmailRow, now: number) {
   if (!data.orderId) return;
+  if (data.currentStatus==='delivered' && data.customerId) data.reviewsOpen=await showControl(db,'reviews');
   if (data.paymentMode === 'prepaid' && data.eventStatus === 'placed' && data.currentStatus === 'placed') {
-    const pendingWindow = await db.prepare(`SELECT 1 FROM manual_payment_cutoffs
-      WHERE order_id=? AND deadline_at-issued_at=? AND cutoff_at=deadline_at
-        AND paid_at IS NULL AND closed_at IS NULL`)
-      .bind(data.orderId, MANUAL_BANK_TRANSFER_WINDOW_MS).first();
-    if (pendingWindow) data.unpaidTransferNotice = ONE_HOUR_BANK_TRANSFER_NOTICE;
+    const pending = await pendingBankTransfer(db, data.orderId, now);
+    if (pending && pending.deadlineAt - pending.issuedAt === MANUAL_BANK_TRANSFER_WINDOW_MS && pending.cutoffAt === pending.deadlineAt)
+      data.unpaidTransferNotice = ONE_HOUR_BANK_TRANSFER_NOTICE;
   }
   if (data.firstCodPending) {
     const digits = data.customerPhone?.replace(/\D/g, '');
@@ -310,14 +312,15 @@ export async function deliverOrderEmails(
         cancelled++;
         continue;
       }
-      if (validMailRecipient(data.email)) await orderEmailDetails(db, data);
+      if (validMailRecipient(data.email)) await orderEmailDetails(db, data, options.now ?? Date.now());
       const message=validMailRecipient(data.email)?buildOrderEmail(data,origin,{transport:mail.transport}):{to:data.email,subject:'',text:'',html:''};
       const outcome=await deliverDurably(db,mail,message,{
         queueKind:'order',queueId:job.id,claimToken:claim,attemptNumber:data.attempts??job.attempts+1,
         now:()=>options.now??Date.now(),
         validate:async()=>{
           const current=await db.prepare(`SELECT o.customer_email AS email,o.status AS currentStatus,j.order_status AS eventStatus,j.created_at AS occurredAt FROM order_email_jobs j JOIN orders o ON o.id=j.order_id WHERE j.id=? AND j.claim_token=? AND j.lease_until>?`).bind(job.id,claim,options.now??Date.now()).first<{email:string;currentStatus:string;eventStatus:string;occurredAt:number}>();
-          return !!current && current.email===data.email && !orderEmailSkipReason(current.eventStatus,current.currentStatus,current.occurredAt,options.now??Date.now());
+          if (!current || current.email!==data.email || orderEmailSkipReason(current.eventStatus,current.currentStatus,current.occurredAt,options.now??Date.now())) return false;
+          return !data.unpaidTransferNotice || !!(data.orderId && await pendingBankTransfer(db,data.orderId,options.now??Date.now()));
         },
       });
       if(outcome.outcome!=='accepted'&&outcome.outcome!=='captured'){

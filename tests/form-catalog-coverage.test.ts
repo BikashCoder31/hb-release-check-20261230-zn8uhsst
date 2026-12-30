@@ -57,6 +57,25 @@ void test('cart, logout and local-role controls retain explicit protected no-ans
   }
 });
 
+void test('registered shop evidence stays in the private seller workflow', () => {
+  const id = 'seller.conversion-evidence';
+  const form = FORM_REGISTRY[id];
+  assert.equal(form.audience, 'seller');
+  assert.deepEqual(IMPLEMENTED_FORM_ADAPTERS[id], {
+    formId: id, route: '/api/seller-applications/transition/conversion/evidence', mode: 'operation',
+  });
+  assert.equal(isFormCatalogEditable(form), false);
+  assert.equal(form.capabilities.answerBehavior, 'none');
+  assert.deepEqual(form.capabilities.customFieldTypes, []);
+  for (const key of ['registrationAuthority', 'registrationNumber', 'taxMode', 'taxRegistrationNumber',
+    'businessRegistration', 'panCertificate', 'vatCertificate', 'representativeIdentity']) {
+    assert.equal(form.baseFields.find(field => field.key === key)?.capability, 'protected', key);
+    assert.throws(() => validateAnswersForDefinition(form, {
+      formId: id, version: 1, publishedAt: 1, fields: [],
+    }, [{ fieldId: key, value: 'private-input' }]), key);
+  }
+});
+
 void test('security and backup controls reject configurable questions and generic secret answers without requiring publication', () => {
   const controls = [
     ['system.google-link', '/api/auth/google/link', 'customer'],
@@ -69,7 +88,12 @@ void test('security and backup controls reject configurable questions and generi
     ['system.security-mfa-setup', '/api/security/setup', 'staff'],
     ['system.security-mfa-activation', '/api/security/confirm', 'staff'],
     ['system.security-recovery-codes', '/api/security/recovery', 'staff'],
-    ['system.security-mfa-disable', '/api/security/disable', 'super_admin'],
+    ['system.security-mfa-disable', '/api/security/disable', 'staff'],
+    ['system.customer-mfa-verify', '/api/security/verify', 'customer'],
+    ['system.customer-mfa-setup', '/api/security/setup', 'customer'],
+    ['system.customer-mfa-activation', '/api/security/confirm', 'customer'],
+    ['system.customer-recovery-codes', '/api/security/recovery', 'customer'],
+    ['system.customer-mfa-disable', '/api/security/disable', 'customer'],
   ] as const;
   for (const [id, route, audience] of controls) {
     const definition = FORM_REGISTRY[id];

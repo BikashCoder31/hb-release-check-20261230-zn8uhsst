@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readProductPreview } from '../app/admin/products/preview/[id]/preview-data';
+import { saveControl } from '../lib/control-centre/management';
 import { getPublishedProductBySlug } from '../lib/db/repositories/products';
 import { saveProductWorkspace } from '../lib/products/intake-workspace';
 import { productPublicationFixture, publicationSnapshot } from './helpers/product-publication-fixture';
@@ -63,7 +64,8 @@ void test('private storefront preview projects the exact owner draft and the sub
 });
 
 void test('product preview pages and photos have the same current access boundary and leave the storefront unpublished', async () => {
-  const f = await productPublicationFixture('', undefined, true);
+  const chart = 'sizechart_preview';
+  const f = await productPublicationFixture('', undefined, true, undefined, [chart]);
   try {
     const paths = {
       page: 'app/admin/products/preview/[id]/page.tsx',
@@ -96,6 +98,9 @@ void test('product preview pages and photos have the same current access boundar
         MEDIA: {
           async get(key: string) {
             bucketReads++;
+            if (key === 'private/' + chart + '.png') {
+              return { body: new Response(new Uint8Array(100)).body, size: 100, customMetadata: { contentDigest: 'fixture-digest-' + chart, uploadId: chart } };
+            }
             assert.equal(key, 'private/fictional-cup.png');
             return { body: new Response(new Uint8Array(100)).body, size: 100, customMetadata: { contentDigest: 'fixture-digest', uploadId: 'photo' } };
           },
@@ -122,9 +127,9 @@ void test('product preview pages and photos have the same current access boundar
     const draftId = f.attached.id;
     const caseId = f.sent.caseId;
     const render = (id: string, source?: string) => page.default({ params: Promise.resolve({ id }), searchParams: Promise.resolve({ source }) });
-    const photo = (id: string, version: string, source = '') => media.GET(
-      new Request(`http://localhost:3018/admin/products/preview/${id}/media/photo?version=${version}${source}`),
-      { params: Promise.resolve({ id, mediaId: 'photo' }) },
+    const photo = (id: string, version: string, source = '', mediaId = 'photo') => media.GET(
+      new Request(`http://localhost:3018/admin/products/preview/${id}/media/${mediaId}?version=${version}${source}`),
+      { params: Promise.resolve({ id, mediaId }) },
     );
     const notFound = { status: 404 };
 
@@ -139,6 +144,13 @@ void test('product preview pages and photos have the same current access boundar
     const ownerHtml = renderToStaticMarkup(await render(draftId));
     assert.match(ownerHtml, /Preview — not live/);
     assert.match(ownerHtml, /Fictional new cup/);
+    assert.ok(ownerHtml.includes('/media/' + chart));
+    assert.equal((await photo(draftId, f.attached.versionId, '', chart)).status, 200);
+    await saveControl(f.db, 'reviewer', {
+      key: 'sizeChartImages', rule: { mode: 'paused', shops: [], checks: [] },
+      reason: 'Pause chart photos while checking the customer preview.', revision: null, starts: null, currentStart: null,
+    });
+    assert.equal((await photo(draftId, f.attached.versionId, '', chart)).status, 404);
     assert.match(ownerHtml, /Delivery estimate/);
     assert.match(ownerHtml, /\/seller\/products\/new\?draftId=/);
     assert.doesNotMatch(ownerHtml, /Add to cart|Buy now|Review this item|\/checkout|application\/ld\+json|Private review note/);
@@ -152,13 +164,15 @@ void test('product preview pages and photos have the same current access boundar
     fixture.subject = 'delegate';
     const staffHtml = renderToStaticMarkup(await render(caseId, 'publication'));
     assert.match(staffHtml, /Fictional new cup/);
+    assert.ok(!staffHtml.includes('/media/' + chart));
+    assert.equal((await photo(caseId, f.sent.versionId, '&source=publication', chart)).status, 404);
     assert.ok(staffHtml.includes('/admin/products/publications/' + caseId + '?returnTo=%2Fadmin%2Fproducts'));
     assert.ok(renderToStaticMarkup(await render(caseId, 'case')).includes('/admin/products/intakes/' + caseId));
     assert.equal((await photo(caseId, f.sent.versionId, '&source=publication')).status, 200);
     f.sqlite.exec("UPDATE staff_permission_profiles SET permissions_json='[\"support.manage\"]' WHERE user_id='delegate'");
     await assert.rejects(render(caseId, 'case'), notFound);
     assert.equal((await photo(caseId, f.sent.versionId, '&source=case')).status, 404);
-    assert.equal(bucketReads, 2);
+    assert.equal(bucketReads, 3);
     assert.deepEqual(page.metadata.robots, { index: false, follow: false, nocache: true });
     assert.equal(page.metadata.referrer, 'no-referrer');
     assert.equal(page.dynamic, 'force-dynamic');

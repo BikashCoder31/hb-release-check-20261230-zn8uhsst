@@ -6,6 +6,8 @@ import {
 } from '@/components/admin/page-help';
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
+import { readControl } from '@/lib/control-centre/access';
+import { initialRule } from '@/lib/control-centre/features';
 import { can } from '@/lib/marketplace/permissions';
 import { listDeliveryPartners } from '@/lib/delivery/partners';
 import { ncmDispatchState } from '@/lib/delivery/ncm-booking';
@@ -24,8 +26,9 @@ const pathname = '/admin/orders/dispatch';
 export default async function DispatchPage({ searchParams }: { searchParams?: Promise<{ lane?: string }> } = {}) {
   const staff = await requireStaffPage(pathname, 'order.manage');
   const db = requireDatabase(env as unknown as { DB?: D1Database });
-  const [parcels, query, partners] = await Promise.all([
+  const [parcels, query, partners, bulkRule] = await Promise.all([
     readDispatchParcels(db), searchParams, listDeliveryPartners(db, { activeOnly: true }),
+    readControl(db, 'bulkBooking').then(c => c.setting.rule).catch(() => ({...initialRule('bulkBooking'), mode: 'off' as const})),
   ]);
   const ncmPartner = partners?.find(partner => partner.bookingMode === 'api' && ncmPartnerName(partner.name));
   const activeNcm = ncmPartner ? await activeNcmConnection(db,ncmPartner.id,env) : null;
@@ -60,6 +63,7 @@ export default async function DispatchPage({ searchParams }: { searchParams?: Pr
         parcels={dispatchParcels}
         ncm={activeNcm && ncm ? {partnerId:activeNcm.partner.id,usedToday:ncm.usedToday,limit:ncm.limit} : null}
         actorId={staff.id}
+        bulkRule={bulkRule}
         options={pickupOptions(observedAt())}
         partners={partners?.map(({ id, name, collectsCod, trackingPattern }) =>
           ({ id, name, collectsCod, hasTrackingPattern: Boolean(trackingPattern) })) ?? null}

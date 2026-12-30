@@ -64,6 +64,27 @@ async function staffSession(f: Fixture, verifiedAt: number, staffActorId = actor
   return session;
 }
 
+void test('the payout run and single decision keep the preparer separate from an available second reviewer', async () => {
+  const f = await payoutTransferFixture({ prepareAsStaff: true });
+  try {
+    const prepared = { payoutId: f.payoutId, actorId: 'pay-staff', actorRole: 'super_admin' as const,
+      note: 'Verify the prepared fictional payout.', requestId: 'payout-second-check', now: Date.now() };
+    f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('pay-staff','super_admin',2)");
+    const blocked = (await readPayoutRun(f.db, prepared.actorId)).rows.find(row => row.id === prepared.payoutId);
+    assert.match(blocked?.blocker ?? '', /another Super Admin/);
+    assert.equal(blocked?.review, null);
+    for (const action of ['approve', 'reject'] as const) {
+      await assert.rejects(operatePayout(f.db, { ...prepared, action }), /another Super Admin/);
+    }
+    assert.equal(f.sqlite.prepare('SELECT status FROM payouts WHERE id=?').get(f.payoutId)!.status, 'prepared');
+    const independent = { ...prepared, actorId, action: 'approve' as const };
+    await operatePayout(f.db, independent);
+    await operatePayout(f.db, independent);
+    assert.equal(f.sqlite.prepare('SELECT approved_by FROM payouts WHERE id=?').get(f.payoutId)!.approved_by, actorId);
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM payout_events WHERE request_id=?').get(prepared.requestId)!.n, 1);
+  } finally { f.dispose(); }
+});
+
 void test('payout run approval and the fresh-MFA bank file include a Super Admin’s own eligible seller payout', async () => {
   const f = await payoutTransferFixture();
   try {
@@ -103,7 +124,7 @@ void test('payout run approval and the fresh-MFA bank file include a Super Admin
 });
 
 void test('bank file contains only current approved verified payouts in the selected run and records a private audit', async () => {
-  const f = await payoutTransferFixture();
+  const f = await payoutTransferFixture({prepareAsStaff:true});
   try {
     const now = Date.now();
     const session = await staffSession(f, now);

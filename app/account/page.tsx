@@ -1,10 +1,12 @@
+import { showControl } from '@/lib/control-centre/access';
 import { env } from 'cloudflare:workers';
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, Bell, Check, ChevronRight, Clock3, Gift, Heart, Landmark, MapPin, Package, Undo2, UserRound, UsersRound, Wallet } from 'lucide-react';
+import { ArrowRight, Bell, Check, ChevronRight, Clock3, Gift, Heart, Landmark, MapPin, Package, ShieldCheck, FileText, Undo2, UserRound, UsersRound, Wallet } from 'lucide-react';
 import { AccountEmpty } from '@/components/account/account-ui';
 import { accountAction, accountSurface } from '@/components/account/account-sections';
 import { SavedProductGrid } from '@/components/account/saved-product-grid';
+import { QuestionInbox } from '@/components/commerce/product-questions';
 import { CustomerActingChip } from '@/components/storefront/customer-acting-chip';
 import { CustomerYourTurnCard } from '@/components/storefront/customer-your-turn-card';
 import { requireCustomerPage } from '@/lib/auth/customer';
@@ -21,7 +23,10 @@ const yourTurnLimit = 6;
 
 export default async function AccountPage() {
   const customer = await requireCustomerPage('/account');
-  const overview = await readAccountOverview(requireDatabase(env as unknown as { DB?: D1Database }), customer);
+  const database = requireDatabase(env as unknown as { DB?: D1Database });
+  const [overview, protection] = await Promise.all([
+    readAccountOverview(database, customer), showControl(database,'accountProtection'),
+  ]);
   const { summary, addresses, wishlist, rewards, questions, banks, cases, onTheWay } = overview;
   const canCheckIn = rewards.state.status === 'active' && !rewards.claimedToday;
   const actions = [
@@ -61,7 +66,11 @@ export default async function AccountPage() {
     { label: 'Rewards', detail: `${rewards.balancePoints} points`, href: '/account/rewards', Icon: Gift },
     { label: 'Refer a friend', detail: 'Share your code', href: '/account/referrals', Icon: UsersRound },
     { label: 'Addresses', detail: addresses.length ? addresses.slice(0, 2).map(address => address.label).join(' · ') : 'Save a delivery address', href: '/account/addresses', Icon: MapPin },
-    { label: 'Profile & sign-in', detail: 'Contact details and security', href: '/account/profile', Icon: UserRound },
+    { label: protection ? 'Profile' : 'Profile & sign-in', detail: protection ? 'Contact details' : 'Contact details and security', href: '/account/profile', Icon: UserRound },
+    ...(protection ? [
+      { label: 'Sign-in & security', detail: 'Check how you sign in', href: '/account/security', Icon: ShieldCheck },
+      { label: 'Privacy', detail: 'View or correct your data', href: '/account/privacy', Icon: FileText },
+    ] : []),
     { label: 'Notifications', detail: summary?.unread ? `${summary.unread} unread` : 'No unread messages', href: '/account/notifications', Icon: Bell },
   ];
 
@@ -69,7 +78,7 @@ export default async function AccountPage() {
     <div className="min-w-0 space-y-10 text-[#14213d]">
       <header>
         <h1 className="break-words font-heading text-[2rem] leading-tight tracking-tight md:text-[2.5rem] xl:text-[2.75rem]">Namaste, {customer.displayName.trim().split(/\s+/)[0] || 'shopper'}</h1>
-        <p className="mt-2 text-base leading-6 text-[#465573]">Everything about your orders, money and settings, starting with what needs you.</p>
+        <p className="mt-2 text-base leading-6 text-[#465573]">Check what needs your attention, then find your orders, payments and settings.</p>
       </header>
       <section aria-labelledby="account-your-turn">
         <h2 id="account-your-turn" className="mb-3 flex flex-wrap items-center gap-2.5 text-lg font-semibold">
@@ -133,9 +142,10 @@ export default async function AccountPage() {
         )}
       </section>
 
+      <QuestionInbox key={customer.userId} actor={customer.userId} audience="customer" />
       <section aria-labelledby="account-shortcuts">
         <h2 id="account-shortcuts" className="mb-3 text-xl font-semibold">Your Hastabazaar</h2>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="dashboard-columns grid grid-cols-2 gap-3 xl:grid-cols-4">
           {shortcuts.map(({ label, detail, href, Icon }) => (
             <Link key={href} href={href} className={accountSurface + ' min-h-[116px] min-w-0 break-words p-3.5 hover:border-[#a8232e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a8232e] sm:min-h-[132px] sm:p-[18px]'}>
               <Icon className="mb-2 size-5 text-[#a8232e]" aria-hidden="true" />

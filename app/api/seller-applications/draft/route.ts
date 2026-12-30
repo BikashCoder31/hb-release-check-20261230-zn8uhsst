@@ -1,3 +1,4 @@
+import { getSellerProof } from '@/lib/sellers/proof-storage';
 import { env } from 'cloudflare:workers';
 import { requireSellerCenterApi, SellerCenterAuthorizationError } from '@/lib/auth/seller-center';
 import { requireExistingCustomerApi, CustomerAuthorizationError } from '@/lib/auth/customer';
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
     if (id) {
       if (!isDraftToken(id)) throw new SellerDraftError('Saved file is unavailable.', 404);
       const file = await readSellerDraftFile(db, userId, id);
-      const object = await requireMediaBucket(bindings).get(file.objectKey);
+      const object = await getSellerProof(bindings, requireMediaBucket(bindings), file.objectKey, file.type);
       if (!object || object.size !== file.size) throw new SellerDraftError('Saved file is unavailable. Please attach it again.', 404);
       return new Response(object.body, { headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream',
         'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff' } });
@@ -74,7 +75,7 @@ export async function PUT(request: Request) {
       uploads[name] = value;
     }
     const bucket = requireMediaBucket(bindings);
-    const draft = await saveSellerDraft(db, bucket, userId, input, uploads);
+    const draft = await saveSellerDraft(db, bucket, userId, input, uploads, Date.now(), bindings);
     // Cleanup failure must not turn a committed save into a false failure.
     await cleanupSellerDrafts(db, bucket).catch(() => undefined);
     return reply({ draft });

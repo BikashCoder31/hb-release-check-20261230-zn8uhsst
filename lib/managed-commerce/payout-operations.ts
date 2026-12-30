@@ -1,3 +1,4 @@
+import { requireIndependentDecision } from '../admin/pending-decision';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import {payoutRegistrationBlocker,payoutRegistrationGuards} from '../payments/payout-registration-readiness';
 import { buildFormAnswerInsert } from '../db/repositories/form-answers';
@@ -214,8 +215,8 @@ export async function prepareManagedPayout(db: D1Database, input: ManagedFinance
 
 async function payout(db: D1Database, payoutId: string) {
   const row = await db.prepare(`SELECT id,seller_id AS sellerId,status,amount_paisa AS amount,updated_at AS updatedAt,
-    scheduled_for AS scheduledFor,destination_reference AS destination FROM managed_payouts WHERE id=? AND record_kind='simulation'`)
-    .bind(payoutId).first<{ id: string; sellerId: string; status: string; amount: number; updatedAt: number; scheduledFor: number; destination: string }>();
+    prepared_by AS preparedBy,scheduled_for AS scheduledFor,destination_reference AS destination FROM managed_payouts WHERE id=? AND record_kind='simulation'`)
+    .bind(payoutId).first<{ id: string; sellerId: string; status: string; amount: number; updatedAt: number; preparedBy:string; scheduledFor: number; destination: string }>();
   if (!row) throw new ManagedSettlementError('Managed payout not found.');
   if (!Number.isSafeInteger(Number(row.amount)) || Number(row.amount) <= 0) throw new ManagedSettlementError('The recorded payment amount needs financial review.');
   return row;
@@ -243,6 +244,7 @@ export async function transitionManagedPayout(db: D1Database, input: ManagedFina
   if (previous) return { payoutId: input.payoutId, requestId: input.requestId, status: previous.status!, simulation: true };
   const row = await payout(db, input.payoutId);
   if(input.action==='approve'){
+    requireIndependentDecision(input.actorId, row.preparedBy, ManagedSettlementError);
     const blocker=await payoutRegistrationBlocker(db,row.sellerId,'managed',input.now,row.destination);
     if(blocker)throw new ManagedSettlementError(blocker);
   }
@@ -265,9 +267,9 @@ export async function transitionManagedPayout(db: D1Database, input: ManagedFina
   if (all.reduce((sum,entry)=>sum+entry.amount,0)!==currentBalance || currentBalance<row.amount ||
     all.some(entry=>entry.amount<0&&!reservedIds.has(entry.id)))
     throw new ManagedSettlementError('A refund offset or the maker balance changed. Cancel the unpaid reservation and prepare the reconciled amount.');
-  const stateGuards = guard(db, `EXISTS(SELECT 1 FROM managed_payouts WHERE id=? AND seller_id=? AND status=? AND updated_at=? AND amount_paisa=?)
+  const stateGuards = guard(db, `EXISTS(SELECT 1 FROM managed_payouts WHERE id=? AND seller_id=? AND status=? AND updated_at=? AND amount_paisa=? AND prepared_by=?)
     AND (${sellerBalanceSql})=? AND EXISTS(SELECT 1 FROM seller_participation_profiles WHERE seller_id=? AND payout_beneficiary_reference=?)`,
-    [row.id, row.sellerId, required, row.updatedAt, row.amount, row.sellerId, row.sellerId, currentBalance, row.sellerId, row.destination]);
+    [row.id, row.sellerId, required, row.updatedAt, row.amount, row.preparedBy, row.sellerId, row.sellerId, currentBalance, row.sellerId, row.destination]);
   const reservationGuards = guard(db, `(COALESCE((SELECT SUM(amount_paisa) FROM managed_payout_allocations WHERE payout_id=? AND disposition='reserved'),0)
     +COALESCE((SELECT SUM(x.amount_paisa) FROM managed_payout_entries pe JOIN managed_settlement_entries x ON x.id=pe.settlement_entry_id
       WHERE pe.payout_id=? AND NOT EXISTS(SELECT 1 FROM managed_payout_allocations a WHERE a.payout_id=pe.payout_id AND a.entitlement_id=x.entitlement_id)),0))=?

@@ -573,7 +573,7 @@ void test('mounted managed-program forms send their own published answer context
     fulfill(options: { status: number; contentType: string; body: string }): Promise<void> };
   type TestLocator = { count(): Promise<number>; first(): TestLocator;
     locator(selector: string): TestLocator; getByLabel(label: string): TestLocator;
-    fill(value: string): Promise<void>; click(): Promise<void> };
+    selectOption(value: string): Promise<string[]>; fill(value: string): Promise<void>; click(): Promise<void> };
   type TestPage = { route(pattern: string, handler: (route: TestRoute) => Promise<void>): Promise<void>;
     goto(url: string): Promise<unknown>; addScriptTag(options: { content: string }): Promise<unknown>;
     locator(selector: string): TestLocator; waitForTimeout(ms: number): Promise<void>; close(): Promise<void> };
@@ -641,7 +641,10 @@ void test('mounted managed-program forms send their own published answer context
       await form.getByLabel('Staff context').fill('Reviewed staging evidence');
       if (action === 'decide_supply') { await form.getByLabel('Supporting document or reference').fill('SIM-GRN'); await form.getByLabel('Decision reason').fill('SIMULATED approval'); }
       if (action === 'add_adjustment') { await form.locator('[name="amountNpr"]').fill('100.00'); await form.locator('[name="reason"]').fill('SIMULATED adjustment'); }
-      if (action === 'review_transition') await form.getByLabel('Review reason').fill('SIMULATED review');
+      if (action === 'review_transition') {
+        await form.locator('[name="decision"]').selectOption('approve');
+        await form.getByLabel('Review reason').fill('SIMULATED review');
+      }
       const before = bodies.length;
       await form.locator('button[type="submit"],button:not([type])').first().click();
       for (let attempt = 0; attempt < 20 && bodies.length === before; attempt++) await page.waitForTimeout(50);

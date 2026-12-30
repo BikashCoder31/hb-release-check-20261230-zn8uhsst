@@ -1,4 +1,9 @@
 'use client';
+import { catalogueLabel } from '@/lib/catalog/filter-labels';
+import { maxBrandLength } from '@/lib/products/brand-names';
+import { listingHelpPaused } from '@/lib/products/listing-help';
+import { SizeGuideLibrary } from './size-guide-library';
+import { chartPhoto, isSizeChart } from '@/lib/products/size-chart';
 import { correctedOffers, withCover } from '@/lib/products/requested-corrections';
 import Image from 'next/image';
 import { sellerTaskTimestamp } from '@/lib/seller/task-presentation';
@@ -18,7 +23,7 @@ import { ProductReviewReadiness, productReadinessIssues, readinessChecks } from 
 import { firstProductStep, flaggedPhotoNumber, groupProductStepIssues, guidedOfferControlId, isPendingCategoryPolicy, productSteps, requiredGuidedProductFields, stepForProductField } from '@/lib/products/guided-product-steps';
 import { categoryProductDescriptionExample, generalProductDescriptionExample } from '@/lib/products/description-examples';
 import { StartingStock, GuidedBottomBar, GuidedCheck, GuidedReadiness, GuidedStepBar, ProductFieldStatus } from './product-guided-layout';
-import { GuidedProductDetails } from './guided-product-details';
+import { BrandChoices, GuidedProductDetails } from './guided-product-details';
 import { GuidedStorefrontPreview } from './guided-storefront-preview';
 import { productEntryExamples } from '@/lib/products/product-entry-examples';
 import { maximumProductGiftOccasions, productGiftOccasionIds, type GiftOccasion } from '@/lib/products/gift-occasion-policy';
@@ -53,12 +58,12 @@ import {maximumProductSubmissionBytes,productFileIssue,productFileSize,productMe
 import {ProductWeightFields,productWeightIssues} from './product-weight-fields';
 import type { DeliveryRates } from '@/lib/checkout/delivery-rates';
 
-type Choice={id:string;nameEn:string};
-type UploadJob={requestId:string;file:File;cover:boolean;draftId:string|null;state:'waiting'|'uploading'|'ready'|'failed'|'invalid';message:string;mediaId?:string;replaces?:string;kind?:'photo'|'video'};
+type Choice={id:string;nameEn:string;nameNe?:string|null};
+type UploadJob={requestId:string;file:File;cover:boolean;draftId:string|null;state:'waiting'|'uploading'|'ready'|'failed'|'invalid';message:string;mediaId?:string;replaces?:string;sizeChart?:boolean;kind?:'photo'|'video'};
 const inputClass='min-h-11 min-w-0 w-full rounded-lg border border-[#D7C4A9] bg-white px-3 py-2';
 const buttonClass='min-h-11 rounded-lg border border-[#D7C4A9] px-4 py-2 text-sm font-semibold disabled:opacity-50';
 const panelClass='min-w-0 space-y-4 rounded-[0.9rem] border border-[#E4DACA] bg-white p-4 sm:p-5';
-const isPhoto = (file: { mimeType: string }) => file.mimeType.startsWith('image/');
+const isPhoto = (file: { id:string; mimeType: string }) => !isSizeChart(file.id) && file.mimeType.startsWith('image/');
 function removeOrReplaceMedia(draft: IntakeSnapshot, id: string, replacement: string | null): IntakeSnapshot {
   const attached = draft.mediaIds.includes(id);
   return {
@@ -102,7 +107,7 @@ function SnapshotComparison({before,after,categories=[],uploads=[],proposed=fals
  return <div className="space-y-3 text-sm">{before.packedWeightGrams!==after.packedWeightGrams&&<p>Shared packed weight · {before.packedWeightGrams??"—"} g → {after.packedWeightGrams??"—"} g</p>}{before.categoryId!==after.categoryId&&<p>Category: {categories.find(item=>item.id===before.categoryId)?.nameEn??'Not established'} → {categories.find(item=>item.id===after.categoryId)?.nameEn??'Not established'}</p>}{entries.map(key=><div key={key} className="grid gap-2 rounded border p-3 sm:grid-cols-2"><div><p className="font-medium">{proposed?'Current draft':'Saved'} · {label(key)}</p><p className="whitespace-pre-wrap break-words">{display(before.answers[key as ProductDetailKey])}</p></div><div><p className="font-medium">{heading} · {label(key)}</p><p className="whitespace-pre-wrap break-words">{display(after.answers[key as ProductDetailKey])}</p></div></div>)}{JSON.stringify(before.offers)!==JSON.stringify(after.offers)&&<details className="rounded border p-3"><summary>Compare offers and prices</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><p className="mb-2 font-medium">{proposed?'Current draft':'Saved'}</p><ul className="space-y-2">{offers(before)}</ul></div><div><p className="mb-2 font-medium">{heading}</p><ul className="space-y-2">{offers(after)}</ul></div></div></details>}{JSON.stringify(before.mediaIds)!==JSON.stringify(after.mediaIds)&&<div className="rounded border p-3"><p>Saved attachments: {before.mediaIds.map(id=>uploads.find(file=>file.id===id)?.originalName??'Earlier uploaded file').join(', ')||'None'}</p><p>{heading}: {after.mediaIds.map(id=>uploads.find(file=>file.id===id)?.originalName??'Uploaded file').join(', ')||'None'}</p></div>}{JSON.stringify(before.formContext)!==JSON.stringify(after.formContext)&&<div className="space-y-2 rounded border p-3"><p>Saved additional answers</p><ProductIntakeQuestionSummary context={before.formContext}/><p>{heading}</p><ProductIntakeQuestionSummary context={after.formContext}/></div>}{(['originEvidenceReference','licenceReference','note'] as const).filter(key=>before.privateReview[key]!==after.privateReview[key]).map(key=><div key={key} className="rounded border p-3"><p className="font-medium">{key==='originEvidenceReference'?'Origin evidence reference':key==='licenceReference'?'Product licence reference':'Product-review note'}</p><p className="whitespace-pre-wrap break-words">Saved: {before.privateReview[key]||'Not provided'}</p><p className="whitespace-pre-wrap break-words">{heading}: {after.privateReview[key]||'Not provided'}</p></div>)}</div>;
 }
 export function ProductIntakeWorkspace(props:Parameters<typeof ProductIntakeWorkspaceBody>[0]){return <ProductScopeBoundary workspace="seller" key={JSON.stringify([props.actorId??props.initial?.actorId??'current',props.initial?.id??'new'])} actorId={props.actorId??props.initial?.actorId??null}><ProductIntakeWorkspaceBody {...props}/></ProductScopeBoundary>;}
-function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,materialSuggestions=[],initial=null,initialCategoryModel,initialOfferId,actorId,studio=false,pricing,launchPricing=false,profitHelperEnabled=false,listingAiEnabled=false,tradingName,sellerId,deliveryRates=null,packedWeightAvailable=false,maxPackedWeightGrams,guided=false,returnWindowDays=phaseOneMarketplacePolicy.value.returns.generalRequestWindowDays,returnPolicyEnabled=phaseOneMarketplacePolicy.value.returns.changeOfMindEnabled}:{categories:readonly Choice[];occasions:readonly Choice[];materialSuggestions?:readonly string[];initial?:ProductWorkspace|null;initialCategoryModel:CategoryDetailModel;initialOfferId?:string;actorId?:string;studio?:boolean;pricing?:PriceScenario|null;launchPricing?:import('../../lib/products/price-additions').PricingMode;profitHelperEnabled?:boolean;listingAiEnabled?:boolean;tradingName?:string|null;sellerId?:string;deliveryRates?:DeliveryRates|null;packedWeightAvailable?:boolean;maxPackedWeightGrams?:number|null;guided?:boolean;returnWindowDays?:number;returnPolicyEnabled?:boolean}){
+function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,materialSuggestions=[],initial=null,initialCategoryModel,initialOfferId,actorId,studio=false,pricing,launchPricing=false,profitHelperEnabled=false,listingAiEnabled=false,listingHelp=true,listingGuides=false,sizeChartImages=false,sizeGuideLibrary=false,brandOptions=[],tradingName,sellerId,deliveryRates=null,packedWeightAvailable=false,maxPackedWeightGrams,guided=false,returnWindowDays=phaseOneMarketplacePolicy.value.returns.generalRequestWindowDays,returnPolicyEnabled=phaseOneMarketplacePolicy.value.returns.changeOfMindEnabled}:{categories:readonly Choice[];occasions:readonly Choice[];materialSuggestions?:readonly string[];initial?:ProductWorkspace|null;initialCategoryModel:CategoryDetailModel;initialOfferId?:string;actorId?:string;studio?:boolean;pricing?:PriceScenario|null;launchPricing?:import('../../lib/products/price-additions').PricingMode;profitHelperEnabled?:boolean;listingAiEnabled?:boolean;listingHelp?:boolean;listingGuides?:boolean;sizeChartImages?:boolean;sizeGuideLibrary?:boolean;brandOptions?:string[];tradingName?:string|null;sellerId?:string;deliveryRates?:DeliveryRates|null;packedWeightAvailable?:boolean;maxPackedWeightGrams?:number|null;guided?:boolean;returnWindowDays?:number;returnPolicyEnabled?:boolean}){
  const publishedForm=usePublishedFormConfig('seller.product-submission'),nameDisplay=fieldDisplay(publishedForm.config,'nameEn'),descriptionDisplay=fieldDisplay(publishedForm.config,'descriptionEn');
  const actor=actorId??initial?.actorId,actorHeaders:Record<string,string>=actor?{'X-Hastabazaar-Actor':actor}:{};
  const [refreshedCategories,setRefreshedCategories]=useState<readonly Choice[] | null>(null);
@@ -130,6 +135,11 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     requestId:job.requestId,state:'ready',completedAt:null});
   }
  }
+ const brand=detailText(draft.answers,'brand');
+ const publicBrand=editor.saved&&brand===detailText(editor.saved.answers,'brand')?editor.saved.publicBrand:undefined;
+ const brandNotice=publicBrand!==undefined&&publicBrand!==brand?<p className="text-sm wrap-anywhere">
+   {publicBrand?'Buyers see this name · '+publicBrand:'This brand is hidden. Check the name on the label or ask the team for help.'}
+ </p>:null;
  const selectedCategory=categories.find(choice=>choice.id===draft.categoryId);
  const examples=productEntryExamples(selectedCategory?.nameEn);
  const descriptionExample=categoryProductDescriptionExample(selectedCategory?.nameEn)
@@ -146,6 +156,8 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const checks=readinessChecks(draft,categoryModel,editor.saved,!editor.dirty);
  const photos=photoCount(draft,serverUploads);
  const uploadingPhotos=uploads.some(job=>job.file.type.startsWith('image/')&&['waiting','uploading'].includes(job.state));
+ const chart=chartPhoto(draft.mediaIds);
+ const chartJob=uploads.find(job=>job.sizeChart&&job.state!=='ready');
  const removedMedia=new Set(draft.removedMediaIds);
  const attachedFiles=serverUploads.filter(file=>file.state==='ready'&&draft.mediaIds.includes(file.id));
  const attachedBytes=attachedFiles.reduce((total,file)=>total+file.sizeBytes,0);
@@ -153,10 +165,10 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const videoPending=uploads.some(job=>job.kind==='video'&&['waiting','uploading'].includes(job.state));
  const pendingUpload=uploads.some(job=>job.state==='waiting'||job.state==='uploading');
  const waitForUpload='Wait for your photos and video to finish uploading before you send or leave.';
- const activeJobs=uploads.filter(job=>(!job.replaces||!removedMedia.has(job.replaces))&&!serverUploads.some(file=>file.requestId===job.requestId&&removedMedia.has(file.id)));
+ const activeJobs=uploads.filter(job=>!job.sizeChart&&(!job.replaces||!removedMedia.has(job.replaces))&&!serverUploads.some(file=>file.requestId===job.requestId&&removedMedia.has(file.id)));
  const failedUpload=activeJobs.find(job=>job.state==='failed');
  const videoRetry=uploads.some(job=>job.kind==='video'&&job.state==='failed'&&(!job.replaces||!removedMedia.has(job.replaces)));
- const uploadProblems=uploads.filter(job=>job.state==='invalid'&&(!job.replaces||!removedMedia.has(job.replaces)));
+ const uploadProblems=uploads.filter(job=>!job.sizeChart&&job.state==='invalid'&&(!job.replaces||!removedMedia.has(job.replaces)));
  const firstInvalid=uploadProblems[0];
  const mediaProblem=editor.mediaError??(firstInvalid?`${firstInvalid.file.name} — ${firstInvalid.message}`:
   failedUpload?`${failedUpload.file.name} — Retry this file or leave it out.`:null);
@@ -198,6 +210,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  // Only a saved review request tells us the team has the product for review.
  const awaitingResponse=caseState==='details_needed'||(caseState==='in_review'&&!inReview);
  const awaitingCategoryReview=awaitingResponse&&editor.saved?.categoryReviewPending===true;
+ const canAskForHelp=editor.saved?!editor.saved.helpPaused:listingHelp;
  const helpRequested=awaitingResponse&&!awaitingCategoryReview;
  const helpReply=helpRequested&&editor.saved?.activity[0]?.kind==='triaged'?editor.saved.activity[0].note:undefined;
  const sent=(inReview||awaitingCategoryReview)&&!editor.dirty&&editor.saved?.case?.versionId===editor.saved?.versionId;
@@ -277,7 +290,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
    return syncGuidedPackQuantity({...old,offers,answers:facts});
   });
  }
- useEffect(()=>{let alive=true;const controller=new AbortController();async function load(){try{const response=await fetch('/api/seller/product-intakes/workspace?categoryId='+encodeURIComponent(draft.categoryId??''),{cache:'no-store',signal:controller.signal}),data=await response.json() as CategoryDetailModel&{error?:string};if(!response.ok)throw new Error(data.error??'Category guidance is unavailable.');if(alive){setCategory(data);setCategoryMessage('');}}catch(error){if(alive&&!(error instanceof Error&&error.name==='AbortError'))setCategoryMessage('Category guidance is unavailable. Your details remain intact; you can still ask for help.');}}void load();const refresh=()=>void load();window.addEventListener('focus',refresh);return()=>{alive=false;controller.abort();window.removeEventListener('focus',refresh);};},[draft.categoryId]);
+ useEffect(()=>{let alive=true;const controller=new AbortController();async function load(){try{const response=await fetch('/api/seller/product-intakes/workspace?categoryId='+encodeURIComponent(draft.categoryId??''),{cache:'no-store',signal:controller.signal}),data=await response.json() as CategoryDetailModel&{error?:string};if(!response.ok)throw new Error(data.error??'Category guidance is unavailable.');if(alive){setCategory(data);setCategoryMessage('');}}catch(error){if(alive&&!(error instanceof Error&&error.name==='AbortError'))setCategoryMessage('Category guidance is unavailable. Your details are saved. Try again later.');}}void load();const refresh=()=>void load();window.addEventListener('focus',refresh);return()=>{alive=false;controller.abort();window.removeEventListener('focus',refresh);};},[draft.categoryId]);
  const refreshCategories=useCallback(async()=>{
   if(!studio)return;
   categoryListRequest.current?.abort();
@@ -316,8 +329,10 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   if(work?.versionId)window.location.assign(productPreviewPath(work.id,'draft',offer?.included?offer.id:undefined));
  }
  async function openHelp(){
+  if(!canAskForHelp){setMessage(listingHelpPaused);return;}
   if(pendingAction){setMessage('Retry or reconcile the existing action before preparing another request.');return;}
   const work=await editor.flush();if(!work)return;
+  if(work.helpPaused){setMessage(listingHelpPaused);return;}
   setHelp(work);if(!guided)setStep(2);setMessage('');requestAnimationFrame(()=>helpSection.current?.scrollIntoView({block:'start'}));
  }
  function showDetail(field:string){
@@ -344,6 +359,10 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   if(actionFlight.current)return;actionFlight.current=true;setOperating(true);setPendingAction(payload);const starting=editor.getCurrent();
   try{const response=await fetch('/api/seller/product-intakes/workspace',{method:'POST',headers:{'Content-Type':'application/json',...actorHeaders},body:JSON.stringify(payload)}),result=await response.json() as {error?:string;state?:string};if(!response.ok){if([401,403].includes(response.status))editor.denyAccess();if(response.status===409||response.status===400){setPendingAction(null);if(response.status===409){setHelp(null);await editor.refresh();}}throw new Error(result.error??'The action is not confirmed. Retry this same request.');}
    setPendingAction(null);setHelp(null);const work=await editor.refresh();if(replaceDraft&&work&&editor.getCurrent().generation===starting.generation)editor.applyConfirmed(work);
+   if(payload.action==='copyGuide'){
+    setMessage(work?'Guide saved. Check each size before you send this draft.':'Guide saved. Reopen your draft to check the sizes.');
+    return;
+   }
    if(guided&&payload.action==='send'&&work?.case&&work.case.versionId===payload.versionId){
     const needsDetails=work.case.state==='details_needed'&&!work.categoryReviewPending;
     setMessage(payload.intent==='review'&&needsDetails?'Review could not start. Check the missing details and send again.':'');
@@ -442,7 +461,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  }
  async function upload(job:UploadJob){
   if(job.kind){
-   const proposed=job.replaces&&job.kind==='video'
+   const proposed=job.sizeChart||job.replaces&&job.kind==='video'
     ?productMediaLimitIssue([...attachedFiles.filter(file=>file.id!==job.replaces),{sizeBytes:job.file.size,mimeType:job.file.type}])
     :null;
    const issue=productFileIssue(job.file,job.kind)??(proposed?'With this replacement, '+proposed.message.charAt(0).toLowerCase()+proposed.message.slice(1):null);
@@ -456,7 +475,8 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
    }
    const work=job.draftId?editor.getCurrent().saved:await editor.flush();if(!work)throw new Error('Save the draft first. Your file is still here for retry.');const draftId=job.draftId??work.id;setUploads(rows=>rows.map(row=>row.requestId===job.requestId?{...row,draftId}:row));
    const body=new FormData();body.set('draftId',draftId);body.set('requestId',job.requestId);body.set('file',job.file);
-   const response=await fetch('/api/seller/product-intakes/media',{method:'POST',body});
+   if(job.sizeChart)body.set('purpose','size-chart');
+   const response=await fetch('/api/seller/product-intakes/media',{method:'POST',body,headers:actorHeaders});
    const result=await response.json().catch(()=>null) as {id?:string;error?:string}|null;
    if(!response.ok||!result?.id){
     if([401,403].includes(response.status))editor.denyAccess();
@@ -469,6 +489,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     throw new Error(help);
    }
    const mediaId=result.id;
+   if(Boolean(job.sizeChart)!==isSizeChart(mediaId))throw new Error('Check the file and try again.');
    editor.change(old=>job.replaces
     ? removeOrReplaceMedia(old,job.replaces,mediaId)
     : {...old,mediaIds:coverIntent.current===job.requestId?[mediaId,...old.mediaIds.filter(id=>id!==mediaId)]:[...old.mediaIds.filter(id=>id!==mediaId),mediaId]});
@@ -538,13 +559,13 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
  const preparation=detailText(draft.answers,'preparationDays');
  const selectedOccasions=productGiftOccasionIds(draft.answers.occasionIds);
  const merchandiseOccasions=[...occasions,...addedOccasions.filter(added=>!occasions.some(item=>item.id===added.id))];
- const occasionNames=merchandiseOccasions.filter(item=>selectedOccasions.includes(item.id)).map(item=>item.nameEn);
+ const occasionNames=merchandiseOccasions.filter(item=>selectedOccasions.includes(item.id)).map(catalogueLabel);
  const summaryPrice=redesigned?customerPrice:sellingPaisa;
  const choiceCount=draft.offers.offers.filter(row=>row.included).length;
  const summaryReceives=redesigned?guidedPrices?.youReceive:estimate?.state==='estimated'?estimate.afterFeePaisa:null;
  const summaries=[
   (photos ? `${photos} ${photos===1?'photo':'photos'} attached` : 'No photos added')+(attachedVideos?` · ${attachedVideos} ${attachedVideos===1?'video':'videos'}`:''),
-  [detailText(draft.answers,'nameEn'),selectedCategory?.nameEn,...occasionNames].filter(Boolean).join(' · ')||'Product name, category and description',
+  [detailText(draft.answers,'nameEn'),selectedCategory && catalogueLabel(selectedCategory),...occasionNames].filter(Boolean).join(' · ')||'Product name, category and description',
   choiceCount>1?`${choiceCount} choices · Each has its own price and stock details`:[summaryPrice!==null?sellerMoney(summaryPrice):null,offer?.stockIntent?`${offer.stockIntent} in this draft`:null,
     summaryReceives!=null?`you receive ${sellerMoney(summaryReceives)} per sale`:null].filter(Boolean).join(' · ')||'Price and stock still to add',
   [detailText(draft.answers,'materials'),detailText(draft.answers,'size'),detailText(draft.answers,'countryOfOrigin'),
@@ -575,8 +596,43 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
      <div className="space-y-1 p-2"><p className="font-semibold">{label}</p><p className="text-muted-foreground">{examples.photos[index]}</p></div>
    </li>)}
  </ul>;
- const offerEditor=<div ref={offersSection} className="scroll-mt-24"><VariantEditor value={draft.offers} onChange={value=>{if(value.offers.length>draft.offers.offers.length)setSelectedOffer(value.offers.at(-1)!.id);editor.change(old=>({...old,offers:value,answers:studio?syncExchangeChoices(old.answers,value):old.answers}));}} onHelp={guided?undefined:()=>void openHelp()} onPhoto={showPhotos} studio={studio}/></div>;
- const visibleUploads=serverUploads.filter(file=>!removedMedia.has(file.id));
+ const offerEditor=<div ref={offersSection} className="scroll-mt-24"><VariantEditor value={draft.offers} onChange={value=>{if(value.offers.length>draft.offers.offers.length)setSelectedOffer(value.offers.at(-1)!.id);editor.change(old=>({...old,offers:value,answers:studio?syncExchangeChoices(old.answers,value):old.answers}));}} onHelp={guided||!canAskForHelp?undefined:()=>void openHelp()} onPhoto={showPhotos} studio={studio}/></div>;
+ const visibleUploads=serverUploads.filter(file=>!isSizeChart(file.id)&&!removedMedia.has(file.id));
+ const chartBusy=!!chartJob&&['waiting','uploading'].includes(chartJob.state);
+ const chartField=<>{sizeGuideLibrary&&<SizeGuideLibrary actor={actor} blocked={operating||pendingUpload||!!pendingAction||!!editor.comparison}
+   apply={async source=>{
+     const work=await editor.flush();
+     if(!work){setMessage('Check your draft and save it before copying a guide.');return;}
+     await runAction({action:'copyGuide',requestId:crypto.randomUUID(),draftId:work.id,expectedRevision:String(work.revision),...source},true);
+   }}/>}
+   {(sizeChartImages||chart)&&<fieldset className="min-w-0 space-y-2 rounded-xl border border-[#E4DACA] p-3 text-sm">
+  <legend className="px-1 font-semibold">Size chart photo</legend>
+  {sizeChartImages?<p>Buyers see this with the sizes after review. Use a JPG, PNG or WebP up to 5 MB. Write the main measurements too.</p>:
+   <p>Chart photos are off for this shop. Your photo stays saved and hidden from buyers. Remove a new chart to send this draft, or ask a Super Admin to turn photos on.</p>}
+  {chart&&<div className="flex flex-wrap items-center gap-2">
+    <ProductIntakePhotoPreview key={chart} id={chart} file={photoFiles.get(chart)} className="max-h-56 w-full rounded-lg" alt="Your size chart"/>
+    <button type="button" disabled={operating||chartBusy||!!pendingAction} className="min-h-11 font-semibold underline" onClick={()=>{
+      editor.change(old=>removeOrReplaceMedia(old,chart,null));
+      setUploads(jobs=>jobs.filter(job=>!job.sizeChart));
+    }}>Remove chart from this draft</button>
+  </div>}
+  {chartJob&&!chartBusy?<div role="alert">
+    <p className="wrap-anywhere">{chartJob.message}</p>
+    {chartJob.state==='failed'&&<button type="button" className="mr-3 min-h-11 underline" onClick={()=>void upload(chartJob)}>Retry chart upload</button>}
+    <button type="button" className="min-h-11 underline" onClick={()=>setUploads(jobs=>jobs.filter(job=>!job.sizeChart))}>Leave this file out</button>
+  </div>:null}
+  {chartBusy&&<output>Uploading your size chart…</output>}
+  {sizeChartImages&&<label className="grid min-w-0 gap-2 font-semibold">{chart?'Replace size chart':'Add size chart'}
+   <input type="file" accept="image/jpeg,image/png,image/webp" disabled={operating||chartBusy||!!pendingAction}
+    className={inputClass} onChange={event=>{
+     const file=event.target.files?.[0]; event.target.value=''; if(!file)return;
+     const job:UploadJob={requestId:crypto.randomUUID(),file,cover:false,draftId:editor.saved?.id??null,
+      sizeChart:true,kind:'photo',replaces:chart,state:'waiting',message:'Checking your chart…'};
+     setUploads(jobs=>[...jobs.filter(row=>!row.sizeChart),job]);
+     void upload(job);
+    }}/>
+  </label>}
+ </fieldset>}</>;
  const files = guided ? visibleUploads.sort((a,b)=>{
    const aOrder=draft.mediaIds.indexOf(a.id),bOrder=draft.mediaIds.indexOf(b.id);
    return (aOrder<0?Number.MAX_SAFE_INTEGER:aOrder)-(bOrder<0?Number.MAX_SAFE_INTEGER:bOrder);
@@ -615,7 +671,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     </div>
     {!guided?<div className="flex min-w-0 flex-wrap items-center gap-2"><span className="text-sm text-[#46536F]">{editor.saved&&!editor.dirty?'Saved as you type':editor.status}</span><button type="button" onClick={()=>void openPreview()} disabled={editor.busy||operating||!!pendingAction} className={buttonClass+' inline-flex items-center gap-2'}><Eye className="size-4" aria-hidden="true" /> Preview</button></div>:null}
     {redesigned && !sent && <div className="flex flex-wrap items-center gap-2">
-      {step!==4&&<button type="button" className={buttonClass} disabled={editor.busy||operating||!!pendingAction} onClick={()=>void openHelp()}>Get help with this product</button>}
+      {step!==4&&canAskForHelp&&<button type="button" className={buttonClass} disabled={editor.busy||operating||!!pendingAction} onClick={()=>void openHelp()}>Get help with this product</button>}
       <button type="button" className={buttonClass} disabled={pendingUpload||editor.busy||operating||!!pendingAction} onClick={()=>void finishLater()}>Save and finish later</button>
     </div>}
   </header>:null}
@@ -634,7 +690,9 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   {proposal&&proposed&&<section aria-label="Proposed product changes" className="space-y-4 rounded-xl border border-primary/40 bg-card p-5"><h2 className="font-heading text-2xl">The team has proposed changes</h2><p className="text-sm">{proposal.sourceNote}</p><SnapshotComparison before={draft} after={proposed} categories={categories} uploads={serverUploads} proposed/><p className="text-sm">Using these changes updates your private draft. You will still review and send the candidate separately.</p><div className="flex flex-wrap gap-3"><button type="button" className={buttonClass} disabled={operating||!!pendingAction} onClick={()=>void proposalDecision('accept')}>Use proposed changes in my draft</button><button type="button" className={buttonClass} disabled={operating||!!pendingAction} onClick={()=>void proposalDecision('decline')}>Decline proposed changes</button></div></section>}
   {!guided&&editor.saved?.publication&&<ProductPublicationOwner work={editor.saved} blocked={operating||!!pendingAction||editor.pendingSave} onRefresh={editor.refresh} onFlush={editor.flush} comparison={editor.saved.publication.current?<SnapshotComparison before={publicPublicationSnapshot(editor.saved.publication.current)} after={draft} categories={categories} uploads={serverUploads}/>:null}/>}
   <nav aria-label="Product entry steps" hidden={studio} className="grid grid-cols-3 gap-2">{['Basics','Photos & details','Review'].map((label,index)=><button key={label} type="button" aria-current={step===index?'step':undefined} onClick={()=>setStep(index)} className={`min-h-12 rounded-lg border px-2 py-3 text-sm ${step===index?'border-primary bg-primary text-primary-foreground':'bg-card'}`}>{index+1}. {label}</button>)}</nav>
-  {!studio?<p className="text-sm text-muted-foreground">Every intake field is optional. Save or ask for help at any stage. Publication and ordering depend on separately confirmed product facts.</p>:null}
+  {!canAskForHelp&&<p id="product-help" className="scroll-mt-24 text-sm">{listingHelpPaused}</p>}
+  {!studio?<p className="text-sm text-muted-foreground">Save your draft at any step. We check the product before it can go on sale.</p>:null}
+  {guided&&<datalist id="approved-brands">{brandOptions.map(name=><option value={name} key={name}>{name}</option>)}</datalist>}
   <fieldset disabled={operating} className="flex min-w-0 flex-col gap-5">
   <section hidden={guided?step!==1:!studio&&step!==0} aria-label={guided?"About it":"Product basics"} className={(studio?panelClass+' order-2':'space-y-5')}><h2 ref={guided&&step===1?guidedHeading:undefined} tabIndex={guided?-1:undefined} className="text-lg font-bold">{guided?"About it":"Basics"}</h2>
   {guided&&listingAiEnabled&&<ListingAiAssistant editor={editor} actorId={actor} categories={categories}
@@ -651,9 +709,16 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     }}>
     <option value="" disabled hidden>Choose a category</option>
     {draft.categoryId&&!selectedCategory&&<option value={draft.categoryId}>Saved category needs review</option>}
-    {categories.map(item=><option key={item.id} value={item.id}>{item.nameEn}</option>)}
+    {categories.map(item=><option key={item.id} value={item.id}>{catalogueLabel(item)}</option>)}
    </select>
   </label>
+  {guided&&listingGuides&&<div className="grid min-w-0 gap-2 rounded-xl border p-3 text-sm sm:col-span-2">
+    <label htmlFor="intake-brand" className="font-semibold">Brand<ProductFieldStatus required={requiredFields.has('brand')}/></label>
+    <BrandChoices inputId="intake-brand" value={brand} shopName={tradingName} choose={value=>updateAnswer('brand',value)}/>
+    <input id="intake-brand" className={inputClass} list="approved-brands" maxLength={maxBrandLength}
+      value={typeof draft.answers.brand==='string'?draft.answers.brand:''} onChange={e=>updateAnswer('brand',e.target.value)}/>
+    {brandNotice}
+  </div>}
   {guided?<ProductPromises {...policyProps} onMode={chooseProductMode} warning={modeWarning} required={requiredFields}/>:
    studio?<ReturnPolicy {...policyProps}/>:null}</div>
   {!guided&&detailText(draft.answers,'condition')&&detailText(draft.answers,'condition')!=='new'&&
@@ -744,7 +809,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   {studio&&guided?null:studio?<div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
     <label className="flex min-h-24 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#D7C4A9] bg-[#FAF7F1] px-2 py-3 text-center text-sm font-semibold focus-within:ring-2 focus-within:ring-[#14213D]">
       <Upload className="size-5 text-[#A8232E]" aria-hidden="true" /> Add photos
-      <input type="file" multiple aria-label="Add photos" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={event=>{selectFiles(event.target.files,!draft.mediaIds.some(id=>serverUploads.some(file=>file.id===id&&file.mimeType.startsWith('image/'))));event.target.value='';}} />
+      <input type="file" multiple aria-label="Add photos" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={event=>{selectFiles(event.target.files,!attachedPhotos.length);event.target.value='';}} />
     </label>
     <p className="grid min-h-24 place-items-center rounded-xl border border-[#EEE5D5] bg-[#FAF7F1] px-2 py-3 text-center text-xs leading-relaxed text-[#665B4C]">Show the whole product and a close-up of the details.</p>
     <p className="hidden min-h-24 place-items-center rounded-xl border border-[#EEE5D5] bg-[#FAF7F1] px-2 py-3 text-center text-xs leading-relaxed text-[#665B4C] sm:grid">Photograph it next to an everyday item to show its size.</p>
@@ -867,7 +932,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   <section hidden={guided?step!==3:!studio&&step!==1} className={studio?panelClass+' order-4':'space-y-5'} aria-label="Product details">
   {guided?<><h2 ref={step===3?guidedHeading:undefined} tabIndex={-1} className="text-lg font-bold">Details &amp; delivery</h2>
    {categoryMessage&&<output className="block text-sm">{categoryMessage}</output>}
-   <GuidedProductDetails model={categoryModel} answers={draft.answers} examples={examples} required={requiredFields}
+   <GuidedProductDetails brandNotice={brandNotice} chartField={chartField} listingGuides={listingGuides} shopName={tradingName} model={categoryModel} answers={draft.answers} examples={examples} required={requiredFields}
     onChange={updateAnswer} materialSuggestions={materialSuggestions} packedWeightField={packedWeightField} photos={offerPhotos} offers={draft.offers}
     returnWindowDays={returnWindowDays} returnPolicyEnabled={returnPolicyEnabled} questions={guidedQuestions?productQuestions:undefined}
     onChoices={updateGuidedOffers} onEditOptions={editOptions} onOpenOffers={()=>moveGuided(2)} onField={showDetail}
@@ -895,8 +960,9 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
   </div>:null}
   {categoryMessage&&<output className="block text-sm">{categoryMessage}</output>}
   <CategoryDetailGroups requestedField={requestedField} model={categoryModel} answers={draft.answers} onChange={updateAnswer}
-    onHelp={()=>void openHelp()} onPhotos={()=>showPhotos()} onDiscovery={()=>setStep(1)} onOffers={showOffers}
+    onHelp={canAskForHelp?()=>void openHelp():undefined} onPhotos={()=>showPhotos()} onDiscovery={()=>setStep(1)} onOffers={showOffers}
     omittedFields={studio?studioProductFacts:[...hiddenProductDetails,'exchangeShopProduct']}/>
+  {chartField}
   {productQuestions}
   {materialSuggestions.length>0&&<details className="rounded-xl border p-4"><summary>Material suggestions</summary><p className="mt-2 text-sm text-muted-foreground">Use a suggestion only if it describes the actual product.</p><div className="mt-3 flex flex-wrap gap-2">{materialSuggestions.map(material=><button key={material} type="button" className={buttonClass} onClick={()=>{const current=detailText(draft.answers,'materials');updateAnswer('materials',current?current+', '+material:material);}}>{material}</button>)}</div></details>}
   {privateReferences}
@@ -932,12 +998,12 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     helpRequested={helpRequested} helpReply={helpReply}
     summaries={checkSummaries} issues={stepIssues} sent={sent} onChange={moveGuided}
     busy={editor.busy||operating||!!pendingAction||!!editor.comparison} hasSaved={!!editor.saved}
-    onHelp={()=>void openHelp()} onCompare={()=>void editor.compare()}/>:null}
+    onHelp={canAskForHelp?()=>void openHelp():undefined} onCompare={()=>void editor.compare()}/>:null}
   {guided?<GuidedBottomBar confirmStock={!!firstCounts} step={step} busy={operating||!!pendingAction||!!editor.comparison} sent={step===4&&sent} canSend={readyToSend&&(!firstProduct||!editor.dirty&&!editor.busy&&!editor.pendingSave)} saved={!!editor.saved&&!editor.dirty&&!editor.pendingSave&&!pendingUpload}
     onFixMedia={mediaProblem?()=>moveGuided(0,{field:'coverImage',reason:mediaProblem}):undefined} mediaBlocksSave={!!editor.mediaError}
     status={pendingUpload?waitForUpload:invalidWeight&&weightIssue?weightIssue.reason:editor.status} error={stepError} missing={redesigned?(stepIssues[step]?.length??stepIssues.flat().length):undefined}
     onBack={()=>moveGuided(step-1)} onNext={nextGuided} onSave={()=>invalidWeight?showDetail('packedWeightGrams'):void editor.flush()}/>:null}
-  {!studio?<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-5"><button type="button" className={buttonClass} disabled={editor.busy||operating||!!pendingAction} onClick={()=>void openHelp()}>Get help with this product</button><div className="flex gap-2">{step>0&&<button type="button" className={buttonClass} onClick={()=>setStep(step-1)}>Back</button>}{step<2&&<button type="button" className={buttonClass} onClick={()=>setStep(step+1)}>Continue</button>}</div></div>:null}
+  {!studio?<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-5">{canAskForHelp&&<button type="button" className={buttonClass} disabled={editor.busy||operating||!!pendingAction} onClick={()=>void openHelp()}>Get help with this product</button>}<div className="flex gap-2">{step>0&&<button type="button" className={buttonClass} onClick={()=>setStep(step-1)}>Back</button>}{step<2&&<button type="button" className={buttonClass} onClick={()=>setStep(step+1)}>Continue</button>}</div></div>:null}
   </div>
   {guided?<aside className={redesigned?'min-w-0 space-y-4':'hidden min-w-0 space-y-4 xl:block'} aria-label="Product preview and progress">
     <section hidden={step===4} className={panelClass} aria-labelledby="guided-preview-title"><h2 id="guided-preview-title" className="font-bold">How customers will see it</h2>
@@ -955,7 +1021,7 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
         {id:'review',label:'Hastabazaar checks it',state:reviewedVersionInShop?'complete':inReview?'current':'upcoming',detail:'Photos, details and price'},
         {id:'live',label:'It goes live',state:reviewedVersionInShop?'complete':'upcoming',detail:'Or we tell you what to change'},
       ]} />
-      <button id="product-help" type="button" className="min-h-11 scroll-mt-24 text-left text-sm font-semibold text-[#A8232E] underline underline-offset-4 disabled:opacity-50" disabled={editor.busy||operating||!!pendingAction} onClick={()=>void openHelp()}>Stuck? Ask Hastabazaar to help fill this in</button>
+      {canAskForHelp&&<button id="product-help" type="button" className="min-h-11 scroll-mt-24 text-left text-sm font-semibold text-[#A8232E] underline underline-offset-4 disabled:opacity-50" disabled={editor.busy||operating||!!pendingAction} onClick={()=>void openHelp()}>Stuck? Ask Hastabazaar to help fill this in</button>}
     </section>
     <section className={panelClass} aria-labelledby="customer-preview-heading">
       <h2 id="customer-preview-heading" className="font-bold">How customers will see it</h2>
@@ -964,12 +1030,12 @@ function ProductIntakeWorkspaceBody({categories:initialCategories,occasions,mate
     {editor.saved?.guidance.ordering.length?<details className={panelClass}><summary className="min-h-11 cursor-pointer">Facts to establish before ordering</summary><ul className="space-y-2 text-sm">{editor.saved.guidance.ordering.map((issue,index)=><li key={issue.field+index}>{issue.reason} <button type="button" onClick={()=>showDetail(issue.field)} className="min-h-11 underline">Open the relevant detail</button></li>)}</ul></details>:null}
   </aside>}
   </div>
-  {guided&&step===4?<GuidedStorefrontPreview draft={draft} offerId={offer?.id} occasionNames={occasionNames} deliveryRates={deliveryRates}
+  {guided&&step===4?<GuidedStorefrontPreview draft={publicBrand===undefined?draft:{...draft,answers:{...draft.answers,brand:publicBrand}}} offerId={offer?.id} occasionNames={occasionNames} deliveryRates={deliveryRates}
     settings={{id:editor.saved?.id??'private-product-preview',sellerId:sellerId??'',tradingName:tradingName??'Seller shop',
       categoryName:selectedCategory?.nameEn??'',participationRoute:pricing?.route==='sale_linked'?'managed_maker':undefined,
-      launchPricing:launchPricing,uploads:serverUploads}}/>:null}
+      launchPricing:launchPricing,sizeChartImages,uploads:serverUploads}}/>:null}
   {studio&&!guided?<Link href="/seller/products/intakes" className="section-link inline-flex min-h-11 items-center">Saved product workspaces</Link>:null}
-  {message&&<div className="rounded-xl border bg-card p-4 text-sm"><output className="block">{message}</output>{pendingAction&&<button type="button" disabled={operating} className="mt-3 min-h-11 underline" onClick={()=>void runAction(pendingAction,pendingAction.action==='proposal'&&pendingAction.decision==='accept')}>Retry same action</button>}</div>}
-  <div ref={helpSection}>{help&&<><ProductHelpRequest workspace={help} selectedOfferId={offer?.id} busy={operating} onSend={note=>void sendSaved(help,'help',note)} onCancel={()=>setHelp(null)}/>{(editor.dirty||editor.saved?.versionId!==help.versionId)&&<button type="button" className={buttonClass} disabled={operating} onClick={()=>void openHelp()}>Refresh assistance details</button>}</>}</div>
+  {message&&<div className="rounded-xl border bg-card p-4 text-sm"><output className="block">{message}</output>{pendingAction&&<button type="button" disabled={operating} className="mt-3 min-h-11 underline" onClick={()=>void runAction(pendingAction,pendingAction.action==='copyGuide'||pendingAction.action==='proposal'&&pendingAction.decision==='accept')}>Retry same action</button>}</div>}
+  <div ref={helpSection}>{canAskForHelp&&help&&<><ProductHelpRequest workspace={help} selectedOfferId={offer?.id} busy={operating} onSend={note=>void sendSaved(help,'help',note)} onCancel={()=>setHelp(null)}/>{(editor.dirty||editor.saved?.versionId!==help.versionId)&&<button type="button" className={buttonClass} disabled={operating} onClick={()=>void openHelp()}>Refresh assistance details</button>}</>}</div>
  {editor.saved&&<ProductIntakeHistory draftId={editor.saved.id} uploads={serverUploads}/>}</div>;
 }

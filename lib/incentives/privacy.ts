@@ -1,8 +1,11 @@
+import {reviewLedgerPresent} from './review-reward-funding';
 import { FormPrivacyError } from '../forms/privacy';
 
 // Correlated only to the approved data-rights request's persisted owner. These
 // immutable financial sources remain retained under the existing policy.
-export const retainedIncentiveProofForRequestSql = `(EXISTS(SELECT 1 FROM promo_redemptions proof
+export const retainedIncentiveProofForRequestSql = `(EXISTS(SELECT 1 FROM loyalty_accounts proof
+    WHERE proof.user_id=data_rights_requests.customer_id AND proof.balance_points>0)
+  OR EXISTS(SELECT 1 FROM promo_redemptions proof
     WHERE proof.customer_id=data_rights_requests.customer_id)
   OR EXISTS(SELECT 1 FROM loyalty_daily_claims proof
     WHERE proof.user_id=data_rights_requests.customer_id)
@@ -67,6 +70,9 @@ export async function collectIncentivePrivacyData(db: D1Database, userId: string
         id: string; redemptionId: string; amountPaisa: number; kind: string; createdAt: number;
       }>(),
   ]);
-  return { promoRedemptions: promos.results, dailyClaims: claims.results,
+  const reviewAwards = await reviewLedgerPresent(db) ? (await db.prepare(`SELECT id,review_id AS reviewId,order_item_id AS orderItemId,
+    awarded_points AS awardedPoints,balance_points AS balancePoints,local_date AS localDate,created_at AS createdAt
+    FROM review_points_awards WHERE user_id=? ORDER BY created_at,id`).bind(userId).all()).results : [];
+  return { ...(reviewAwards.length?{reviewAwards}:{}), promoRedemptions: promos.results, dailyClaims: claims.results,
     pointsEntries: entries.results, redemptions: redemptions.results, walletCredits: credits.results };
 }

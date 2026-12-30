@@ -1,3 +1,4 @@
+import {readControl} from '../control-centre/access';
 import {staffMutationGuard} from '../db/repositories/staff-mutation-guard';
 import {validateProductImage,validateProductImageContent} from '../products/submission';
 import {validateProductVideo} from '../media/product-video';
@@ -24,13 +25,18 @@ export async function getPrivateProfileMedia(db:D1Database,sellerId:string,id:st
  if(audience==='owner')await workflow.owner(db,sellerId,actorId);else await staffMutationGuard(db,actorId,'seller.application.review',PublicProfileAuthorityError);
  return db.prepare(`SELECT ${columns} FROM seller_profile_media m WHERE m.id=? AND m.seller_id=? AND instr(m.object_key,?)=1`).bind(id,sellerId,`private/seller-profile/${sellerId}/`).first<Media>();
 }
+async function storyVisible(db:D1Database,sellerId:string,now=Date.now()){
+ return readControl(db,'shopStories',sellerId,now).then(control=>control.enabled).catch(()=>false);
+}
 export async function getPublishedProfileMedia(db:D1Database,id:string,now=Date.now()){
- return db.prepare(`SELECT ${columns} FROM seller_profile_media m JOIN seller_public_profile_revision_media link ON link.media_id=m.id
+ const media=await db.prepare(`SELECT m.seller_id AS sellerId,${columns} FROM seller_profile_media m JOIN seller_public_profile_revision_media link ON link.media_id=m.id
   JOIN seller_public_profile_states p ON p.current_revision_id=link.revision_id AND p.seller_id=m.seller_id JOIN seller_profiles s ON s.id=p.seller_id
   WHERE m.id=? AND m.moderation_status<>'rejected' AND instr(m.object_key,'private/seller-profile/'||s.id||'/')=1 AND ${publicProfileEligibility('s.id',now)}`)
-  .bind(id).first<Media>();
+  .bind(id).first<Media & {sellerId:string}>();
+ return media && await storyVisible(db,media.sellerId,now)?media:null;
 }
 export async function getReviewedPublicProfileExtras(db:D1Database,sellerId:string,now=Date.now()){
+ if(!await storyVisible(db,sellerId,now))return null;
  const row=await db.prepare(`SELECT p.current_json AS json FROM seller_public_profile_states p JOIN seller_profiles s ON s.id=p.seller_id
   WHERE p.seller_id=? AND p.provenance IN ('reviewed_publication','reviewed_correction') AND ${publicProfileEligibility('s.id',now)}`).bind(sellerId).first<{json:string}>();
  if(!row)return null;

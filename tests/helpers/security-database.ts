@@ -13,7 +13,7 @@ export function securityDatabase(options: { accountHistory?: boolean } = {}) {
     CREATE TABLE operation_transaction_guards(id TEXT PRIMARY KEY,valid INTEGER NOT NULL CHECK(valid=1));
     CREATE TABLE request_rate_limits(key TEXT PRIMARY KEY,request_count INTEGER,window_started_at INTEGER,expires_at INTEGER);`);
   if (options.accountHistory) {
-    sqlite.exec('CREATE TABLE audit_logs(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT NOT NULL,subject_type TEXT,subject_id TEXT,created_at INTEGER NOT NULL)');
+    sqlite.exec('CREATE TABLE audit_logs(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT NOT NULL,subject_type TEXT,subject_id TEXT,reason TEXT,previous_json TEXT,next_json TEXT,request_id TEXT,ip_hash TEXT,created_at INTEGER NOT NULL)');
   }
   const queries: string[] = [];
   let queue = Promise.resolve();

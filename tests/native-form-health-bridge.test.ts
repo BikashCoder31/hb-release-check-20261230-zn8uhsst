@@ -40,8 +40,26 @@ void test('real authorized native load and committed document review provide sep
   assert.equal(f.sqlite.prepare("SELECT evidence_kind FROM form_health_observations WHERE phase='save'").get()?.evidence_kind,'native_command');
  }finally{f.sqlite.close();}
 });
-void test('all 21 native save IDs have explicit action and trusted audience contracts; queries never do',async()=>{
+void test('all native save IDs have explicit action and trusted audience contracts; queries never do',async()=>{
  const expected:Record<string,string>={
+  'seller.parcel.checked':'seller.parcel-evidence','seller.parcel.handover':'seller.parcel-evidence',
+  'warehouse.inventory':'staff.warehouse-inventory',
+  'warehouse.accept':'seller.warehouse-fee','warehouse.decline':'seller.warehouse-fee',
+  'warehouse.credit':'staff.warehouse-credit',
+  'combined.propose':'staff.combined-shipping',
+  'combined.approve':'staff.combined-shipping',
+  'combined.cancel':'staff.combined-shipping',
+  'combined.book':'staff.combined-shipping',
+  'combined.deliver':'staff.combined-shipping',
+  'combined.fail':'staff.combined-shipping',
+  'combined.retry':'staff.combined-shipping',
+  'combined.return_to_origin':'staff.combined-shipping',
+  'combined.receive_return':'staff.combined-shipping',
+  'proof.checked':'system.proof-maintenance',
+  'proof.prepared':'system.proof-maintenance',
+  'proof.activated':'system.proof-maintenance',
+  'proof.cancelled':'system.proof-maintenance',
+  'storage.location':'staff.parcel-custody','storage.receive':'staff.parcel-custody','storage.move':'staff.parcel-custody','storage.release':'staff.parcel-custody',
   'seller.document.command.request':'seller.document-change-request','seller.document.command.unverified_correction':'seller.document-correction-upload','seller.document.command.replacement':'seller.document-replacement-upload','seller.document.command.review':'staff.seller-document-review','seller.document.command.permission':'staff.seller-document-change-permission',
   'seller.protected_change.requested':'seller.protected-change-request','seller.protected_change.withdrawn':'seller.protected-change-withdrawal','seller.protected_change.identity_submitted':'seller.protected-identity-upload','seller.protected_change.permission':'staff.protected-change-permission','seller.protected_change.identity_verified':'staff.protected-identity-review',
   'seller.protected_change.hold_disposition':'staff.protected-change-disposition','seller.protected_change.bank_revalidated':'staff.protected-change-disposition','seller.protected_change.evidence_only':'staff.protected-change-disposition','seller.protected_change.packet_retired':'staff.protected-change-disposition',
@@ -51,7 +69,7 @@ void test('all 21 native save IDs have explicit action and trusted audience cont
  for(const [action,id] of Object.entries(expected)){const mapping=nativeCommandMapping(action);assert.equal(mapping?.formId,id);assert.equal(mapping?.audience,NATIVE_FORM_SOURCES.find(source=>source.id===id)?.audience);assert.ok(await nativeFormContract(id));covered.add(id);}
  for(const audience of ['seller','staff'] as const){const id=audience+'.order-preparation';assert.equal(nativeCommandMapping('order.response.issue.reported',audience)?.formId,id);covered.add(id);}
  assert.equal(nativeCommandMapping('order.response.issue.reported'),null);assert.equal(nativeCommandMapping('order.response.followup.recorded','seller'),null);assert.equal(nativeCommandMapping('order.response.followup.recorded','staff')?.formId,'staff.order-preparation');
- assert.equal(covered.size,21);assert.deepEqual([...covered].sort(),NATIVE_FORM_SOURCES.filter(s=>s.mode!=='query').map(s=>s.id).sort());
+ assert.equal(covered.size,28);assert.deepEqual([...covered].sort(),NATIVE_FORM_SOURCES.filter(s=>s.mode!=='query').map(s=>s.id).sort());
  for(const source of NATIVE_FORM_SOURCES.filter(s=>s.mode==='query'))assert.equal(nativeFormContract(source.id),null);
 });
 void test('native receipts reject stale versions, wrong outcomes and scopes; retained provenance cannot be rewritten',async()=>{
@@ -136,8 +154,10 @@ void test('0156 retains original observations, incident links and all guards wit
 });
 void test('order receipts retain original server audience across later role changes and deduplicate a committed lost response',async()=>{
  const f=await actionableOrderFixture({secondOffer:true});try{
-  assert.ok(f.rows.length>=2);bindScope(f.db);const first=f.rows[0],second=f.rows[1],now=Date.now();
+  assert.ok(f.rows.length>=2);bindScope(f.db);const first=f.rows[0],second=f.rows[1];
   await readPreparationWorkspace(f.db,'registered-owner',f.orderId,'seller');await readPreparationWorkspace(f.db,'reviewer',f.orderId,'staff');
+  // Each load records its own completion time. Anchor the receipts and health check after both loads.
+  const now=Date.now();
   const report=await reportPreparationIssue(f.db,{actorId:'registered-owner',requestId:'native-seller-report',expectedRevision:null,now},{portionId:String(first.portionId),itemIds:[String(first.id)],kind:'delay',detail:'PRIVATE original seller preparation issue for the exact item.',proposedReadyAt:null},'seller');
   const lost=Object.create(f.db) as D1Database;bindScope(lost);let uncertain=true;
   lost.batch=(async(statements:D1PreparedStatement[])=>{const result=await f.db.batch(statements);if(uncertain){uncertain=false;throw new Error('Fictional committed lost response');}return result;}) as D1Database['batch'];

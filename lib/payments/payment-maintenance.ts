@@ -1,9 +1,12 @@
+import { pendingBankTransferSql } from './issued-bank-account';
 import {checkoutCommitClock} from '../checkout/commit-policy-guards';
 import {expireManualPaymentOrder} from './manual-payment-lifecycle';
 import {preparePaymentException} from './payment-exceptions';
 import {operationalBusinessNotificationStatements} from '../operations/business-notifications';
 
-function predicate(clock:string){return `w.paid_at IS NULL AND w.closed_at IS NULL AND w.deadline_at>${clock} AND w.deadline_at-CASE WHEN w.deadline_at-w.issued_at=3600000 THEN 900000 ELSE 21600000 END<=${clock} AND b.payable_paisa>b.received_paisa AND NOT EXISTS(SELECT 1 FROM manual_payment_claims c WHERE c.order_id=w.order_id AND c.current_state IN('submitted','clarified','needs_information'))`;}
+function predicate(clock: string) {
+  return `${pendingBankTransferSql(clock)} AND w.deadline_at-CASE WHEN w.deadline_at-w.issued_at=3600000 THEN 900000 ELSE 21600000 END<=${clock}`;
+}
 export async function isCurrentPaymentReminder(db:D1Database,orderId:string,now:number){return Boolean(await db.prepare(`SELECT 1 FROM manual_payment_cutoffs w JOIN manual_payment_balances b ON b.order_id=w.order_id JOIN manual_payment_reminders r ON r.order_id=w.order_id WHERE w.order_id=? AND w.last_event_id=r.event_id AND ${predicate('?')}`).bind(orderId,now,now).first());}
 export async function processManualPaymentWindows(db:D1Database,limit=50,orderId?:string){
  if(!Number.isInteger(limit)||limit<1||limit>200)throw new Error('Choose a bounded payment maintenance batch.');

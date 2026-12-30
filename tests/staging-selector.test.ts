@@ -100,6 +100,25 @@ void test('staging selector matches the approved sender settings without exposin
   assert.throws(() => validate(state, '22.23.3', approved), { message: 'Passenger environment differs from approved staging bindings.' });
 });
 
+void test('staging selector requires matching private media bindings and keeps mismatches private', async () => {
+  const validate = await validator();
+  const state = fixture();
+  const ring = JSON.stringify({ active: 'fixture', keys: [{ id: 'fixture', key: Buffer.alloc(32, 9).toString('base64url') }] });
+  const live = { ...runtime, HASTABAZAAR_PRIVATE_MEDIA_KEYS: ring };
+  const drill = { ...live, HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS: ring };
+  const mismatch = { message: 'Passenger environment differs from approved staging bindings.' };
+  app(state).env_vars = { ...drill };
+  assert.equal(validate(state, '22.23.3', drill), app(state));
+  assert.throws(() => validate(state, '22.23.3', live), mismatch);
+  environment(state).HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS = ring + ' ';
+  assert.throws(() => validate(state, '22.23.3', drill), mismatch);
+  app(state).env_vars = { ...live };
+  assert.equal(validate(state, '22.23.3', live), app(state));
+  assert.throws(() => validate(state, '22.23.3', drill), mismatch);
+  environment(state).HASTABAZAAR_PRIVATE_MEDIA_KEYS = ring + ' ';
+  assert.throws(() => validate(state, '22.23.3', live), mismatch);
+});
+
 void test('staging selector compares the pricing setting with the exact approved string', async () => {
   const validate = await validator();
   const state = fixture();

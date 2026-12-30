@@ -1,3 +1,4 @@
+import {isSizeChart,sizeChartIssue} from './size-chart';
 import {exchangeOfferIssues,withPublicPromises} from './product-promises';
 import {evaluateCategoryReadiness,productDetailKeys,type CategoryDetailModel,type ProductDetailAnswers} from './category-fields';
 import {OfferError,offerMoney,validateOfferMatrix} from './offer-contracts';
@@ -16,7 +17,10 @@ export function compileProductPublication(input:{snapshot:IntakeSnapshot;categor
  if(exchangeIssue)throw new OfferError(exchangeIssue.reason);
  const included=checked.matrix.offers.filter(row=>row.included);
  const attached=snapshot.mediaIds.map(id=>media.find(row=>row.id===id&&row.state==='ready'));
- const photos=attached.filter(row=>row&&['image/jpeg','image/png','image/webp'].includes(row.mimeType));
+ const chartIssue=sizeChartIssue(snapshot.mediaIds,checked.matrix.offers);
+ if(chartIssue)throw new OfferError(chartIssue);
+ if(attached.some(row=>row&&isSizeChart(row.id)&&row.mimeType==='video/mp4'))throw new OfferError('Choose an image for the size chart.');
+ const photos=attached.filter(row=>row&&!isSizeChart(row.id)&&['image/jpeg','image/png','image/webp'].includes(row.mimeType));
  const cover=photos[0];if(!cover)throw new OfferError('Review at least one completed usable cover image.');
  if(attached.some(row=>!row||!['image/jpeg','image/png','image/webp','video/mp4'].includes(row.mimeType)))throw new OfferError('Every included media reference must be a completed supported file in this frozen candidate.');
  for(const offer of included)if(offer.mediaId&&!photos.some(photo=>photo?.id===offer.mediaId))throw new OfferError('An offer image must belong to the frozen candidate’s completed photos.');

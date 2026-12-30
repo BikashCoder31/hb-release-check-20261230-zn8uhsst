@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofId } from '@/lib/sellers/proof-storage';
 import { validateSellerDocumentContent } from '@/lib/documents/document-content';
 import { parseManagedMakerIdentity, MANAGED_SUPPLIER_AGREEMENT_VERSION } from '@/lib/sellers/managed-identity';
 import { managedAgreementVersionForSeller } from '@/lib/db/repositories/managed-maker-details';
@@ -144,8 +145,8 @@ export async function POST(request: Request): Promise<Response> {
     if (files.length) bucket=requireMediaBucket(bindings);
     const documents: SellerApplicationDocument[]=[];
     for (const {file,kind} of files) {
-      const id=crypto.randomUUID(),objectKey=`private/seller-documents/${participation.sellerId}/${id}`;
-      await bucket!.put(objectKey,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{sellerId:participation.sellerId,documentKind:kind,
+      const id=sellerProofId(bindings,crypto.randomUUID()),objectKey=`private/seller-documents/${participation.sellerId}/${id}`;
+      await putSellerProof(bindings,bucket!,objectKey,file,{httpMetadata:{contentType:file.type},customMetadata:{sellerId:participation.sellerId,documentKind:kind,
         ...(kind==='bank_verification'&&onboarding ? {submittedPayout:pendingPayoutReference(onboarding)} : {})}});
       uploaded.push(objectKey);
       documents.push({id,kind,objectKey,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size});

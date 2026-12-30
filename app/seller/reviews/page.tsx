@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { env } from 'cloudflare:workers';
 import { requireSellerPage } from '@/lib/auth/seller';
 import { requireDatabase } from '@/lib/db/d1';
+import { ReviewTags } from '@/components/commerce/review-tags';
+import { verifiedReviewSql } from '@/lib/reviews/eligibility';
 import { getReviewExtras } from '@/lib/db/repositories/review-extras';
 import { ReviewReplyForm } from '@/components/seller/review-reply-form';
 export const dynamic = 'force-dynamic';
@@ -10,7 +12,8 @@ export default async function SellerReviews() {
   const db = requireDatabase(env as unknown as { DB?: D1Database });
   const reviews = await db
     .prepare(
-      `SELECT r.id,r.rating,r.title,r.body,p.name_en AS productName,p.slug FROM product_reviews r JOIN products p ON p.id=r.product_id WHERE p.seller_id=? AND r.status='published' ORDER BY r.created_at DESC LIMIT 100`,
+      `SELECT r.id,r.rating,r.title,r.body,p.name_en AS productName,p.slug FROM product_reviews r JOIN products p ON p.id=r.product_id
+       WHERE p.seller_id=? AND r.status='published' AND ${verifiedReviewSql('r')} ORDER BY r.created_at DESC LIMIT 100`,
     )
     .bind(seller.sellerId)
     .all<{
@@ -50,6 +53,7 @@ export default async function SellerReviews() {
                 {r.productName}
               </Link>
               <p className="mt-3 text-sm">{r.rating} / 5 · Verified purchase</p>
+              <ReviewTags words={extras.tagWords?.get(r.id)} tags={extras.tags.get(r.id)} />
               {r.title ? (
                 <h2 className="mt-3 font-semibold">{r.title}</h2>
               ) : null}

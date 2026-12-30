@@ -1,3 +1,5 @@
+import { latestCombined, noCombinedApproval, noSharedBooking } from '../orders/combined-shipping-lock';
+import { noPackingHold } from '../orders/packing-change';
 import { prepareHandoverStock } from '../products/order-stock-settlement';
 import { allocateOrderCash, ParcelConflictError } from '../checkout/parcel-cash-allocation';
 import {preparePaymentException} from '../payments/payment-exceptions';
@@ -88,6 +90,7 @@ const parcelTables = ' FROM shipping_parcels p JOIN shipping_jobs j ON j.id=p.sh
 const selectParcel = `SELECT ${parcelColumns}${parcelTables}`;
 
 export interface AdminOrderParcel extends Parcel {
+  combinedShipping?: 'approved' | 'booked' | null;
   actualCashPaisa: number;
   approvedDeductionsPaisa: number;
   remainingPaisa: number;
@@ -98,10 +101,12 @@ export interface AdminOrderParcel extends Parcel {
 // and approved costs count towards the same balance used by Incoming payments.
 export async function listAdminOrderParcels(db: D1Database, orderId: string) {
   const rows = await db.prepare(`SELECT ${parcelColumns},
+    CASE WHEN ${latestCombined('action')}='combined_approve' THEN 'approved'
+      WHEN NOT (${noSharedBooking}) THEN 'booked' END AS combinedShipping,
     b.actual_cash_paisa AS actualCashPaisa, b.approved_deductions_paisa AS approvedDeductionsPaisa,
     b.remaining_paisa AS remainingPaisa, b.correction_held AS correctionHeld
     ${parcelTables} JOIN cod_reconciliation_balances b ON b.shipping_job_id=j.id
-    WHERE j.order_id=? ORDER BY j.seller_id`).bind(orderId).all<AdminOrderParcel>();
+    WHERE j.order_id=? ORDER BY j.seller_id`).bind(orderId,orderId,orderId).all<AdminOrderParcel>();
   return rows.results;
 }
 export async function listParcels(
@@ -456,6 +461,7 @@ export async function readUnbookedSellerParcelCash(db: D1Database, orderId: stri
 export async function prepareSellerParcels(
   db: D1Database,
   o: { orderId: string; actorId: string; requestId: string; now: number },
+  bookingGuards?: () => D1PreparedStatement[],
 ) {
   const authority = await staffMutationGuard(
     db,
@@ -532,7 +538,7 @@ export async function prepareSellerParcels(
       .bind(o.requestId, o.orderId, o.actorId, payload, o.now),
   );
   statements.push(parcelAudit(db, o, o.orderId, 'setup'));
-  statements.push(...authority.statements);
+  statements.push(...authority.statements, ...(bookingGuards?.() ?? []));
   await transact(db, statements);
 }
 export interface ParcelOperation {
@@ -568,6 +574,33 @@ export async function operateParcel(
   db: D1Database,
   o: ParcelOperation,
   ncm?: { requestId: string; orderId: string } | { partnerId: string; ncmOrderId: string; fingerprint: string },
+  bookingGuards?: () => D1PreparedStatement[],
+) {
+  return runParcel(db, o, ncm, undefined, bookingGuards);
+}
+
+// Internal composition for the two sealed parcels in one prepaid order.
+// The caller commits these statements together with the custody release,
+// approvals and shared receipt. Never accept a batch target from a request.
+export async function combinedParcelStatements(
+  db: D1Database, operations: [ParcelOperation, ParcelOperation],
+) {
+  const [first, second] = operations;
+  if (first.action !== second.action || first.actorId !== second.actorId || first.jobId === second.jobId ||
+      !['dispatch','deliver','fail','retry','return_to_origin','receive_return'].includes(first.action))
+    throw new ParcelConflictError('Check both parcels before continuing.');
+  const statements: D1PreparedStatement[] = [];
+  for (const operation of operations)
+    await runParcel(db, operation, undefined, { statements, first: first === operation });
+  return statements;
+}
+
+async function runParcel(
+  db: D1Database,
+  o: ParcelOperation,
+  ncm?: Parameters<typeof operateParcel>[2],
+  together?: { statements: D1PreparedStatement[]; first: boolean },
+  bookingGuards?: () => D1PreparedStatement[],
 ) {
   const ncmBooking = ncm && 'requestId' in ncm ? ncm : undefined;
   const ncmProgress = ncm && 'partnerId' in ncm ? ncm : undefined;
@@ -644,6 +677,7 @@ export async function operateParcel(
   if (!await db.prepare('SELECT 1 WHERE ' + privateAuthoritySql).bind(...privateAuthorityValues).first())
     throw new ParcelConflictError('Super Admin access is required.');
   if(replay) {
+    if (together) throw new ParcelConflictError('Refresh the combined shipment before continuing.');
     // These operations originally return before the managed post-commit hooks.
     if(o.action==='record_cost' || o.action==='cancel')return;
     // The parcel commit can succeed before its managed accrual. A verified replay
@@ -653,6 +687,10 @@ export async function operateParcel(
     await issueManagedInvoiceGroups(db,{orderId:p.orderId,requestId:o.requestId+':managed-invoice',now:o.now});
     return;
   }
+  const independent = noCombinedApproval + ' AND ' + noSharedBooking;
+  if (!together && o.action !== 'record_cost' &&
+      !await db.prepare('SELECT 1 WHERE ' + independent).bind(p.orderId,p.orderId).first())
+    throw new ParcelConflictError('Use Combined shipping to update both parcels together.');
   const courierFailure = trackFailure && p.method === 'courier' && !p.riderUserId;
   if (courierFailure && !recordedFailure) throw new ParcelConflictError('Choose a delivery failure reason.');
   if (!courierFailure && recordedFailure) throw new ParcelConflictError('Choose a parcel assigned to a courier.');
@@ -680,6 +718,8 @@ export async function operateParcel(
       [o.jobId, o.requestId, o.version + 1],
     ),
   ];
+  if (!together && o.action !== 'record_cost')
+    statements.push(...assertion(db, independent, [p.orderId,p.orderId]));
   // The same parcel version and authority guards cover stock and custody.
   const handover = (action: 'dispatch' | 'deliver' | 'collect') => prepareHandoverStock(db, {
     orderId: p.orderId, sellerId: p.sellerId, actorId: o.actorId, requestId: o.requestId, action,
@@ -711,6 +751,15 @@ export async function operateParcel(
       throw new ParcelConflictError(
         'Enter an actual courier cost and evidence reference of 4–120 characters.',
       );
+    // A quote is not an expense. Wait for handover, then check the same
+    // invoice across both jobs under the order lock, including concurrent writes.
+    const costAllowed = `${noCombinedApproval} AND (${noSharedBooking} OR NOT EXISTS(
+      SELECT 1 FROM parcel_courier_costs c JOIN shipping_jobs j ON j.id=c.shipping_job_id
+      WHERE j.order_id=? AND j.direction='outbound' AND LOWER(TRIM(c.evidence_reference))=LOWER(?)))`;
+    const costValues = [p.orderId, p.orderId, p.orderId, reference];
+    if (!await db.prepare('SELECT 1 WHERE ' + costAllowed).bind(...costValues).first())
+      throw new ParcelConflictError('Check Combined shipping. Record the cost after pickup, once for each courier receipt.');
+    statements.push(...assertion(db, costAllowed, costValues));
     // Operational expense only: do not recalculate order status, cash, documents or seller entitlement.
     statements.push(
       db
@@ -863,6 +912,10 @@ export async function operateParcel(
     );
   const closed = ['delivered', 'returned', 'cancelled'];
   if (o.action === 'assign') {
+    const packingScope = [p.orderId,p.sellerId];
+    if (!await db.prepare('SELECT 1 WHERE '+noPackingHold(true)).bind(...packingScope).first())
+      throw new ParcelConflictError('Finish the packing request or release the stored parcel before you book a courier.');
+    statements.push(...assertion(db,noPackingHold(true),packingScope));
     if (
       closed.includes(p.status) ||
       !['own_rider', 'courier'].includes(o.method ?? '')
@@ -947,6 +1000,10 @@ export async function operateParcel(
           [partner.id, partner.revision, partner.bookingMode]),
       );
     }
+    const unusedSharedTracking = "NOT EXISTS(SELECT 1 FROM shipping_jobs j JOIN parcel_operation_events e ON e.order_id=j.order_id AND e.action='combined_book' WHERE LOWER(TRIM(j.tracking_code))=LOWER(?))";
+    if (!await db.prepare('SELECT 1 WHERE ' + unusedSharedTracking).bind(tracking).first())
+      throw new ParcelConflictError('That tracking number belongs to a combined shipment.');
+    statements.push(...assertion(db,unusedSharedTracking,[tracking]));
     const hasNcmStorage = await ncmSchemaAvailable(db);
     if (ncmBooking) {
       if (!hasNcmStorage || !partner || !ncmPartnerName(partner.name) || p.method !== null ||
@@ -1390,6 +1447,8 @@ export async function operateParcel(
   const courierNotices = o.action === 'assign' && o.method === 'courier' ? [courierBookedTemplate, customerCourierBookedTemplate]
     : o.action === 'fail' && p.method === 'courier' && !o.riderReportId ? [missedDeliveryTemplate, parcelProblemTemplate] : [];
   for (const courierNotice of courierNotices) {
+    // One missed package needs one notice per recipient and channel.
+    if (together && !together.first) continue;
     statements.push(...await courierEmailNoticeStatements(db, {
       orderId: p.orderId, eventId: o.requestId, now: o.now, template: courierNotice,
     }));
@@ -1421,7 +1480,11 @@ export async function operateParcel(
         now: o.now,
       }),
     );
-  statements.push(...authority.statements);
+  statements.push(...authority.statements, ...(bookingGuards?.() ?? []));
+  if (together) {
+    together.statements.push(...statements);
+    return;
+  }
   await transact(db, statements);
   await accrueManagedEntitlements(db, {
     orderId: p.orderId,

@@ -201,6 +201,13 @@ const workflowHelp: Readonly<Record<string, HelpCopy>> = {
       'Review any active holds and record the decision in the change history.',
     ],
   },
+  '/admin/orders/custody': {
+    title: 'How to store a packed order',
+    sentences: [
+      'Check the label on the sealed parcel. Choose the site and bin where you put it.',
+      'Record each move. Release the parcel here before you book a pickup.',
+    ],
+  },
   '/admin/runtime-controls': {
     title: 'How to pause the shop',
     sentences: [
@@ -225,6 +232,17 @@ export function getAdminPageHelp(
 ): AdminPageHelp {
   const permitted = adminNavigation(role, permissions);
   const procedureHref = permitted.find(({ href }) => href === '/admin/legal-policies/active')?.href;
+
+  if (pathname === '/admin/cases' && ['shop-reports','shop-history'].includes(searchParams?.get('view') ?? '')) {
+    return {
+      pathname, procedureHref, title: 'How to check shop reports',
+      sentences: [
+        'Read the concern and visit the shop. Reports about your own shop or from your own account go to someone else.',
+        'If the seller review team needs to act, speak to them before closing the report.',
+        'Closing a report records your choice in history. The shop stays as it is.',
+      ],
+    };
+  }
 
   const current = activeAdminSection(adminSections(role, permissions), pathname, searchParams);
   const tabCopy = current && (current.queryMatch || current.tab.href === '/admin/payments?view=incoming') ? tabHelp[current.tab.href] : undefined;

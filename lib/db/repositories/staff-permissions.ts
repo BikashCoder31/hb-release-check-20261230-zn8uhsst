@@ -1,3 +1,4 @@
+import { requireIndependentDecision } from '../../admin/pending-decision';
 import { recordStaffAuthorizationOutcome } from '../../operations/authorization-audit';
 import {staffAccessGovernanceStatements} from '../../operations/team-access-impact';
 import { operationalBusinessNotificationStatements } from '../../operations/business-notifications';
@@ -381,6 +382,7 @@ export async function decideStaffPermissions(
       'An active Super Admin must decide a pending request for another staff member.',
     );
   }
+  requireIndependentDecision(options.actorId, request.proposedBy, StaffPermissionConflictError);
   const permissions = validateAdminPermissions(
     JSON.parse(request.permissionsJson),
   );
@@ -396,7 +398,7 @@ export async function decideStaffPermissions(
     ]),
     db
       .prepare(
-        "UPDATE staff_permission_requests SET status=?,decided_by=?,decided_at=?,decision_note=?,decision_token=? WHERE id=? AND status='pending'",
+        "UPDATE staff_permission_requests SET status=?,decided_by=?,decided_at=?,decision_note=?,decision_token=? WHERE id=? AND status='pending' AND proposed_by=? AND user_id=?",
       )
       .bind(
         options.decision === 'approve' ? 'approved' : 'rejected',
@@ -405,6 +407,8 @@ export async function decideStaffPermissions(
         reason,
         decisionToken,
         request.id,
+        request.proposedBy,
+        request.userId,
       ),
     ...guard(
       db,

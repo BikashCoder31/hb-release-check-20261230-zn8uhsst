@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp} from 'node:fs/promises';
+import {mkdtemp, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,10 @@ void test('filesystem media inventory preserves all private bytes and metadata w
  const root=await mkdtemp(join(tmpdir(),'hzb-media-fixture-'));
  const media=new LocalMediaBucket(root);
  await media.put('private/evidence/one',new Uint8Array([1,2,3]),{httpMetadata:{contentType:'application/octet-stream'},customMetadata:{purpose:'fictional-evidence'}});
+ if (process.platform !== 'win32') {
+   for (const entry of ['private', 'private/evidence', 'private/evidence/one', 'private/evidence/one.metadata.json'])
+     assert.equal((await stat(join(root, entry))).mode & 0o077, 0, entry);
+ }
  await media.put('public/picture',new Uint8Array([4]),{httpMetadata:{contentType:'image/png'}});
  const first=await media.list({limit:1});assert.equal(first.objects.length,1);assert.equal(first.truncated,true);
  assert.equal(first.objects[0].key,'private/evidence/one');assert.equal(first.objects[0].customMetadata.purpose,'fictional-evidence');

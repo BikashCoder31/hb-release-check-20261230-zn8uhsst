@@ -1,3 +1,6 @@
+import {readControl} from '../control-centre/access';
+import {chartPrefix,isSizeChart} from './size-chart';
+import {chartPaused} from './size-chart-policy';
 import {getProductPublicationReview} from './publication';
 import type {CommandContext} from '../workflows/contracts';
 import {validateProductVideo} from '../media/product-video';
@@ -14,23 +17,29 @@ const columns='id,draft_id AS draftId,owner_id AS ownerId,request_id AS requestI
 const publicReference=(row:MediaRow)=>({id:row.id,draftId:row.draftId,mimeType:row.mimeType,sizeBytes:row.sizeBytes,originalName:row.originalName,state:row.state,completedAt:row.completedAt});
 const ownerAuthority=(db:D1Database,actorId:string,draftId:string)=>pricingSubjectAuthority(db,actorId,{kind:'intake',id:draftId,offerId:'base'});
 /** Reserve an immutable private reference before object I/O; uncertain writes never delete retained bytes. */
-export async function uploadProductIntakeMedia(db:D1Database,bucket:ObjectStore,ctx:CommandContext,input:{draftId:string;file:File}){
+export async function uploadProductIntakeMedia(db:D1Database,bucket:ObjectStore,ctx:CommandContext,input:{draftId:string;file:File;sizeChart?:boolean},additionalGuards?:()=>D1PreparedStatement[]){
  const authority=await ownerAuthority(db,ctx.actorId,input.draftId),file=input.file;
  if(!/^[A-Za-z0-9_-]{8,160}$/.test(ctx.requestId)||!Number.isSafeInteger(ctx.now)||ctx.now<0||!(file instanceof File))throw new CategoryContractError('Keep a stable upload reference and the original selected file.',400);
+ if(input.sizeChart&&file.type==='video/mp4')throw new CategoryContractError('Choose a JPG, PNG or WebP size chart.',400);
  const invalid=file.type==='video/mp4'?await validateProductVideo(file):validateProductImage(file)??await validateProductImageContent(file);
  if(invalid)throw new CategoryContractError(invalid,400);
  const bytes=await file.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join(''),originalName=file.name.slice(0,180);
  const read=()=>db.prepare(`SELECT ${columns} FROM product_intake_media WHERE owner_id=? AND request_id=?`).bind(ctx.actorId,ctx.requestId).first<MediaRow>();
  let row=await read();
+ const draft=input.sizeChart?await db.prepare('SELECT seller_id AS sellerId FROM product_intake_drafts WHERE id=? AND owner_id=?')
+  .bind(input.draftId,ctx.actorId).first<{sellerId:string}>():null;
+ if(input.sizeChart&&!draft)throw new CategoryContractError('Open your saved draft first.',403);
+ const policy=draft?await readControl(db,'sizeChartImages',draft.sellerId):null;
+ if(policy&&!policy.enabled&&row?.state!=='ready')throw new CategoryContractError(chartPaused);
  if(!row){
-  const id=crypto.randomUUID(),objectKey=`private/product-intakes/${input.draftId}/${id}`;
-  try{await db.batch([...authority.statements,db.prepare("INSERT INTO product_intake_media(id,draft_id,owner_id,request_id,object_key,mime_type,size_bytes,original_name,content_digest,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,'uploading',?)")
+  const id=(input.sizeChart?chartPrefix:'')+crypto.randomUUID(),objectKey=`private/product-intakes/${input.draftId}/${id}`;
+  try{await db.batch([...(additionalGuards?.()??[]),...(policy?.guards()??[]),...authority.statements,db.prepare("INSERT INTO product_intake_media(id,draft_id,owner_id,request_id,object_key,mime_type,size_bytes,original_name,content_digest,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,'uploading',?)")
    .bind(id,input.draftId,ctx.actorId,ctx.requestId,objectKey,file.type,file.size,originalName,digest,ctx.now)]);}
   catch(error){row=await read();if(!row)throw new CategoryContractError(/constraint|guard/i.test(String(error))?'Current upload authority changed. Keep your file and reopen the draft.':'The upload reference is not confirmed. Retry the same file and request.',/constraint|guard/i.test(String(error))?409:503);}
   row??=await read();
  }
  if(!row)throw new CategoryContractError('The upload reference could not be recovered. Retain the original file and request.',503);
- if(row.draftId!==input.draftId||row.digest!==digest||row.mimeType!==file.type||row.sizeBytes!==file.size||row.originalName!==originalName)throw new CategoryContractError('This upload reference was used for a different file. Retain the original request or choose a new upload.');
+ if(isSizeChart(row.id)!==Boolean(input.sizeChart)||row.draftId!==input.draftId||row.digest!==digest||row.mimeType!==file.type||row.sizeBytes!==file.size||row.originalName!==originalName)throw new CategoryContractError('This upload reference was used for a different file. Retain the original request or choose a new upload.');
  const matches=(head:{size:number;customMetadata?:Record<string,string>}|null)=>!!head&&head.size===row!.sizeBytes&&head.customMetadata?.contentDigest===row!.digest&&head.customMetadata?.uploadId===row!.id;
  let head;
  try{
@@ -45,7 +54,7 @@ export async function uploadProductIntakeMedia(db:D1Database,bucket:ObjectStore,
  if(!matches(head))throw new CategoryContractError('The file upload is not confirmed. Retain and retry the same file and request.',503);
  const currentAuthority=await ownerAuthority(db,ctx.actorId,row.draftId);
  if(row.state==='ready')return publicReference(row);
- try{await db.batch([...currentAuthority.statements,...offerGuard(db,"EXISTS(SELECT 1 FROM product_intake_media WHERE id=? AND owner_id=? AND content_digest=? AND state IN ('uploading','ready'))",[row.id,ctx.actorId,row.digest]),
+ try{await db.batch([...(additionalGuards?.()??[]),...(policy?.guards()??[]),...currentAuthority.statements,...offerGuard(db,"EXISTS(SELECT 1 FROM product_intake_media WHERE id=? AND owner_id=? AND content_digest=? AND state IN ('uploading','ready'))",[row.id,ctx.actorId,row.digest]),
   db.prepare("UPDATE product_intake_media SET state='ready',completed_at=COALESCE(completed_at,?) WHERE id=? AND state='uploading'").bind(ctx.now,row.id)]);}
  catch{
   await ownerAuthority(db,ctx.actorId,row.draftId);const recovered=await read();if(recovered?.state==='ready')return publicReference(recovered);

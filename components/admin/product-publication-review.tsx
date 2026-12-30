@@ -1,4 +1,6 @@
 'use client';
+import { ListingFactChecks } from './listing-fact-checks';
+import { blankFactCheck, factCheckIssue } from '@/lib/products/checked-facts';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import {SellerDeskProduct} from './seller-desk-product';
 import {ProductReviewConfirmation} from './product-review-confirmation';
@@ -33,11 +35,12 @@ const field='min-h-11 min-w-0 w-full rounded-lg border bg-background p-3';
 export function ProductPublicationReview(props:Parameters<typeof ProductPublicationReviewBody>[0]){return <ProductScopeBoundary workspace="staff" key={JSON.stringify([props.initial?.actorId??props.actorId??'current',props.caseId])} actorId={props.initial?.actorId??props.actorId??null}><ProductPublicationReviewBody {...props}/></ProductScopeBoundary>;}
 function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecorded,actorId,approval,desk=false}:{desk?:boolean;approval?:ApprovalSummary;caseId:string;initial?:Review|null;blocked?:boolean;onRecorded?:()=>Promise<void>;actorId?:string}){
  const denyProduct=useDenyProductScope();
+ const [facts,setFacts]=useState(blankFactCheck);
  const [view,setView]=useState(initial),[loadError,setLoadError]=useState(''),[unavailable,setUnavailable]=useState(false),[reviewedAll,setReviewedAll]=useState(false),[evidence,setEvidence]=useState<Record<string,string>>({}),[reason,setReason]=useState('');
  const [readerDenied,setReaderDenied]=useState(false),{capture:readCapture}=useProductScope(JSON.stringify([initial?.actorId??actorId??'loading',caseId]));
  const expectedActor=view?.actorId??actorId;
  const load=useCallback(async()=>{const current=readCapture();if(!current())return null;const response=await fetch('/api/admin/product-publications?caseId='+encodeURIComponent(caseId),{cache:'no-store',headers:expectedActor?{'X-Hastabazaar-Actor':expectedActor}:undefined});if(current()&&[401,403].includes(response.status))denyProduct?.();const data=await response.json() as Review&{error?:string};return current()?{response,data,current}:null;},[readCapture,caseId,expectedActor,denyProduct]);
- const accept=useCallback((result:Awaited<ReturnType<typeof load>>)=>{if(!result?.current())return;const{response,data}=result;if(!response.ok){if([401,403,404].includes(response.status))setView(null);if([401,403].includes(response.status)){denyProduct?.();setReaderDenied(true);}setUnavailable(response.status===404);throw new Error(data.error??'Publication review is unavailable.');}if(expectedActor&&data.actorId!==expectedActor){setView(null);denyProduct?.();setReaderDenied(true);throw new Error('The signed-in Product account changed. Open this record again.');}if(view&&view.candidate.versionId!==data.candidate.versionId){setReviewedAll(false);setReason('');setEvidence({});}setView(data);setUnavailable(false);setReaderDenied(false);setLoadError('');},[expectedActor,view,denyProduct]);
+ const accept=useCallback((result:Awaited<ReturnType<typeof load>>)=>{if(!result?.current())return;const{response,data}=result;if(!response.ok){if([401,403,404].includes(response.status))setView(null);if([401,403].includes(response.status)){denyProduct?.();setReaderDenied(true);}setUnavailable(response.status===404);throw new Error(data.error??'Publication review is unavailable.');}if(expectedActor&&data.actorId!==expectedActor){setView(null);denyProduct?.();setReaderDenied(true);throw new Error('The signed-in Product account changed. Open this record again.');}if(view&&view.candidate.versionId!==data.candidate.versionId){setReviewedAll(false);setReason('');setEvidence({});}setFacts(blankFactCheck);setView(data);setUnavailable(false);setReaderDenied(false);setLoadError('');},[expectedActor,view,denyProduct]);
  const read=useCallback(()=>load().then(accept),[load,accept]);
  const command=usePublicationCommand('/api/admin/product-publications','hb:publication:'+(view?.actorId??'loading')+':'+caseId,async current=>{await read();if(!current())return;if(desk)window.dispatchEvent(new Event('seller-desk-decided'));await onRecorded?.();},{kind:'publication_review',sourceId:caseId,actorId:view?.actorId??actorId??'loading'});
  useEffect(()=>{if(initial||view||loadError||readerDenied)return;let active=true;void load().then(result=>{if(active)accept(result);}).catch(error=>{if(active)setLoadError(error instanceof Error?error.message:'Publication review unavailable.');});return()=>{active=false;};},[initial,view,loadError,readerDenied,load,accept]);
@@ -52,7 +55,9 @@ function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecor
  const recordedPricesReady=unverifiedOfferIds.every(id=>view.approvedOmittedDiscountOfferIds.includes(id));
  const requirements=view.category.contract?.eligibilityRequirements??[];
  const approvalNote=reason.trim();
- const reviewReady=reviewedAll&&requirements.every(key=>(evidence[key]?.trim().length??0)>=4)&&(!unverifiedPriceCount||omitDiscounts)&&!view.categoryChanged&&!view.presentation.occasionsUnavailable;
+ const checkedFacts=view.canVerifyFacts&&(facts.origin||facts.materials)?facts:undefined;
+ const factIssue=checkedFacts&&factCheckIssue(checkedFacts,view.candidate.snapshot);
+ const reviewReady=!factIssue&&reviewedAll&&requirements.every(key=>(evidence[key]?.trim().length??0)>=4)&&(!unverifiedPriceCount||omitDiscounts)&&!view.categoryChanged&&!view.presentation.occasionsUnavailable;
  const publishReady=view.inventoryMapped&&view.presentation.sellerCanPublish&&view.presentation.variantPricing!==null;
  const disabled=blocked||command.blocked||!actionable;
  async function decide(action:PublicationDecisionInput['action']){
@@ -61,13 +66,14 @@ function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecor
   const decisionNote=approving&&approvalNote.length<10
     ? ['Reviewed all product details and confirmed the cover and offers match the submitted listing.',approvalNote].filter(Boolean).join(' ')
     : reason;
-  await command.run({action,requestId:crypto.randomUUID(),expectedRevision:String(view.revision),caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision),reason:decisionNote,checks:approving?{sameItem:reviewedAll,accurateCover:reviewedAll,eligibilityEvidence:requirements.map(requirement=>({requirement,reference:evidence[requirement]??''}))}:null,...(approving&&omitDiscounts?{omitDiscountOfferIds:unverifiedOfferIds}:{})},action==='approve_and_publish'||action==='publish_approved'?'Publication saved. Check the product’s current order status.':action==='approve_only'?'Approved for later. Publish this version when it is ready.':action==='reject'?'The candidate rejection and next step are recorded.':'The requested corrections are recorded for the owner.');}
+  await command.run({action,requestId:crypto.randomUUID(),expectedRevision:String(view.revision),caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision),reason:decisionNote,checks:approving?{...(checkedFacts?{facts:checkedFacts}:{}),sameItem:reviewedAll,accurateCover:reviewedAll,eligibilityEvidence:requirements.map(requirement=>({requirement,reference:evidence[requirement]??''}))}:null,...(approving&&omitDiscounts?{omitDiscountOfferIds:unverifiedOfferIds}:{})},action==='approve_and_publish'||action==='publish_approved'?'Publication saved. Check the product’s current order status.':action==='approve_only'?'Approved for later. Publish this version when it is ready.':action==='reject'?'The candidate rejection and next step are recorded.':'The requested corrections are recorded for the owner.');}
  // This existing capability is issued only after the server proves Super Admin and product.review.
  const canApproveAndPublish = view.canReview && view.canPublish && view.canManageAvailability;
  async function observePrice(offerId:string,reason:string){if(!view||!view.currentVersionId)return;await command.run({action:'observe_price',requestId:crypto.randomUUID(),expectedRevision:String(view.offerRevision),caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision),publicVersionId:view.currentVersionId,offerId,reason},'The current buyer price was saved for review.');}
  const preview=view.canReview&&view.currentVersionId!==view.candidate.versionId?<a href={productPreviewPath(caseId,'publication')} className={button}>Open preview</a>:null;
+ const factFields=view.canVerifyFacts&&actionable&&<ListingFactChecks snapshot={view.candidate.snapshot} value={facts} onChange={setFacts}/>;
  if(desk) return <>
-  <SellerDeskProduct key={view.candidate.versionId} view={view} caseId={caseId} disabled={disabled||!view.canReview} reason={reason} setReason={setReason} reviewedAll={reviewedAll} setReviewedAll={setReviewedAll} evidence={evidence} setEvidence={setEvidence} unverifiedPriceCount={unverifiedPriceCount} reviewReady={reviewReady} canPublish={canApproveAndPublish} publishReady={publishReady} decide={decide}/>
+  <SellerDeskProduct factFields={factFields} key={view.candidate.versionId} view={view} caseId={caseId} disabled={disabled||!view.canReview} reason={reason} setReason={setReason} reviewedAll={reviewedAll} setReviewedAll={setReviewedAll} evidence={evidence} setEvidence={setEvidence} unverifiedPriceCount={unverifiedPriceCount} reviewReady={reviewReady} canPublish={canApproveAndPublish} publishReady={publishReady} decide={decide}/>
   {command.status&&<output className="block whitespace-pre-wrap text-sm">{command.status}</output>}
   {command.pending&&<button type="button" className={button} disabled={command.busy} onClick={()=>void command.retry()}>Retry same publication decision</button>}
   <ProductOutcomeCheck command={command}/>
@@ -154,6 +160,8 @@ function ProductPublicationReviewBody({caseId,initial=null,blocked=false,onRecor
       await command.run(payload,'Discount check saved. Selling prices are unchanged.');
     }}/>}
     {view.canReview && <>
+      {factFields}
+      {factIssue && <p className="text-sm text-destructive">{factIssue}</p>}
       <ProductReviewConfirmation checked={reviewedAll} onChange={setReviewedAll}/>
       <div className="flex flex-wrap items-center gap-2">
         {canApproveAndPublish && <button type="button" className={primaryButton} disabled={!reviewReady||!publishReady} onClick={()=>void decide('approve_and_publish')}>Approve &amp; publish</button>}

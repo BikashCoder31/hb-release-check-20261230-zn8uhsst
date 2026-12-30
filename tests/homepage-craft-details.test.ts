@@ -146,7 +146,7 @@ void test('the homepage shows six categories in catalogue order and links to the
   assert.match(panel, /href="\/categories"[^>]*>All categories/);
 });
 
-void test('category and occasion cards use English names when translations are saved', async () => {
+void test('directory cards keep the English name and link, and show the saved translation when available', async () => {
   const { TaxonomyDirectory } = await import('../components/catalog/taxonomy-directory');
   const fixtures = [
     { kind: 'category', id: 'food', slug: 'food', nameEn: 'Food', nameNe: 'खाना' },
@@ -156,6 +156,12 @@ void test('category and occasion cards use English names when translations are s
     const html = renderToStaticMarkup(createElement(TaxonomyDirectory, { kind, entries: [entry] }));
     assert.ok(html.includes('>' + entry.nameEn + '<'));
     assert.ok(html.includes('/shop?' + kind + '=' + entry.slug));
-    assert.doesNotMatch(html, /\p{Script=Devanagari}|lang="ne"/u);
+    assert.ok(html.includes('lang="ne">' + entry.nameNe + '</span>'));
+    const fallback = renderToStaticMarkup(createElement(TaxonomyDirectory, {
+      kind, entries: [{ ...entry, nameNe: null }],
+    }));
+    assert.ok(fallback.includes('>' + entry.nameEn + '<'));
+    assert.ok(fallback.includes('/shop?' + kind + '=' + entry.slug));
+    assert.doesNotMatch(fallback, /\p{Script=Devanagari}|lang="ne"/u);
   }
 });

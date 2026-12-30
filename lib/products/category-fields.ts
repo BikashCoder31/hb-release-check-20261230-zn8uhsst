@@ -1,6 +1,7 @@
 import {promiseIssues} from './product-promises';
 import {isGregorianDate} from '@/lib/dates/nepal-calendar';
 import {giftOccasionIssue} from './gift-occasion-policy';
+import {maxBrandLength,validBrandLabel} from './brand-names';
 
 /** Stable public field identities. Editorial labels never change privacy, type or meaning. */
 const definitions=[
@@ -44,6 +45,8 @@ export function evaluateCategoryReadiness(model:CategoryDetailModel,answers:Prod
  const add=(rows:ReadinessIssue[],field:string,reason:string,code:ReadinessIssue['code']='missing')=>{if(!rows.some(row=>row.field===field&&row.code===code))rows.push({field,reason,code});};
  if(model.status!=='available')add(publication,'categoryId',model.status==='disabled'?'This category is hidden. Choose a category shown in the shop.':model.status==='unmapped'?'A Super Admin needs to check this category before staff can approve the product.':'Choose a category for your product.','policy');
  const occasionsIssue=giftOccasionIssue(answers.occasionIds);if(occasionsIssue)add(publication,'occasionIds',occasionsIssue,'invalid');
+ if(answers.brand!==undefined&&answers.brand!==''&&!validBrandLabel(answers.brand))
+  add(publication,'brand',`Enter one brand name on one line, up to ${maxBrandLength} characters. Leave out < and >.`,'invalid');
  for(const [field,reason] of [['nameEn','Identify the actual product.'],['descriptionEn','Describe what the customer receives.'],['coverImage','Provide at least one accurate usable cover.'],['unitContents','Identify what one purchase contains.']] as const)if(!detailText(answers,field))add(publication,field,reason);
  const condition=detailText(answers,'condition');if(!condition)add(publication,'condition','Establish that these are unused new goods.');else if(condition!=='new')add(publication,'condition','Used, renewed, refurbished, open-box and display/demo goods are outside this version.','outside_scope');
  const description=[detailText(answers,'nameEn'),detailText(answers,'descriptionEn')].join(' ');

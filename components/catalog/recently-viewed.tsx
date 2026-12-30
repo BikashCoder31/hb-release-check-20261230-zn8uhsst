@@ -80,7 +80,7 @@ export function RecentlyViewed({
       </div>
       {message ? <output className="mt-3 block text-sm text-muted-foreground">{message}</output> : null}
       {visible.length ? <div className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        {visible.map((product) => <div key={product.id}><ProductCard product={product} sizes={mediaSizes.productGrid} />{!product.available ? <p className="mt-2 text-sm font-semibold text-muted-foreground">Currently unavailable</p> : null}</div>)}
+        {visible.map((product) => <div key={product.id}><ProductCard product={product} sizes={mediaSizes.productGrid} />{!product.available && product.purchasable !== false ? <p className="mt-2 text-sm font-semibold text-muted-foreground">Currently unavailable</p> : null}</div>)}
       </div> : <p className="mt-5 text-sm text-muted-foreground">This is the first product in this history.</p>}
     </section>
   );

@@ -1,4 +1,5 @@
 import { safeRelativeReturnPath } from '../http/safe-return';
+import { accountSecurityKey } from '../security/account-key';
 
 export const SESSION_EXPIRED_MESSAGE = 'Your session expired. Sign in again.';
 
@@ -46,6 +47,15 @@ export async function hasSecurityWorkspaceRole(database: D1Database, userId: str
     .first());
 }
 
+/** Keep normal customer redirects unless this account has started setup.
+ * The actual session check always reads the authenticated manifest. */
+export async function needsSecurityContinuation(database: D1Database, userId: string) {
+  return await hasSecurityWorkspaceRole(database, userId) || Boolean(await database
+    .prepare('SELECT 1 FROM marketplace_settings WHERE `key`=?')
+    .bind(accountSecurityKey(userId))
+    .first());
+}
+
 /** A completed mailbox sign-in still needs the account's enrolled second factor. */
 export async function securitySignInDestination(
   database: D1Database,
@@ -54,7 +64,7 @@ export async function securitySignInDestination(
 ): Promise<string> {
   const returnTo = safeSignInReturnPath(destination);
   if (returnTo === '/auth/continue') return returnTo;
-  const protectedAccount = await hasSecurityWorkspaceRole(database, userId);
+  const protectedAccount = await needsSecurityContinuation(database, userId);
   return protectedAccount
     ? `/auth/continue?return_to=${encodeURIComponent(returnTo)}`
     : returnTo;

@@ -108,10 +108,13 @@ void test('staff workspace tolerates autofill DOM changes without hiding real hy
         assert.deepEqual(errors.recoverable, [], 'Chrome autofill must not force the staff workspace to regenerate');
         assert.deepEqual(errors.console, [], 'The workspace must not produce hydration warnings');
         if (mode === 'autofill') assert.equal(await page.locator('shark-icon-container').count(), 1, 'Autofill decoration is retained');
-        const allTools = page.getByRole('button', { name: 'All tools (9)' });
+        const allTools = page.getByRole('button', { name: 'All tools (12)', exact: true });
         await allTools.click();
         const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-        assert.equal(await settings.getByRole('link').count(), 9);
+        assert.equal(await settings.getByRole('link').count(), 12);
+        assert.equal(await settings.getByRole('link', { name: 'Control Centre', exact: true }).getAttribute('href'), '/admin/control-centre');
+        assert.equal(await settings.getByRole('link', { name: /Protect older documents/ }).getAttribute('href'), '/admin/proof-maintenance');
+        assert.equal(await settings.getByRole('link', { name: /Upgrade fees/ }).getAttribute('href'), '/admin/upgrade-fees');
         assert.equal(await settings.getByRole('link', { name: /Pause the shop/ }).getAttribute('href'), '/admin/runtime-controls');
         assert.equal(await settings.getByRole('link', { name: /My sign-in/ }).getAttribute('href'), '/security');
         await settings.getByRole('button', { name: 'Close tools' }).click();

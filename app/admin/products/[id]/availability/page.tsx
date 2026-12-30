@@ -6,7 +6,7 @@ import { ProductAvailabilityPanel } from '@/components/products/product-availabi
 import { ProductScopeBoundary } from '@/components/products/product-scope-boundary';
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
-import { ncmWeightTariff } from '@/lib/delivery/ncm-weight-price';
+import { readNcmWeights } from '@/lib/delivery/ncm-weight-control';
 import { readAdminPackedWeight } from '@/lib/products/admin-packed-weight';
 import { getProductAvailability } from '@/lib/products/availability';
 import { packedWeightMaxGrams } from '@/lib/shipping/packed-weight';
@@ -24,7 +24,7 @@ export default async function ProductAvailabilityPage({ params }: { params: Prom
   let maxGrams: number | null = null;
   if (weight) {
     try {
-      maxGrams = ncmWeightTariff(env)?.maxGrams ?? packedWeightMaxGrams;
+      maxGrams = (await readNcmWeights(db, env)).tariff?.maxGrams ?? packedWeightMaxGrams;
     } catch {
       // A broken delivery setting must not allow a guessed limit or block stock checks.
     }

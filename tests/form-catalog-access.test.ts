@@ -119,6 +119,9 @@ async function fixture() {
     CREATE TABLE promo_redemptions(id TEXT PRIMARY KEY,campaign_id TEXT,revision INTEGER,
       customer_id TEXT,order_id TEXT,request_id TEXT,discount_paisa INTEGER,
       subtotal_paisa INTEGER,created_at INTEGER);
+    CREATE TABLE loyalty_accounts(user_id TEXT PRIMARY KEY REFERENCES users(id),
+      balance_points INTEGER NOT NULL DEFAULT 0 CHECK(typeof(balance_points)='integer' AND balance_points BETWEEN 0 AND 9007199254740991),
+      created_at INTEGER NOT NULL);
     CREATE TABLE loyalty_revisions(revision INTEGER PRIMARY KEY,points_per_block INTEGER,
       credit_paisa_per_block INTEGER);
     CREATE TABLE loyalty_daily_claims(id TEXT PRIMARY KEY,user_id TEXT,request_id TEXT,

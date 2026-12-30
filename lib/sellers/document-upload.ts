@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofSubmission } from '@/lib/sellers/proof-storage';
 import {hasActorIntentMismatch} from '@/lib/http/actor-intent';
 import {registrationEvidenceKinds} from './document-policy';
 import { env } from 'cloudflare:workers';
@@ -30,9 +31,10 @@ export async function handleDocumentUpload(request:Request,context:{params:Promi
     const bytes=await file.arrayBuffer();
     const contentHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
     const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([viewer.userId,requestId,permissionId,commandId,file.name,file.type,contentHash])));
-    const id='replacement-'+Array.from(new Uint8Array(identityHash),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const baseId='replacement-'+Array.from(new Uint8Array(identityHash),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const {id,saved}=await sellerProofSubmission(db,bindings,viewer.sellerId,baseId);
     const document={id,kind:source.kind,objectKey:`private/seller-documents/${viewer.sellerId}/${id}`,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size};
-    if(!await db.prepare('SELECT 1 FROM seller_documents WHERE id=? AND seller_id=?').bind(id,viewer.sellerId).first()) {
+    if(!saved) {
       if(mode==='reviewed'&&!(await usableReplacementPermissions(db,viewer.sellerId,viewer.userId)).some(permission=>permission.id===permissionId&&permission.requestId===requestId))
         return reply({error:'The replacement permission changed. Review the current request; your file remains selected.'},409);
       if(mode==='unverified'&&!await db.prepare(`SELECT 1 FROM seller_documents d WHERE d.id=? AND d.seller_id=? AND d.status IN ('pending','rejected')
@@ -42,7 +44,7 @@ export async function handleDocumentUpload(request:Request,context:{params:Promi
       // Retain an upload-attempt inventory for later orphan reconciliation. Never delete bytes after an uncertain commit.
       await db.prepare(`INSERT OR IGNORE INTO audit_logs(id,actor_id,action,subject_type,subject_id,next_json,created_at)
         VALUES(?,?,'seller.document.upload_started','seller_document',?,?,?)`).bind(`upload-${id}`,viewer.userId,id,JSON.stringify({sellerId:viewer.sellerId,sourceId:requestId,mode,objectKey:document.objectKey}),Date.now()).run();
-      await requireMediaBucket(bindings).put(document.objectKey,bytes,{httpMetadata:{contentType:file.type},customMetadata:{sellerId:viewer.sellerId,documentKind:source.kind}});
+      await putSellerProof(bindings,requireMediaBucket(bindings),document.objectKey,bytes,{httpMetadata:{contentType:file.type},customMetadata:{sellerId:viewer.sellerId,documentKind:source.kind}});
     }
     const documentId=mode==='reviewed'?await submitDocumentReplacement(db,{sellerId:viewer.sellerId,actorId:viewer.userId,requestId,permissionId:permissionId as string,commandId,document,now:Date.now()})
       :await submitUnverifiedDocumentCorrection(db,{sellerId:viewer.sellerId,actorId:viewer.userId,documentId:requestId,commandId,document,now:Date.now()});

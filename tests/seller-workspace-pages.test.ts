@@ -55,6 +55,37 @@ void test('both Seller Studio menus and the shopping account show security optio
   await checkLinks(false);
 });
 
+void test('a Super Admin pause reaches the account settings page without hiding two-step management or recovery', async t => {
+  const f = await completeVersionFixture(Date.now());
+  t.after(() => f.dispose());
+  globalThis.sellerPageDb = f.db;
+  for (const id of [f.roles.registered, f.roles.staff, f.roles.superAdmin]) {
+    f.sqlite.prepare("INSERT OR IGNORE INTO user_roles(user_id,role,assigned_at) VALUES(?,'customer',?)").run(id, f.now);
+  }
+  const { default: AccountSecurity } = await import('../app/account/security/page');
+  const { readControl } = await import('../lib/control-centre/access');
+  const { saveControl } = await import('../lib/control-centre/management');
+  const change = async (mode: 'paused' | 'on') => {
+    const { setting } = await readControl(f.db, 'twoStepSetup');
+    await saveControl(f.db, f.roles.superAdmin, {
+      key: 'twoStepSetup', revision: setting.revision, currentStart: null,
+      starts: null, reason: 'Check optional setup from account settings',
+      rule: { mode, shops: [], checks: [] },
+    });
+  };
+  for (const mode of ['paused', 'on'] as const) {
+    await change(mode);
+    for (const id of [f.roles.customer, f.roles.registered, f.roles.staff, f.roles.superAdmin]) {
+      globalThis.sellerPageUserId = id;
+      const html = renderToStaticMarkup(await AccountSecurity());
+      assert.equal(html.includes('New optional setups are on hold'), mode === 'paused', id);
+      assert.equal(html.includes('Use a code from your phone'), mode === 'on' && id === f.roles.customer, id);
+      assert.ok(html.includes(id === f.roles.customer ? 'href="/security?return_to=%2Faccount%2Fsecurity"' : 'href="/security"'), id);
+      assert.match(html, /Reset password/);
+    }
+  }
+});
+
 async function liveSellerPageFixture() {
  const f=await productPublicationFixture('',Date.now()-60_000,true);
  try {
@@ -433,4 +464,89 @@ void test('a returned managed order shows the posted refund once on the list and
     assert.doesNotMatch(detail, /On hold until/);
     assert.equal(f.sqlite.prepare('SELECT maker_entitlement_paisa AS original FROM managed_commercial_snapshots WHERE order_item_id=?').get(f.orderItemId)?.original, before);
   } finally { f.dispose(); }
+});
+
+void test('Seller Studio and the staff product view reflect shop breaks and site-wide order pauses', async t => {
+  const { publishedOfferFixture } = await import('./helpers/public-offer-fixture');
+  const { saveShopHoliday } = await import('../lib/sellers/holiday-mode');
+  const { getProductAvailability } = await import('../lib/products/availability');
+  const { getSellerChecklist } = await import('../lib/sellers/shop-checklist');
+  const { saveControl } = await import('../lib/control-centre/management');
+  const f = await publishedOfferFixture();
+  t.after(() => f.dispose());
+  assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row => row.file === ''));
+  globalThis.sellerPageDb = f.db;
+  globalThis.sellerPageUserId = 'registered-owner';
+  const owner = { sellerId: 'registered', userId: 'registered-owner', authSubject: 'registered-owner' };
+  const { default: Products } = await import('../app/seller/products/page');
+  const { default: Today } = await import('../app/seller/page');
+  const products = async () => renderToStaticMarkup(await Products({ searchParams: Promise.resolve({}) }));
+  const stock = () => getProductAvailability(f.db, owner.userId, f.productId);
+  const checklist = () => getSellerChecklist(f.db, owner.sellerId, { ownerId: owner.userId, audience: 'seller', now: Date.now() });
+  assert.equal((await stock()).canOrder, true);
+  assert.match(await products(), /Ready to order/);
+  const before = await checklist();
+  assert.equal(before.canSell, true);
+  const breakState = await saveShopHoliday(f.db, owner, { sellerId: owner.sellerId, revision: null, paused: true });
+  const paused = await products();
+  assert.match(paused, /Holiday Mode/);
+  assert.doesNotMatch(paused, /Ready to order|Customers can buy it/);
+  assert.match(paused, /href="\/seller\/profile#holiday-heading"/);
+  assert.match(renderToStaticMarkup(await Today()), /Manage your break/);
+  const held = await stock();
+  assert.equal(held.canOrder, false);
+  assert.equal(held.visible, true);
+  assert.ok(held.orderBlockers.some(item => item.sourceId === 'holiday'));
+  const review = await getProductPublicationReview(f.db, 'reviewer', f.sent.caseId);
+  assert.equal(review.presentation.orders, false);
+  assert.equal(review.presentation.listing?.canOrder, false);
+  const away = await checklist();
+  assert.equal(away.canSell, false);
+  assert.equal(away.canPay, before.canPay);
+  assert.equal(away.onboarding.steps.find(item => item.id === 'orders')?.status, 'On hold');
+  await saveShopHoliday(f.db, owner, { sellerId: owner.sellerId, revision: breakState.revision, paused: false });
+  assert.equal((await stock()).canOrder, true);
+  assert.match(await products(), /Ready to order/);
+  await saveControl(f.db, 'reviewer', { key: 'orders', revision: null, currentStart: null, starts: null,
+    rule: { mode: 'paused', shops: [], checks: [] }, reason: 'Check the effect of a pause across all shops.' });
+  assert.match(await products(), /New orders paused/);
+  assert.equal((await stock()).canOrder, false);
+  assert.equal((await checklist()).canSell, false);
+});
+
+void test('Seller Studio separates private drafts, category reviews and staff help even when new requests are paused', async t => {
+  const { productPublicationDraftFixture } = await import('./helpers/product-publication-fixture');
+  const { saveProductWorkspace, submitProductIntake, triageProductIntake } = await import('../lib/products/intake-workspace');
+  const { saveControl } = await import('../lib/control-centre/management');
+  const f = await productPublicationDraftFixture('', Date.now() - 60_000, true);
+  t.after(() => f.dispose());
+  globalThis.sellerPageDb = f.db;
+  globalThis.sellerPageUserId = 'registered-owner';
+  const { default: Products } = await import('../app/seller/products/page');
+  const { default: Intakes } = await import('../app/seller/products/intakes/page');
+  const products = async (status: string) => renderToStaticMarkup(await Products({ searchParams: Promise.resolve({ status }) }));
+  const help = async () => renderToStaticMarkup(await Intakes({ searchParams: Promise.resolve({ view: 'help' }) }));
+  const draft = await saveProductWorkspace(f.db, { ...f.ctx, requestId: 'ask-about-handmade-cup' }, {
+    draftId: null, sellerId: 'registered', categoryId: null, answers: { nameEn: 'Green cup for help' },
+    offers: { axes: [], offers: [] }, mediaIds: [], privateReview: {},
+  });
+  assert.match(await products('draft'), /Green cup for help/);
+  const sent = await submitProductIntake(f.db,
+    { ...f.ctx, requestId: 'help-me-list', expectedRevision: String(draft.revision) },
+    { draftId: draft.id, versionId: draft.versionId, intent: 'help', note: 'Which category fits the cup?' });
+  await saveControl(f.db, 'reviewer', { key: 'listingHelp', revision: null, currentStart: null, starts: null,
+    rule: { mode: 'paused', shops: [], checks: [] }, reason: 'Keep earlier requests during this pause.' });
+  assert.doesNotMatch(await products('draft'), /Green cup for help/);
+  assert.match(await help(), /Green cup for help/);
+  await triageProductIntake(f.db,
+    { actorId: 'reviewer', requestId: 'staff-asks-for-detail', expectedRevision: String(sent.revision), now: Date.now() },
+    { caseId: sent.caseId, versionId: sent.versionId, outcome: 'needs_information', sellerMessage: 'What do you make the cup from?' });
+  assert.match(await help(), /Check the reply from Hastabazaar/);
+  f.sqlite.exec("INSERT INTO categories(id,slug,name_en,is_active,sort_order,created_at,updated_at) VALUES('unmapped','fictional-new','Fictional baskets',1,0,1,1)");
+  const next = await saveProductWorkspace(f.db, { ...f.ctx, requestId: 'save-unmapped-cup',
+    expectedRevision: String(f.attached.revision), now: f.now + 3 }, { ...f.input, categoryId: 'unmapped' });
+  await submitProductIntake(f.db, { ...f.ctx, requestId: 'review-unmapped-cup', expectedRevision: String(next.revision), now: f.now + 4 },
+    { draftId: next.id, versionId: next.versionId, intent: 'review', note: '' });
+  assert.match(await products('pending'), /Fictional new cup/);
+  assert.doesNotMatch(await help(), /Fictional new cup/);
 });

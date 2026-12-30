@@ -6,6 +6,7 @@ import { getManagedSettlementBlockers, type ManagedSettlementBlocker } from './s
 import { getAcceptedManagedTerms } from './accepted-terms';
 
 export interface ManagedPaymentRow {
+  preparedBy?: string;
   id: string; number: string; amountPaisa: number; status: string; scheduledFor: number; updatedAt: number;
   destination: string; providerReference: string | null;
 }
@@ -33,7 +34,7 @@ export async function getManagedFinanceWorkspace(db: D1Database, context: { acto
     const [summary, preview, accepted, payments, blocked] = await Promise.all([
       getManagedFinanceSummary(db, row.sellerId, context.now), getManagedPayoutPreview(db, row.sellerId, context.now),
       getAcceptedManagedTerms(db, row.sellerId, context.now),
-      db.prepare(`SELECT id,payout_number AS number,amount_paisa AS amountPaisa,status,scheduled_for AS scheduledFor,
+      db.prepare(`SELECT id,prepared_by AS preparedBy,payout_number AS number,amount_paisa AS amountPaisa,status,scheduled_for AS scheduledFor,
         updated_at AS updatedAt,destination_reference AS destination,provider_reference AS providerReference
         FROM managed_payouts WHERE seller_id=? AND record_kind='simulation' ORDER BY created_at DESC,id DESC LIMIT 50`).bind(row.sellerId).all<ManagedPaymentRow>(),
       getManagedBlockedEarnings(db,row.sellerId,context.now),

@@ -1,3 +1,4 @@
+import { isSizeChart } from '@/lib/products/size-chart';
 import { Check, TriangleAlert } from 'lucide-react';
 import { exchangeOfferIssues } from '@/lib/products/product-promises';
 import { evaluateCategoryReadiness, type CategoryDetailModel, type ReadinessIssue } from '@/lib/products/category-fields';
@@ -20,7 +21,7 @@ const groupedFields = new Set<string>(groups.flatMap(group => group.fields));
 
 export function productReadinessIssues(snapshot: IntakeSnapshot, category: CategoryDetailModel, saved: ProductWorkspace | null, unchanged: boolean) {
   const first = snapshot.offers.offers.find(row => row.included);
-  const photos = new Set(saved?.uploads.filter(file => file.state === 'ready' && file.mimeType.startsWith('image/')).map(file => file.id));
+  const photos = new Set(saved?.uploads.filter(file => !isSizeChart(file.id) && file.state === 'ready' && file.mimeType.startsWith('image/')).map(file => file.id));
   const coverImage = snapshot.mediaIds.find(id => photos.has(id)) ?? '';
   const answers = defaultNewProductCondition(snapshot.answers);
   const savedGuidance = unchanged && answers === snapshot.answers && saved?.guidance.categoryVersionId === category.versionId ? saved.guidance : null;

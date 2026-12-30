@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { decryptSecurityValue, encryptSecurityValue, securityKeyId, SecurityStateError } from './crypto';
 import { type AccountSecurity, type SecurityManifest, type SessionProof, validateAccount, validateManifest, validateProof, validAccountId, validSessionHash } from './model';
 
-export const SECURITY_PREFIX = 'auth-private:';
+import { SECURITY_PREFIX, accountSecurityKey } from './account-key';
+export { SECURITY_PREFIX, accountSecurityKey };
 export const SECURITY_MANIFEST_KEY = `${SECURITY_PREFIX}manifest:v1`;
-export const accountSecurityKey = (userId: string) => `${SECURITY_PREFIX}account:${encodeURIComponent(userId)}`;
 export const sessionProofKey = (sessionHash: string) => `${SECURITY_PREFIX}session:${sessionHash}`;
 export interface SecuritySnapshot<T> { key: string; userId: string; raw: string; value: T; }
 
@@ -45,7 +45,7 @@ export class SecurityStore {
   }
 
   /** Only an explicit trusted rollout/setup action calls initialization. No account is enrolled. */
-  async initialize(userIds: string[], now = Date.now()): Promise<void> {
+  async initialize(userIds: string[], now = Date.now(), guards: D1PreparedStatement[] = []): Promise<void> {
     if (!Number.isSafeInteger(now) || now < 0 || userIds.length < 1 || userIds.length > 10_000 || !userIds.every(validAccountId) || new Set(userIds).size !== userIds.length) throw new SecurityStateError();
     const existing = await this.readManifest();
     if (existing) {
@@ -60,7 +60,7 @@ export class SecurityStore {
       statements.push(...this.insertRecord(accountSecurityKey(userId), userId, account, now));
     }
     statements.push(...this.insertRecord(SECURITY_MANIFEST_KEY, 'manifest', { schema: 1, kind: 'manifest', keyId: this.keyId, userIds: [...userIds].sort(), legacyUserIds: [...userIds].sort(), createdAt: now } satisfies SecurityManifest, now));
-    await this.checkedBatch(statements);
+    await this.checkedBatch([...statements, ...guards]);
   }
 
   /** Called only after the application's normal staff promotion/identity checks. */

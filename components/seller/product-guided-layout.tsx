@@ -82,7 +82,7 @@ export function GuidedCheck({ summaries, issues, sent, busy, hasSaved, onChange,
   busy: boolean;
   hasSaved: boolean;
   onChange: (step: number, issue?: ReadinessIssue) => void;
-  onHelp: () => void;
+  onHelp?: () => void;
   onCompare: () => void;
 }) {
   const firstStep = firstProductStep(issues);
@@ -134,9 +134,9 @@ export function GuidedCheck({ summaries, issues, sent, busy, hasSaved, onChange,
         : 'Hastabazaar checks the photos, details, stock and price. Customers can order once the product is live and your shop can take orders.'}</p>
     </div>}
     {!sent && <div className="mt-3 flex flex-wrap items-center gap-x-4">
-      <button id="product-help" type="button" disabled={busy} className="min-h-11 scroll-mt-24 text-left text-sm font-semibold text-[#A8232E] underline underline-offset-2 disabled:opacity-50" onClick={onHelp}>
+      {onHelp&&<button id="product-help" type="button" disabled={busy} className="min-h-11 scroll-mt-24 text-left text-sm font-semibold text-[#A8232E] underline underline-offset-2 disabled:opacity-50" onClick={onHelp}>
         {helpRequested?'Update help request':'Stuck? Ask Hastabazaar to help fill this in'}
-      </button>
+      </button>}
       {hasSaved && <button type="button" disabled={busy} className="min-h-11 text-sm font-semibold underline underline-offset-2 disabled:opacity-50" onClick={onCompare}>Compare saved version</button>}
     </div>}
   </section>;

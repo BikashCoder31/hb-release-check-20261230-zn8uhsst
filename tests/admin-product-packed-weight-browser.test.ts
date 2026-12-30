@@ -15,7 +15,16 @@ const fixtures: Record<string, string> = {
   '@/components/admin/page-help': 'export function AdminPageTitle({children}){return children}',
   '@/components/products/product-availability-panel': 'export function ProductAvailabilityPanel(){return <p id="stock">Stock</p>}',
   '@/lib/auth/staff': "export function requireStaffPage(){return {id:'staff',role:location.search==='?admin'?'admin':'super_admin'}}",
-  '@/lib/db/d1': 'export function requireDatabase(){return {}}',
+  '@/lib/db/d1': `export function requireDatabase(){
+    function readSetting(key){
+      if(key!=='control:ncmWeights') throw Error('Unexpected setting');
+      if(location.search!=='?sizes') return null;
+      return {value:JSON.stringify({revision:'v1',planned:null,rule:{
+        mode:'on',shops:[],checks:[],includedGrams:1000,extraBpsPerKg:3000,maxGrams:13000
+      }})};
+    }
+    return {prepare:()=>({bind:key=>({first:()=>readSetting(key)})})};
+  }`,
   '@/lib/products/availability': "export function getProductAvailability(){return {owner:location.search==='?owner'}}",
   '@/lib/products/admin-packed-weight': `export function readAdminPackedWeight(){
     window.weightRead=true;
@@ -155,6 +164,7 @@ void test('Super Admin reviews packed grams on phone and desktop, retries only t
       await choose.selectOption('small');
       await button(/change weight/i).click();
       assert.equal(await choose.isDisabled(),true);
+      assert.match(await weight.locator('#packed-weight-hint').innerText(),/13000 g/);
       await field.fill('525');
       await reason.fill(note);
       await button(/review/i).click();

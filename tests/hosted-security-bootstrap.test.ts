@@ -18,7 +18,7 @@ registerHooks({ resolve(specifier, parent, next) {
 
 void test('restricted hosted bootstrap can enroll through normal routes before final readiness without a readiness bypass', async () => {
   const workspace = await hostedSecurityWorkspace();
-  const {temporary} = workspace, fixture = securityDatabase();
+  const {temporary} = workspace, fixture = securityDatabase({ accountHistory: true });
   const config = { HASTABAZAAR_RUNTIME_ENV: 'production', APP_ORIGIN: 'https://bootstrap.example.test',
     HASTABAZAAR_SECURITY_KEY: Buffer.alloc(32, 71).toString('base64url'), HASTABAZAAR_SECURITY_POLICY_ROOT: join(temporary, 'policy') };
   try {

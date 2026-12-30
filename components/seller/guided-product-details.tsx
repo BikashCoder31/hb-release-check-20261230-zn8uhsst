@@ -1,4 +1,5 @@
 'use client';
+import { maxBrandLength, validBrandLabel } from '@/lib/products/brand-names';
 
 import Link from 'next/link';
 import { useId, type ReactNode } from 'react';
@@ -23,6 +24,10 @@ const fieldGrid = 'grid min-w-0 gap-3 @md:grid-cols-2';
 const yesNoFields = new Set<ProductDetailKey>(['fitDependent', 'activeDevice']);
 const multilineFields = new Set<ProductDetailKey>(['originStory', 'returnConditions', 'safetyInformation']);
 type Props = {
+  listingGuides?: boolean;
+  chartField?: ReactNode;
+  brandNotice?: ReactNode;
+  shopName?: string | null;
   model: CategoryDetailModel;
   answers: ProductDetailAnswers;
   required: ReadonlySet<string>;
@@ -54,8 +59,30 @@ function BuyersSee({ children }: { children: ReactNode }) {
   return <p className="wrap-anywhere rounded-lg bg-[#F6F1E8] p-3 text-sm"><strong>Buyers see:</strong> {children}</p>;
 }
 
+export function BrandChoices({inputId,value,shopName,choose}:{
+  inputId:string;value:string;shopName?:string|null;choose:(value:string)=>void;
+}){
+  return (
+    <>
+        <p className={mutedClass}>Use the name on the label. If you make it without a brand, choose No brand.</p>
+        <div className="flex flex-wrap gap-2">
+          {shopName && validBrandLabel(shopName.trim()) && <button type="button" className={modeClass + ' wrap-anywhere'}
+            aria-pressed={value===shopName.trim()} onClick={()=>choose(shopName.trim())}>
+            Use my shop name · {shopName.trim()}
+          </button>}
+          <button type="button" className={modeClass} onClick={()=>{
+            const input=document.getElementById(inputId);
+            if(input instanceof HTMLInputElement){input.focus();input.select();}
+          }}>Enter another brand</button>
+          <button type="button" className={modeClass} aria-pressed={value==='Unbranded'}
+            onClick={()=>choose('Unbranded')}>No brand</button>
+        </div>
+    </>
+  );
+}
+
 export function GuidedProductDetails({
-  model, answers, required, examples, onChange, onChoices, onOpenOffers, onEditOptions, onField,
+  model, shopName, listingGuides, chartField, brandNotice, answers, required, examples, onChange, onChoices, onOpenOffers, onEditOptions, onField,
   onReturn, offers, photos, packedWeightField, materialSuggestions, returnWindowDays,
   returnPolicyEnabled, questions, children,
 }: Props) {
@@ -92,6 +119,7 @@ export function GuidedProductDetails({
     const props = {
       id: 'studio-' + key, value: stored, 'aria-label': fieldLabel, 'aria-required': mandatory,
       className: inputClass,
+      ...(key==='brand'?{list:'approved-brands'}:{}),
       onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>)=>onChange(key,event.target.value),
     };
     if (key === 'manufacturedAt' || key === 'expiresAt') {
@@ -127,7 +155,7 @@ export function GuidedProductDetails({
         <option value="">Choose if it applies</option><option value="yes">Yes</option><option value="no">No</option>
         {stored && !['yes','no'].includes(stored) && <option value={stored}>Saved answer needs review</option>}
       </select> : multilineFields.has(key) ? <textarea {...props} rows={2} maxLength={12000} placeholder={productDetailExample(examples,key)} /> :
-        <input {...props} maxLength={12000} placeholder={productDetailExample(examples,key)} />}
+        <input {...props} maxLength={key==='brand'?maxBrandLength:12000} placeholder={productDetailExample(examples,key)} />}
     </label>;
   }
 
@@ -202,6 +230,13 @@ export function GuidedProductDetails({
       </ul>}
       {questions??<p className={mutedClass}>No extra questions for this category yet.</p>}
     </section>}
+
+    <section className={panelClass} aria-label="Brand and maker">
+      <h3 className="font-heading text-xl font-semibold">Brand and maker</h3>
+      {listingGuides&&<BrandChoices inputId="studio-brand" value={text('brand')} shopName={shopName} choose={name=>onChange('brand',name)}/>}
+      {brandNotice}
+      <div className={fieldGrid}>{field('brand','Brand')}{field('producer','Maker or producer')}{field('model','Model or item code')}</div>
+    </section>
 
     <section className={panelClass} aria-label="Delivery & returns">
       <h3 className="font-heading text-xl font-semibold">Delivery &amp; returns</h3>
@@ -315,8 +350,25 @@ export function GuidedProductDetails({
         <h4 className="font-bold">Size</h4>
         <ChoiceSummary kind="size" hasChoices={!!sizeAxis} onEdit={onEditOptions} />
         {field('size','Size')}
+        {chartField}
         {sizeAxis ? <div id="studio-sizeGuide" tabIndex={-1} className="min-w-0 space-y-2">
           <h5 className="text-sm font-semibold">Size chart</h5>
+          {listingGuides && <details className="rounded-xl bg-[#F6F1E8] px-3 pb-1 text-sm">
+            <summary className="min-h-11 cursor-pointer py-3 font-semibold">See a size example</summary>
+            <svg aria-label="A shirt laid flat with a line from armpit to armpit showing chest width" viewBox="0 0 200 130" className="mx-auto w-44 max-w-full">
+              <path d="M77 8Q100 32 123 8L151 17 183 45 160 71 143 56V121H57V56L40 71 17 45 49 17Z" fill="#fffdf9" stroke="#46536f" strokeWidth="2" strokeLinejoin="round"/>
+              <path d="M57 57H143M65 51L57 57 65 63M135 51L143 57 135 63" fill="none" stroke="#a8232e" strokeWidth="2.5"/>
+              <text x="100" y="80" textAnchor="middle" fill="#14213d" fontSize="13">Width</text>
+            </svg>
+            <p>Lay a shirt flat. Measure across the chest from one side to the other.</p>
+            <table className="my-2 w-full text-left tabular-nums">
+              <caption className="py-1 text-left">Sample shirt widths</caption>
+              <thead><tr><th scope="col">Size</th><th scope="col">cm</th><th scope="col">inches</th></tr></thead>
+              <tbody>{[['S',18],['M',20],['L',22],['XL',24]].map(([label,inches])=>
+                <tr key={label}><th scope="row">{label}</th><td>{(Number(inches)*2.54).toFixed(2)}</td><td>{inches}</td></tr>)}</tbody>
+            </table>
+            <p className="mb-2">Each brand fits differently. Choose a unit and enter your own measurements below.</p>
+          </details>}
           {sizeValues.length ? <SizeMeasurements key={sizeAxis.id} rows={sizeValues.map(choice => ({
             id: choice.id, label: choice.label, value: sizeGuideEntry(sizeGuide, choice.label),
           }))} onChange={updates => onChange('sizeGuide', updates.reduce(
@@ -362,9 +414,6 @@ export function GuidedProductDetails({
         <p id={dateRangeId} className={reversedDates ? 'text-sm text-[#A8232E]' : mutedClass}
           role={reversedDates ? 'alert' : undefined}>{productDateOrderMessage}</p>
       </section>
-      <div className={panelClass}><h4 className="font-bold">Brand and maker</h4>
-        <div className={fieldGrid}>{field('brand','Brand')}{field('producer','Maker or producer')}{field('model','Model or item code')}</div>
-      </div>
       <div className={panelClass}>{field('originStory','The story behind this product')}</div>
     </section>
 

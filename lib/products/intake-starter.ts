@@ -1,4 +1,5 @@
-import { olderDraftSql } from './draft-visibility';
+import { readControl } from '../control-centre/access';
+import { activeTemplateSource } from './draft-shelf';
 import { digestFormRequest } from '../forms/submission';
 import { isPackedWeightGrams } from '../shipping/packed-weight';
 import { packedWeightSchemaAvailable } from '../shipping/packed-weight-storage';
@@ -20,6 +21,7 @@ export interface RecentIntakeProduct {
 export interface UnfinishedIntakeDraft {
   id: string;
   title: string;
+  revision: number;
   updatedAt: number;
 }
 
@@ -49,27 +51,25 @@ export async function recoverFirstProductSave(db: D1Database, actorId: string, s
 }
 
 export async function listSellerIntakeStarter(db: D1Database, actorId: string, sellerId: string) {
+  const templates=await readControl(db,'listingTemplates',sellerId);
   const [recent, drafts] = await Promise.all([
-    db.prepare(`SELECT p.id,p.name_en AS name,c.name_en AS categoryName,p.price_paisa AS pricePaisa,
+    templates.enabled?db.prepare(`SELECT p.id,p.name_en AS name,c.name_en AS categoryName,p.price_paisa AS pricePaisa,
       (SELECT m.id FROM product_media m WHERE m.product_id=p.id AND ${currentProductMediaSql('m')}
         AND m.mime_type IN ('image/jpeg','image/png','image/webp')
         ORDER BY ${currentProductMediaOrder('m')},m.id LIMIT 1) AS coverMediaId
       ${productOwner} JOIN categories c ON c.id=p.category_id
       WHERE ${copyable} ORDER BY p.updated_at DESC,p.id DESC LIMIT 8`)
-      .bind(sellerId, actorId).all<RecentIntakeProduct>(),
-    db.prepare(`SELECT d.id,d.answers_json AS answers,d.updated_at AS updatedAt
-      FROM product_intake_drafts d JOIN seller_profiles s ON s.id=d.seller_id AND s.user_id=d.owner_id
-      JOIN users u ON u.id=d.owner_id WHERE ${activeOwner}
-        AND NOT EXISTS(SELECT 1 FROM product_publication_links l WHERE l.draft_id=d.id)
-        AND NOT EXISTS(SELECT 1 FROM product_intake_cases c WHERE c.draft_id=d.id)
-        AND NOT ${olderDraftSql()}
+      .bind(sellerId, actorId).all<RecentIntakeProduct>():{results:[]},
+    db.prepare(`SELECT d.id,d.revision,d.answers_json AS answers,d.updated_at AS updatedAt
+      ${activeTemplateSource}
       ORDER BY d.updated_at DESC,d.id DESC LIMIT 20`)
-      .bind(sellerId, actorId).all<Omit<UnfinishedIntakeDraft, 'title'> & { answers: string }>(),
+      .bind(actorId, sellerId).all<Omit<UnfinishedIntakeDraft, 'title'> & { answers: string }>(),
   ]);
   return {
+    templates:templates.enabled,
     recentProducts: recent.results,
-    unfinishedDrafts: drafts.results.map(({ id, answers, updatedAt }): UnfinishedIntakeDraft => ({
-      id, title: detailText(JSON.parse(answers) as ProductDetailAnswers, 'nameEn') || 'Untitled draft', updatedAt,
+    unfinishedDrafts: drafts.results.map(({ id, revision, answers, updatedAt }): UnfinishedIntakeDraft => ({
+      id, revision, title: detailText(JSON.parse(answers) as ProductDetailAnswers, 'nameEn') || 'Untitled draft', updatedAt,
     })),
   };
 }
@@ -125,12 +125,17 @@ export async function copySellerIntakeProduct(db: D1Database, ctx: CommandContex
   type CopyResult = Awaited<ReturnType<typeof saveProductWorkspace>>;
   if (receipt.replayed) return receipt.result as CopyResult;
 
+  const templates=await readControl(db,'listingTemplates',sellerId);
+  if(!templates.enabled)throw new CategoryContractError('Starting from another listing is paused. You can still start a blank draft.');
   const approved = source.approvedSnapshot ? JSON.parse(source.approvedSnapshot) as IntakeSnapshot : null;
+  const library=await readControl(db,'sizeGuideLibrary',sellerId);
   const details = {
     descriptionEn: source.descriptionEn,
     descriptionNe: source.descriptionNe,
     materials: productMaterials(source.materialsJson, source.materials),
     size: source.size,
+    brand: approved?.answers.brand,
+    ...(library.enabled?{sizeGuide: approved?.answers.sizeGuide,dimensions: approved?.answers.dimensions}:{}),
     careInstructions: source.careInstructions,
     countryOfOrigin: source.countryOfOrigin,
     preparationDays: approved ? detailText(approved.answers, 'preparationDays') : String(source.preparationDays),
@@ -148,6 +153,8 @@ export async function copySellerIntakeProduct(db: D1Database, ctx: CommandContex
       mediaIds: [], privateReview: {},
       ...(isPackedWeightGrams(source.packedWeightGrams) ? { packedWeightGrams: source.packedWeightGrams } : {}),
     }, result => [
+      ...templates.guards(),
+      ...(library.enabled&&(answers.sizeGuide||answers.dimensions)?library.guards():[]),
       ...offerGuard(db, sourceGuard, [sellerId, ctx.actorId, productId, source.updatedAt, source.currentVersionId ?? '']),
       receipt.insert(result),
     ]);
@@ -156,6 +163,54 @@ export async function copySellerIntakeProduct(db: D1Database, ctx: CommandContex
     if (retry.replayed) return retry.result as CopyResult;
     if ((error instanceof CategoryContractError && error.status === 409) || productReadGuardConflict(error)) {
       throw new CategoryContractError('This product changed before it could be copied. Refresh the list and choose it again.', 409);
+    }
+    throw error;
+  }
+}
+
+/** Start from an owned, active private revision without copying any identifiers or review evidence. */
+export async function copyPrivateTemplate(db: D1Database, ctx: CommandContext, sellerId: string, draftId: string) {
+  if (!ctx.expectedRevision || !/^\d+$/.test(ctx.expectedRevision)) {
+    throw new CategoryContractError('Choose a saved draft from your own shop.', 400);
+  }
+  const event = { action: 'product.workspace.from_draft', subjectType: 'product_intake', subjectId: draftId };
+  const payload = { sellerId, draftId };
+  const receipt = await commandReceipt(db, ctx, event, payload);
+  type CopyResult = Awaited<ReturnType<typeof saveProductWorkspace>>;
+  if (receipt.replayed) return receipt.result as CopyResult;
+
+  const where = `${activeTemplateSource} AND d.id=? AND d.revision=?`;
+  const values = [ctx.actorId, sellerId, draftId, Number(ctx.expectedRevision)];
+  const [source, templates, library] = await Promise.all([
+    db.prepare(`SELECT w.snapshot_json AS snapshot,w.id AS versionId ${where}`)
+      .bind(...values).first<{ snapshot: string; versionId: string }>(),
+    readControl(db, 'listingTemplates', sellerId),
+    readControl(db, 'sizeGuideLibrary', sellerId),
+  ]);
+  const changed = 'This draft changed or is unavailable. Refresh the list and choose it again.';
+  if (!source) throw new CategoryContractError(changed, 409);
+  if (!templates.enabled) throw new CategoryContractError('Starting from another listing is paused. You can still start a blank draft.');
+  const snapshot = JSON.parse(source.snapshot) as IntakeSnapshot;
+  const allowed = new Set(['descriptionEn', 'descriptionNe', 'materials', 'size', 'careInstructions',
+    'countryOfOrigin', 'preparationDays', 'packageSize', 'brand', ...(library.enabled ? ['sizeGuide', 'dimensions'] : [])]);
+  const answers = Object.fromEntries(Object.entries(snapshot.answers).filter(([key]) => allowed.has(key)));
+  const requestId = await digestFormRequest(['copy-private-workspace', ctx.requestId]);
+  try {
+    return await saveProductWorkspace(db, { ...ctx, expectedRevision: null, requestId }, {
+      draftId: null, sellerId, categoryId: snapshot.categoryId, answers,
+      offers: { axes: [], offers: [] }, mediaIds: [], privateReview: {},
+      ...(isPackedWeightGrams(snapshot.packedWeightGrams) ? { packedWeightGrams: snapshot.packedWeightGrams } : {}),
+    }, result => [
+      ...templates.guards(),
+      ...(library.enabled && (answers.sizeGuide || answers.dimensions) ? library.guards() : []),
+      ...offerGuard(db, `EXISTS(SELECT 1 ${where} AND w.id=?)`, [...values, source.versionId]),
+      receipt.insert(result),
+    ]);
+  } catch (error) {
+    const retry = await commandReceipt(db, ctx, event, payload);
+    if (retry.replayed) return retry.result as CopyResult;
+    if ((error instanceof CategoryContractError && error.status === 409) || productReadGuardConflict(error)) {
+      throw new CategoryContractError(changed, 409);
     }
     throw error;
   }

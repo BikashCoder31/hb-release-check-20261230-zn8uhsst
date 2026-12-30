@@ -218,6 +218,40 @@ void test('pickup confirmation attaches to the exact event and rejects foreign o
   } finally { sqlite.close(); }
 });
 
+void test('manual pickup waits for a released seller portion and rolls back when a hold starts during handover', async () => {
+  const { sqlite, database } = await fixture();
+  try {
+    publish(sqlite, 'seller.shipping-action');
+    sqlite.exec(`UPDATE orders SET status='packing' WHERE id='order-one';
+      UPDATE order_items SET fulfillment_status='packing' WHERE id='item-one';
+      INSERT INTO order_response_portions(id,order_id,seller_id,operator_mode,created_at)
+        VALUES('portion','order-one','seller-one','seller',1);
+      INSERT INTO order_response_items(order_item_id,portion_id,released_at) VALUES('item-one','portion',1);`);
+    const jobId = await createShippingJob(database, { orderId: 'order-one', sellerId: 'seller-one',
+      actorId: 'seller-user', direction: 'outbound', note: 'Initial pickup request.', requestId: 'manual-request', now: 10 });
+    await operateShippingJob(database, { jobId, actorId: 'admin', actorRole: 'admin',
+      action: 'schedule_pickup', note: 'Pickup time confirmed.', requestId: 'manual-time', now: 11 });
+    const { POST } = await import('../app/api/seller/shipping/[id]/route');
+    const send = () => POST(request(`/api/seller/shipping/${jobId}`, { action: 'picked_up', note: 'Carrier collected the parcel.',
+      requestId: 'manual-pickup', formVersion: 1, customAnswers: custom() }), { params: Promise.resolve({ id: jobId }) });
+    assert.equal((await send()).status, 409);
+    await assert.rejects(operateShippingJob(database, { jobId, actorId: 'admin', actorRole: 'admin',
+      action: 'picked_up', note: 'Carrier collected the parcel.', requestId: 'staff-pickup', now: 12 }), /ready/);
+    sqlite.exec(`UPDATE order_items SET fulfillment_status='ready_for_pickup' WHERE id='item-one';
+      CREATE TRIGGER hold_during_collection AFTER UPDATE ON shipping_jobs WHEN NEW.status='picked_up' BEGIN
+        INSERT INTO order_fulfillment_holds(id,order_item_id,reason,source_type,source_id,prevents_preparation,prevents_handoff,started_at,review_due_at)
+          VALUES('late','item-one','safety','fixture','check',0,1,1,2); END;`);
+    assert.equal((await send()).status, 409);
+    assert.equal(sqlite.prepare('SELECT status FROM shipping_jobs WHERE id=?').get(jobId)!.status, 'pickup_scheduled');
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM shipping_job_events WHERE to_status='picked_up'").get()!.n, 0);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM form_answer_sets WHERE request_id='manual-pickup'").get()!.n, 0);
+    sqlite.exec('DROP TRIGGER hold_during_collection');
+    assert.equal((await send()).status, 200);
+    assert.equal((await send()).status, 200);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM shipping_job_events WHERE to_status='picked_up'").get()!.n, 1);
+  } finally { sqlite.close(); }
+});
+
 void test('overlapping exact shipping requests and pickup actions commit one domain record and answer', async () => {
   const { sqlite, db, database } = await fixture();
   try {

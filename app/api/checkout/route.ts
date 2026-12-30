@@ -12,7 +12,7 @@ import {
   readCookie,
   receiptCookie,
 } from '@/lib/cart/session';
-import { checkoutCartHash } from '@/lib/cart/checkout-scope';
+import { checkoutRequestScope, SPLIT_CHECKOUT_HEADER } from '@/lib/cart/checkout-scope';
 import { parseCheckoutInput } from '@/lib/checkout/validation';
 import { requireDatabase } from '@/lib/db/d1';
 import {
@@ -87,13 +87,18 @@ export async function POST(request: Request): Promise<Response> {
     if (customer) parsed.value.customerAuthSubject = customer.authSubject;
     const configured = await validateSellerFormSubmission(database, 'commerce.checkout',
       parsed.value.formVersion, parsed.value.customAnswers, parsed.value.idempotencyKey);
-    const [cartHash, receiptHash] = await Promise.all([
-      checkoutCartHash(cartToken, request),
+    const [scope, receiptHash] = await Promise.all([
+      checkoutRequestScope(cartToken, request),
       hashOpaqueToken(parsed.value.idempotencyKey),
     ]);
-    if (!cartHash) return json({ error: 'Open the product and choose Buy now again.' }, 409);
+    if (!scope) return json({ error: 'Open the product or your cart and choose again.' }, 409);
+    const { cartHash, selection, split } = scope;
+    // A missing query must never turn an address-specific confirmation into
+    // an ordinary cart checkout. The account, lines and address are checked below.
+    if ((request.headers.get(SPLIT_CHECKOUT_HEADER) ?? undefined) !== split)
+      return json({ error: 'Go back to your cart and check the addresses again.' }, 409);
     const fonepay = isFonepay ? checkoutFonepay(database,customer?.userId) : null;
-    const paymentCapabilities=await readCheckoutPaymentCapabilities(database,{cartHash,customerId:customer?.userId,fonepay});
+    const paymentCapabilities=await readCheckoutPaymentCapabilities(database,{cartHash,selection,split,customerId:customer?.userId,fonepay});
     const placeOrder = isFonepay ? createFonepayOrder.bind(null, fonepay)
       : parsed.value.paymentMethod==='manual_bank' ? createManualBankOrder : createCodOrder;
     const result = await placeOrder(
@@ -107,6 +112,7 @@ export async function POST(request: Request): Promise<Response> {
       resolveCheckoutContactPolicy((env as unknown as { CHECKOUT_CONTACT_POLICY?: string }).CHECKOUT_CONTACT_POLICY),
       Boolean(paymentCapabilities[parsed.value.paymentMethod??'cod']),
       ncmRateCheckout(env,paymentCapabilities.deliveryTest && paymentCapabilities.fonepay) ?? ncmDemoCheckout(env),
+      selection, split,
     );
     // A courier outage must never turn a committed order into a failed checkout.
     await planSellerPickups(database, env, result.orderNumber);

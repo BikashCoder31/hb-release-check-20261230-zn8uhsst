@@ -77,7 +77,7 @@ void test('all five governance forms render their own published controls and ver
     assert.match(form, /name="formVersion" value="2"/);
   }
 });
-void test('Super Admin sees decisions on their own prepared promotion and staff proposal while own permission targets stay blocked', async () => {
+void test('Super Admin cannot decide their own pending promotions or permission changes', async () => {
   globalThis.governanceCatalogConfigs = Object.fromEntries([...formIds, 'staff.staff-permission-1', 'staff.staff-permission-2'].map(formId => [formId, { formId, version: 1, publishedAt: 1, fields: [] }]));
   const { GovernanceConsole } = await import('../components/admin/governance-console');
   const data = { users: [], rules: [], products: [], incidents: [], backups: [], promotions: [{
@@ -85,8 +85,18 @@ void test('Super Admin sees decisions on their own prepared promotion and staff 
     startsAt: 100, endsAt: 200, createdBy: 'super-one', creatorName: 'Super Admin', approverName: null,
   }] };
   const superHtml = renderToStaticMarkup(createElement(GovernanceConsole, { data, superAdmin: true, actorId: 'super-one' }));
-  assert.match(superHtml, /Approve placement/);
-  assert.match(superHtml, /Reject proposal/);
+  assert.doesNotMatch(superHtml, /Approve placement|Reject proposal/);
+  assert.match(superHtml,/another Super Admin/);
+  const blocked = renderToStaticMarkup(createElement(GovernanceConsole, {
+    data, superAdmin: true, actorId: 'super-one', ownDecisionBlock: 'Ask another Super Admin to check it.',
+  }));
+  assert.match(blocked, /Ask another Super Admin/);
+  assert.doesNotMatch(blocked, /Approve placement|Reject proposal/);
+  const other = renderToStaticMarkup(createElement(GovernanceConsole, {
+    data, superAdmin: true, actorId: 'super-two', ownDecisionBlock: 'Ask another Super Admin to check it.',
+  }));
+  assert.match(other, /Approve placement/);
+  assert.doesNotMatch(other, /Ask another Super Admin/);
   const adminHtml = renderToStaticMarkup(createElement(GovernanceConsole, { data, superAdmin: false, actorId: 'admin-one' }));
   assert.doesNotMatch(adminHtml, /Approve placement|Reject proposal/);
   const { StaffPermissionManager } = await import('../components/admin/staff-permission-manager');
@@ -94,8 +104,11 @@ void test('Super Admin sees decisions on their own prepared promotion and staff 
     presetName: null, reason: 'Restrict operational access', proposedBy: 'super-one', proposedAt: 100,
     status: 'pending' as const, decidedBy: null, decisionNote: null };
   const staffHtml = renderToStaticMarkup(createElement(StaffPermissionManager, { actorId: 'super-one', members: [], requests: [request], presets: [] }));
-  assert.match(staffHtml, /value="approve"/);
-  assert.match(staffHtml, /value="reject"/);
+  assert.doesNotMatch(staffHtml, /value="approve"|value="reject"/);
+  assert.match(staffHtml,/another Super Admin/);
+  const otherStaff = renderToStaticMarkup(createElement(StaffPermissionManager, { actorId: 'super-two', members: [], requests: [request], presets: [] }));
+  assert.match(otherStaff, /value="approve"/);
+  assert.match(otherStaff, /value="reject"/);
   const ownHtml = renderToStaticMarkup(createElement(StaffPermissionManager, { actorId: 'super-one', members: [], requests: [{ ...request, userId: 'super-one' }], presets: [] }));
   assert.doesNotMatch(ownHtml, /value="approve"|value="reject"/);
 });
@@ -120,6 +133,22 @@ void test('direct Super Admin controls show save/create while Admin placement ke
   }], presets: [] }));
   assert.match(directHtml, /staff-permission-proposal&amp;id=direct-save/);
   assert.doesNotMatch(directHtml, /staff-permission-decision&amp;id=direct-save/);
+});
+
+void test('a pending promotion decision must come from the account shown on the review screen', async () => {
+  globalThis.governanceActor = { id: 'super-one', role: 'super_admin' };
+  const { POST } = await import('../app/api/admin/governance/route');
+  for (const action of ['promotion.approve', 'promotion.reject']) {
+    const submit = (actor?: string) => POST(new Request('http://localhost/api/admin/governance', {
+      method: 'POST', headers: { 'content-type': 'application/json',
+        ...(actor ? { 'X-Hastabazaar-Actor': actor } : {}) },
+      body: JSON.stringify({ action, requestId: 'fixture-decision', data: { id: 'placement' } }),
+    }));
+    assert.equal((await submit()).status, 403);
+    assert.equal((await submit('super-two')).status, 403);
+    assert.equal((await submit('super-one')).status, 200);
+  }
+  globalThis.governanceActor = null;
 });
 
 void test('governance route refuses an unversioned form before a domain action', async () => {

@@ -58,6 +58,33 @@ function hasValidQrChecksum(qr: string, checksum: string | undefined) {
   return crc === Number.parseInt(checksum, 16);
 }
 
+// Shared by the checkout client and the isolated payment check.
+export function verifyFonepayStatus(
+  terminalId: string,
+  order: Pick<Order, 'referenceLabel' | 'amountPaisa'>,
+  response: Record<string, unknown>,
+): FonepayStatus {
+  if (response.prn !== order.referenceLabel || response.merchantCode !== terminalId) throw new FonepayCheckoutError('invalid_evidence');
+  const { paymentStatus, fonepayTraceId } = response;
+  // Fonepay can echo the bill total before a scan. This is inconclusive:
+  // keep the existing reference, without allowing capture or a new one.
+  if (paymentStatus === 'timeout' && fonepayTraceId === null &&
+      nprPaisa(response.requestedAmount) === order.amountPaisa &&
+      nprPaisa(response.totalTransactionAmount) === order.amountPaisa &&
+      typeof response.paymentMessage === 'string' && /^data\s+not\s+found[.!]?$/i.test(response.paymentMessage.trim())) {
+    return { status: 'pending', noRecord: true };
+  }
+  // Only an unambiguous failure can unlock a replacement QR or a stock release.
+  if (paymentStatus === 'failed' && (nprPaisa(response.requestedAmount)!==order.amountPaisa ||
+      fonepayTraceId!=null || (response.totalTransactionAmount!=null && nprPaisa(response.totalTransactionAmount)!==0)))
+    throw new FonepayCheckoutError('invalid_evidence');
+  if (paymentStatus === 'pending' || paymentStatus === 'failed') return { status: paymentStatus };
+  if (paymentStatus !== 'success' || nprPaisa(response.requestedAmount) !== order.amountPaisa ||
+      nprPaisa(response.totalTransactionAmount) !== order.amountPaisa || typeof fonepayTraceId !== 'number' ||
+      !Number.isSafeInteger(fonepayTraceId) || fonepayTraceId < 1) throw new FonepayCheckoutError('invalid_evidence');
+  return { status: 'success', traceId: String(fonepayTraceId) };
+}
+
 export function createFonepayCheckoutClient(credentials: Credentials, transport: Transport) {
   const { username, password, terminalId, privateKey } = credentials;
   if (!username || username.includes(':') || !password || !terminalPattern.test(terminalId) ||
@@ -139,25 +166,7 @@ export function createFonepayCheckoutClient(credentials: Credentials, transport:
       const response = await request('/thirdPartyDynamicQrGetStatus', { authorization: await bearer() }, {
         terminalId, referenceLabel: order.referenceLabel,
       });
-      if (response.prn !== order.referenceLabel || response.merchantCode !== terminalId) throw new FonepayCheckoutError('invalid_evidence');
-      const { paymentStatus, fonepayTraceId } = response;
-      // Fonepay can echo the bill total before a scan. This is inconclusive:
-      // keep the existing reference, without allowing capture or a new one.
-      if (paymentStatus === 'timeout' && fonepayTraceId === null &&
-          nprPaisa(response.requestedAmount) === order.amountPaisa &&
-          nprPaisa(response.totalTransactionAmount) === order.amountPaisa &&
-          typeof response.paymentMessage === 'string' && /^data\s+not\s+found[.!]?$/i.test(response.paymentMessage.trim())) {
-        return { status: 'pending', noRecord: true };
-      }
-      // Only an unambiguous failure can unlock a replacement QR or a stock release.
-      if (paymentStatus === 'failed' && (nprPaisa(response.requestedAmount)!==order.amountPaisa ||
-          fonepayTraceId!=null || (response.totalTransactionAmount!=null && nprPaisa(response.totalTransactionAmount)!==0)))
-        throw new FonepayCheckoutError('invalid_evidence');
-      if (paymentStatus === 'pending' || paymentStatus === 'failed') return { status: paymentStatus };
-      if (paymentStatus !== 'success' || nprPaisa(response.requestedAmount) !== order.amountPaisa ||
-          nprPaisa(response.totalTransactionAmount) !== order.amountPaisa || typeof fonepayTraceId !== 'number' ||
-          !Number.isSafeInteger(fonepayTraceId) || fonepayTraceId < 1) throw new FonepayCheckoutError('invalid_evidence');
-      return { status: 'success', traceId: String(fonepayTraceId) };
+      return verifyFonepayStatus(terminalId, order, response);
     },
 
     async listBanks(): Promise<{ name: string; code: string; intentScheme?: string }[]> {

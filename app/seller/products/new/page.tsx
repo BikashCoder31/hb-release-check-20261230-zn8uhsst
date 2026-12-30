@@ -1,3 +1,5 @@
+import { currentBrandNames } from '@/lib/products/brand-directory';
+import { showControl } from '@/lib/control-centre/access';
 import { env } from 'cloudflare:workers';
 import Link from 'next/link';
 import { ProductIntakeStart } from '@/components/seller/product-intake-start';
@@ -16,7 +18,7 @@ import { getProductMaterialSuggestions } from '@/lib/products/material-settings'
 import type { PriceScenario } from '@/lib/products/price-guidance';
 import { packedWeightSchemaAvailable } from '@/lib/shipping/packed-weight-storage';
 import { ncmRateCheckout } from '@/lib/delivery/ncm-checkout';
-import { ncmWeightTariff } from '@/lib/delivery/ncm-weight-price';
+import { readNcmWeights } from '@/lib/delivery/ncm-weight-control';
 import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
 import { usesGuidedProductEditor } from '@/lib/products/guided-product-steps';
 import { listOwnerGiftOccasions } from '@/lib/products/seller-gift-occasions';
@@ -69,10 +71,13 @@ export default async function NewProductPage({ searchParams }: {
     <Link className="section-link ml-4 inline-flex min-h-11 items-center" href="/seller/products/new">Open saved products</Link>
   </section>;
   if (!draftId && !offer && start !== 'new') {
-    const starter = await listSellerIntakeStarter(database, owner.userId, owner.sellerId);
-    return <ProductIntakeStart actorId={owner.userId} {...starter} />;
+    const [starter,copyGuides] = await Promise.all([
+      listSellerIntakeStarter(database, owner.userId, owner.sellerId),
+      showControl(database,'sizeGuideLibrary',owner.sellerId),
+    ]);
+    return <ProductIntakeStart actorId={owner.userId} copyGuides={copyGuides} {...starter} />;
   }
-  const [initial, categories, occasions, sellerOccasions, materialSuggestions, pricing, packedWeightAvailable, launchPricing, profitHelper, listingAi] = await Promise.all([
+  const [initial, categories, occasions, sellerOccasions, materialSuggestions, pricing, packedWeightAvailable, launchPricing, profitHelper, listingAi, listingHelp, listingGuides, sizeChartImages, sizeGuideLibrary, brandNames] = await Promise.all([
     draftId ? getProductWorkspace(database, owner.userId, draftId) : null,
     listActiveCategories(database),
     listActiveOccasions(database),
@@ -83,6 +88,11 @@ export default async function NewProductPage({ searchParams }: {
     variantPricingMode(database),
     getEffectiveBusinessSetting(database, 'product_profit_helper_enabled', new Date().getTime()),
     getEffectiveBusinessSetting(database, 'seller_listing_ai_enabled', new Date().getTime()).catch(() => null),
+    draftId ? null : showControl(database,'listingHelp',owner.sellerId),
+    showControl(database,'listingGuides',owner.sellerId),
+    showControl(database,'sizeChartImages',owner.sellerId),
+    showControl(database,'sizeGuideLibrary',owner.sellerId),
+    currentBrandNames(database),
   ]);
   if (initial?.putAside) return <section className="space-y-3">
     <h1 className="font-heading text-2xl">This draft was put aside</h1>
@@ -100,7 +110,7 @@ export default async function NewProductPage({ searchParams }: {
   let maxPackedWeightGrams: number | null | undefined;
   if (packedWeightAvailable && ncmRateCheckout(env)) {
     try {
-      maxPackedWeightGrams = ncmWeightTariff(env)?.maxGrams;
+      maxPackedWeightGrams = (await readNcmWeights(database, env)).tariff?.maxGrams;
     } catch {
       // null means a configured rate is unavailable. Drafts remain editable.
       maxPackedWeightGrams = null;
@@ -111,7 +121,8 @@ export default async function NewProductPage({ searchParams }: {
     initialOfferId={offer} initialCategoryModel={initialCategoryModel} studio guided={guided}
     returnWindowDays={returnPolicy.generalRequestWindowDays} returnPolicyEnabled={returnPolicy.changeOfMindEnabled}
     pricing={pricing} launchPricing={launchPricing} profitHelperEnabled={profitHelper.value}
-    listingAiEnabled={listingAi?.value === true}
+    listingAiEnabled={listingAi?.value === true} listingHelp={listingHelp ?? !initial?.helpPaused} listingGuides={listingGuides} sizeChartImages={sizeChartImages} sizeGuideLibrary={sizeGuideLibrary}
+    brandOptions={brandNames?.filter(group=>!group.hidden).map(group=>group.name)}
     tradingName={owner.tradingName} packedWeightAvailable={packedWeightAvailable} maxPackedWeightGrams={maxPackedWeightGrams}
     sellerId={owner.sellerId} deliveryRates={deliveryRates} />;
 }

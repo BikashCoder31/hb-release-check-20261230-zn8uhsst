@@ -15,7 +15,11 @@ import {privateBankWorkspace,sellerBankState,submitSellerBankDetails} from '../l
 declare global {var documentTestDb:D1Database;var documentTestIdentity:{userId:string}|null;var documentTestStaff:{id:string;role:string;authSubject?:string};var documentTestBucket:R2Bucket;var documentTestReact:typeof React;}
 globalThis.documentTestReact=React;
 registerHooks({resolve(specifier,context,next){
-  if(specifier==='cloudflare:workers')return{url:'data:text/javascript,export const env={get DB(){return globalThis.documentTestDb},get MEDIA(){return globalThis.documentTestBucket}}',shortCircuit:true};
+  if(specifier==='cloudflare:workers')return{url:'data:text/javascript,'+encodeURIComponent(`export const env={
+    get DB(){return globalThis.documentTestDb},
+    get MEDIA(){return globalThis.documentTestBucket},
+    HASTABAZAAR_PRIVATE_MEDIA_KEYS:JSON.stringify({active:'fixture',keys:[{id:'fixture',key:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')}]})
+  }`),shortCircuit:true};
   if(specifier==='@/app/auth')return{url:'data:text/javascript,export async function getAuthenticatedUser(){return globalThis.documentTestIdentity};export async function requireAuthenticatedUser(){return globalThis.documentTestIdentity}',shortCircuit:true};
   if(specifier==='next/navigation')return{url:'data:text/javascript,export function redirect(url){throw new Error(url)};export function useRouter(){return{refresh(){}}}',shortCircuit:true};
   if(specifier==='next/link')return{url:'data:text/javascript,export default function Link({children,...props}){return globalThis.documentTestReact.createElement("a",props,children)}',shortCircuit:true};
@@ -27,8 +31,19 @@ const jsonRequest=(path:string,body:unknown,requestOrigin=origin)=>new Request(o
 async function fixture(){
   const f=await completeVersionFixture();f.sqlite.exec("UPDATE users SET auth_subject='maker-user' WHERE id='maker-user'");
   globalThis.documentTestDb=f.db;globalThis.documentTestIdentity={userId:'maker-user'};globalThis.documentTestStaff={id:'reviewer',role:'super_admin',authSubject:'reviewer'};
-  const objects=new Map<string,ArrayBuffer>();
-  globalThis.documentTestBucket={async put(key:string,bytes:ArrayBuffer){objects.set(key,bytes);return{};},async get(key:string){const bytes=objects.get(key);return bytes?{body:bytes,httpEtag:'fixture'}:null;}} as unknown as R2Bucket;
+  const objects=new Map<string,{body:Uint8Array<ArrayBuffer>;customMetadata:Record<string,string>}>();
+  globalThis.documentTestBucket={
+    async put(key:string,body:Uint8Array<ArrayBuffer>,options:{customMetadata:Record<string,string>}){
+      assert.deepEqual(options.customMetadata,{hbproofkey:'fixture'});
+      assert.ok(!objects.has(key),'A retry must reuse the original proof.');
+      objects.set(key,{body,customMetadata:options.customMetadata});
+      return {key};
+    },
+    async get(key:string){
+      const stored=objects.get(key);
+      return stored?{key,size:stored.body.byteLength,body:new Response(stored.body).body,customMetadata:stored.customMetadata,httpEtag:'fixture'}:null;
+    },
+  } as unknown as R2Bucket;
   const documentId=String(f.sqlite.prepare("SELECT id FROM seller_documents WHERE seller_id='maker' AND kind='representative_identity'").get()!.id);
   await verifySellerDocument(f.db,{sellerId:'maker',documentId,actorId:'reviewer',reason:'Original fictional evidence reviewed',now:f.now});
   return{...f,documentId,objects};
@@ -63,6 +78,7 @@ void test('actual document APIs retain one owned request, reject foreign access 
     const replayed=await upload();assert.equal(replayed.status,200);assert.equal((await replayed.json() as {documentId:string}).documentId,documentId);assert.equal(f.objects.size,1);
     assert.equal(f.sqlite.prepare('SELECT status FROM seller_documents WHERE id=?').get(documentId)?.status,'pending');
     const opened=await privateApi.GET(new Request(origin+'/private'),{params:Promise.resolve({id:documentId})});assert.equal(opened.status,200);assert.match(opened.headers.get('cache-control')!,/no-store/);
+    assert.deepEqual(await opened.arrayBuffer(),image);
     globalThis.documentTestIdentity={userId:'registered-owner'};assert.equal((await privateApi.GET(new Request(origin+'/private'),{params:Promise.resolve({id:documentId})})).status,404);
     await assert.rejects(sellerDocumentWorkspace(f.db,'maker','registered-owner','seller'));
     const workspace=await sellerDocumentWorkspace(f.db,'maker','maker-user','seller');assert.equal(workspace.requests.length,1);assert.equal(workspace.permissions.length,0);

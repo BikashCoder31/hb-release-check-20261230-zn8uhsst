@@ -7,6 +7,7 @@ export type FeaturedProduct = Partial<PublicSellingIdentity> & {
   priceFrom?: boolean;
   maximumPricePaisa?: number | null;
   purchasable?: boolean;
+  shopPaused?: boolean;
   compareAtPricePaisa?: number | null;
   category: string;
   categorySlug?: string;

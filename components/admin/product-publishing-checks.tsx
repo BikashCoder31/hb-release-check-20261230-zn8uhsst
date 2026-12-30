@@ -202,6 +202,9 @@ export function PublicationHistory({ view }: { view: Review }) {
             <p>
               {event.actor} · {taskTime(event.at)}
             </p>
+            {Boolean(event.checkedOrigin || event.checkedMaterials) && (
+              <p>Verified details · {[event.checkedOrigin ? 'Origin' : '', event.checkedMaterials ? 'Materials' : ''].filter(Boolean).join(' · ')}</p>
+            )}
             <p className="whitespace-pre-wrap break-words text-muted-foreground">
               {event.reason}
             </p>

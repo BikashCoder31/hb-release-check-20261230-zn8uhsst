@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getHostedIdentity } from '../lib/auth/hosted-session';
-function fixture(subject: string | null, finalSubject: string | null = 'local:account-1', authenticated = true) {
+function fixture(subject: string | null, finalSubject: string | null = 'local:account-1', authenticated = true, hasPrivateState = false) {
  const writes: Array<{sql:string; values:unknown[]}> = [];
  const db = { prepare(sql:string) { let values:unknown[]=[]; return {
   bind(...args:unknown[]) {values=args;return this;},
-  async first() {return sql.includes('FROM user_sessions') ? (authenticated ? {accountId:'account-1',userId:subject,email:'seller@example.test',displayName:'Seller',fullName:'Seller',lastSeenAt:1000} : null) : {userId:finalSubject};},
+  async first() {
+    if (sql.includes('FROM marketplace_settings')) {
+      assert.match(sql, /auth-private:/);
+      return hasPrivateState ? { present: 1 } : null;
+    }
+    return sql.includes('FROM user_sessions') ? (authenticated ? {accountId:'account-1',userId:subject,email:'seller@example.test',displayName:'Seller',fullName:'Seller',lastSeenAt:1000} : null) : {userId:finalSubject};},
   async run() {writes.push({sql,values});return {meta:{changes:1}};}
  };} } as unknown as D1Database;
  return {db,writes};
@@ -26,6 +31,11 @@ void test('existing provider identities are preserved without relinking',async()
 void test('concurrent linking uses the stored identity rather than overwriting it',async()=>{
  const f=fixture(null,'google:concurrent');
  assert.equal((await getHostedIdentity(f.db,headers,1000))?.userId,'google:concurrent');
+});
+void test('an unreadable private security store stops linking before any account change', async () => {
+ const f = fixture(null, null, true, true);
+ await assert.rejects(getHostedIdentity(f.db, headers, 1000), /security key is unavailable/i);
+ assert.equal(f.writes.length, 0);
 });
 void test('missing or invalid sessions never establish an identity link',async()=>{
  const f=fixture(null,null,false);

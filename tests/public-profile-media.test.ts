@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {saveControl} from '../lib/control-centre/management';
+import {listHomepageMakers} from '../lib/homepage/homepage-storefront-data';
 import {PNG} from 'pngjs';
 import {readyMaker} from './helpers/company-store-lifecycle-fixture';
 import {activateManagedMakerForSimulation} from '../lib/managed-commerce/activation';
@@ -32,5 +34,14 @@ void test('profile media stays private until exact publication, cannot reference
   const restore=await requestPublicProfileCorrection(f.db,{sellerId:'maker',actorId:'maker-user',baseVersion:2,fields:['media'],desired:{media:[{mediaId:id,caption:'A fictional maker at work'}]},category:'wrong_detail',reason:'The pictured fictional person has supplied the reviewed consent clarification',requestId:'photo-restore-request',now:f.now+23});
   await reviewPublicProfileCorrection(f.db,{correctionId:restore,actorId:'reviewer',expectedVersion:0,action:'apply',scopeConfirmed:true,reason:'Reviewed consent permits restoration of this exact retained photo',requestId:'photo-restore',now:f.now+24});
   assert.equal((await loadedFixtureModule.getPublishedProfileMedia(f.db,id,f.now+25))?.mimeType,'image/png');assert.equal((await getPublicProfileWorkspace(f.db,'maker','maker-user','owner',f.now+25)).state.nextNormalSubmissionAt,deadline);
+  const homeShop=async()=> (await listHomepageMakers(f.db,f.now+26)).find(row=>row.id==='maker');
+  assert.equal((await homeShop())?.image?.src,'/api/profile-media/'+id);
+  await saveControl(f.db,'reviewer',{key:'shopStories',revision:null,starts:null,currentStart:null,
+    rule:{mode:'paused',checks:[],shops:[]},reason:'Hide public story and workshop media without deleting any work.'});
+  assert.equal(await loadedFixtureModule.getPublishedProfileMedia(f.db,id,f.now+26),null);
+  assert.equal(await loadedFixtureModule.getReviewedPublicProfileExtras(f.db,'maker',f.now+26),null);
+  assert.equal((await homeShop())?.tradingName,view.state.current.publicName);
+  assert.equal((await homeShop())?.image,null);
+  assert.equal((await loadedFixtureModule.getPrivateProfileMedia(f.db,'maker',id,'maker-user','owner'))?.mimeType,'image/png');
  }finally{f.dispose();}
 });

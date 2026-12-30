@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type {DatabaseSync} from 'node:sqlite';
+import { readMakerNumberEvidence } from '../../lib/sellers/managed-id-review';
 import {verifySellerDocument} from '../../lib/sellers/document-review';
 import {sellerBankState,submitSellerBankDetails,reviewSellerBankDetails} from '../../lib/sellers/bank-details';
 import {saveCompanyAccountDraft,submitCompanyAccountForReview,verifyCompanyAccount} from '../../lib/payments/company-accounts';
@@ -9,8 +10,11 @@ import {companyDetails} from '../../lib/content/company-details';
 export async function verifiedPayoutSources(f:{db:D1Database;sqlite:DatabaseSync},sellerId:string){
  assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row=>row.file===''));
  const seller=f.sqlite.prepare('SELECT user_id AS owner,legal_name AS holder FROM seller_profiles WHERE id=?').get(sellerId)!;
- const identity=f.sqlite.prepare("SELECT id,status FROM seller_documents WHERE seller_id=? AND kind='representative_identity' ORDER BY uploaded_at DESC,id DESC LIMIT 1").get(sellerId)!;
- if(identity.status!=='verified')await verifySellerDocument(f.db,{sellerId,documentId:String(identity.id),actorId:'reviewer',reason:'Independently inspect the actual fictional representative identity.',now:Date.now()});
+ const identity=f.sqlite.prepare("SELECT id,status FROM seller_documents WHERE seller_id=? AND kind='representative_identity' ORDER BY uploaded_at DESC,id DESC LIMIT 1").get(sellerId);
+ if (!identity) {
+   const number = await readMakerNumberEvidence(f.db, sellerId, Date.now());
+   assert.equal(number?.reviewed, 1, 'A maker without a saved ID file needs a current reviewed number');
+ } else if(identity.status!=='verified')await verifySellerDocument(f.db,{sellerId,documentId:String(identity.id),actorId:'reviewer',reason:'Independently inspect the actual fictional representative identity.',now:Date.now()});
  // This fixture starts without a bank instruction. No historical bank record is overwritten.
  f.sqlite.prepare('UPDATE seller_profiles SET payout_account_reference=NULL WHERE id=?').run(sellerId);
  const state=await sellerBankState(f.db,sellerId),documentId='bank-proof-'+sellerId;

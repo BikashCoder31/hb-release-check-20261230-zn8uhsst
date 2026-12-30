@@ -4,6 +4,7 @@ import { openCheckoutAddress, openCheckoutPayment } from './helpers/checkout-ste
 import { historicalCommissionFixture } from './helpers/historical-commission-fixture';
 import type { FixtureBrowser } from './helpers/browser-fixture-types';
 import assert from 'node:assert/strict';
+import { hashOpaqueToken } from '../lib/cart/session';
 import test from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -699,12 +700,13 @@ void test('checkout route rejects an unversioned cart before placing an order', 
     await seedVerifiedCheckoutContact(db, 'buyer');
     await readyCheckoutSeller({ database: db, sqlite }, 'seller-profile', 'seller', 'sa', now);
     globalThis.commerceCheckoutActor = { userId: 'buyer', authSubject: 'buyer', email: 'buyer@example.test' };
-    sqlite.prepare("INSERT INTO carts(id,anonymous_token_hash,currency,created_at,updated_at) VALUES ('cart','cart-hash','NPR',?,?)").run(now, now);
+    sqlite.prepare("INSERT INTO carts(id,anonymous_token_hash,currency,created_at,updated_at) VALUES ('cart',?,'NPR',?,?)")
+      .run(await hashOpaqueToken('sample-cart'), now, now);
     sqlite.prepare("INSERT INTO cart_items(id,cart_id,product_id,quantity,created_at,updated_at) VALUES ('cart-item','cart','product',1,?,?)").run(now, now);
     const rates = await getDeliveryRates(db);
     const route = await import('../app/api/checkout/route');
     const response = await route.POST(new Request('http://localhost:3000/api/checkout', {
-      method: 'POST', headers: { origin: 'http://localhost:3000', cookie: 'hastabazaar_cart=cart-hash',
+      method: 'POST', headers: { origin: 'http://localhost:3000', cookie: 'hastabazaar_cart=sample-cart',
         'content-type': 'application/json' },
       body: JSON.stringify({ ...checkoutInput(), deliveryRateVersion: rates.version }),
     }));
@@ -720,7 +722,8 @@ void test('versioned checkout route links its answer to the created order', asyn
     await seedVerifiedCheckoutContact(db, 'buyer');
     await readyCheckoutSeller({ database: db, sqlite }, 'seller-profile', 'seller', 'sa', now);
     globalThis.commerceCheckoutActor = { userId: 'buyer', authSubject: 'buyer', email: 'buyer@example.test' };
-    sqlite.prepare("INSERT INTO carts(id,anonymous_token_hash,currency,created_at,updated_at) VALUES ('cart','cart-hash','NPR',?,?)").run(now, now);
+    sqlite.prepare("INSERT INTO carts(id,anonymous_token_hash,currency,created_at,updated_at) VALUES ('cart',?,'NPR',?,?)")
+      .run(await hashOpaqueToken('sample-cart'), now, now);
     sqlite.prepare("INSERT INTO cart_items(id,cart_id,product_id,quantity,created_at,updated_at) VALUES ('cart-item','cart','product',1,?,?)").run(now, now);
     const formId = 'commerce.checkout';
     sqlite.prepare(`INSERT INTO form_config_versions(id,form_id,version,revision,status,config_json,reason,created_by,created_at,updated_by,updated_at,published_by,published_at,last_request_id)
@@ -729,7 +732,7 @@ void test('versioned checkout route links its answer to the created order', asyn
     const rates = await getDeliveryRates(db);
     const route = await import('../app/api/checkout/route');
     const response = await route.POST(new Request('http://localhost:3000/api/checkout', {
-      method: 'POST', headers: { origin: 'http://localhost:3000', cookie: 'hastabazaar_cart=cart-hash',
+      method: 'POST', headers: { origin: 'http://localhost:3000', cookie: 'hastabazaar_cart=sample-cart',
         'content-type': 'application/json' },
       body: JSON.stringify({ ...checkoutInput(), deliveryRateVersion: rates.version,
         reviewedQuote: await reviewedFixtureQuote(db,now),

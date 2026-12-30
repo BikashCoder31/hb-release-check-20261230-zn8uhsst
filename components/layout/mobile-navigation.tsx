@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Menu, Store } from 'lucide-react';
+import type { StaffShortcut } from '@/lib/auth/staff-workspace-link';
+import { ArrowUpRight, Menu, ShieldCheck, Store } from 'lucide-react';
 
 import { BrandWordmark } from '@/components/layout/brand-wordmark';
 import {
@@ -19,7 +20,7 @@ import {
 } from '@/lib/catalog/storefront-navigation';
 import type { SellerWorkspaceLink } from '@/lib/sellers/workspace-link';
 
-export function MobileNavigation({ sellerLink }: { sellerLink?: SellerWorkspaceLink | null } = {}) {
+export function MobileNavigation({ sellerLink, staffLabel }: { staffLabel?: StaffShortcut | null; sellerLink?: SellerWorkspaceLink | null } = {}) {
   const [open, setOpen] = useState(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -43,6 +44,14 @@ export function MobileNavigation({ sellerLink }: { sellerLink?: SellerWorkspaceL
           </SheetDescription>
         </SheetHeader>
         <div className="px-5">
+          {staffLabel && (
+            <Link href="/admin" prefetch={false} onClick={() => setOpen(false)}
+              className="mb-3 flex min-h-11 items-center gap-2 rounded-xl bg-[#14213D] px-3 py-2 font-semibold text-white">
+              <ShieldCheck className="size-5 shrink-0" aria-hidden="true" />
+              {staffLabel}
+              <ArrowUpRight className="ml-auto size-4 shrink-0" aria-hidden="true" />
+            </Link>
+          )}
           {sellerLink && (
             <Link href={sellerLink.href} prefetch={false} onClick={() => setOpen(false)}
               className="mb-3 flex min-h-11 items-center gap-2 rounded-xl bg-[#14213D] px-3 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14213D]">

@@ -18,7 +18,7 @@ declare global {
   var registrationTestActor: { userId: string; authSubject: string; email: string };
 }
 registerHooks({resolve(specifier, context, next) {
-  if (specifier === 'cloudflare:workers') return {url:'data:text/javascript,export const env={get DB(){return globalThis.registrationTestDb},MEDIA:{async put(key){globalThis.registrationTestUploads.push(key)}}}',shortCircuit:true};
+  if (specifier === 'cloudflare:workers') return {url:'data:text/javascript,export const env={HASTABAZAAR_RUNTIME_ENV:"test",get DB(){return globalThis.registrationTestDb},MEDIA:{async put(key){globalThis.registrationTestUploads.push(key)}}}',shortCircuit:true};
   if (specifier === '@/lib/auth/customer') return {url:'data:text/javascript,export class CustomerAuthorizationError extends Error{}; export async function requireExistingCustomerApi(){return globalThis.registrationTestActor}',shortCircuit:true};
   if (specifier === '@/lib/auth/seller-center') return {url:'data:text/javascript,export class SellerCenterAuthorizationError extends Error{}; export async function requireSellerCenterApi(){return globalThis.registrationTestActor}',shortCircuit:true};
   return next(specifier,context);

@@ -6,7 +6,8 @@ import {publicProductEligibility,publicProductVisibility} from '../products/elig
 import {publicSellingIdentityColumns,type PublicSellingIdentity} from '../products/selling-identity';
 import {publicProfileFieldSql} from '../sellers/public-profile-sql';
 import {sellerOrderReadinessGuards} from '../sellers/order-readiness-guards';
-import {CartConflictError,MAX_CART_LINES,MAX_ITEM_QUANTITY,cartGuard,getOrCreateCart,findCart,writeCart} from './storage';
+import {readCartLimits,checkCartQuantity,checkNewLine} from './limits';
+import {CartConflictError,MAX_ITEM_QUANTITY,cartGuard,getOrCreateCart,findCart,writeCart} from './storage';
 
 export type CartSelectedOffer=Pick<PublicOffer,'id'|'versionId'|'sku'|'selection'|'pricePaisa'|'compareAtPricePaisa'|'mediaId'|'baseUnit'|'unitsPerOffer'|'pricingRuleVersion'|'packedWeightGrams'>;
 export interface OfferCartChoice {productId:string;offerId:string;versionId:string;publicVersionId:string|null;pricePaisa:number;quantity:number;requestId:string;}
@@ -44,14 +45,21 @@ async function currentChoice(db:D1Database,input:Omit<OfferCartChoice,'requestId
 
 /** Build a fresh option line for a single-use checkout or a support replacement. */
 export async function prepareReplacementOfferCartLine(db: D1Database, cartId: string, input: Omit<OfferCartChoice, 'requestId'>, now: number, buyerId?: string | null) {
+  const option=await prepareReplacementOption(db,cartId,input,now,buyerId);
+  return [...option.guards(),option.insert];
+}
+
+/** Reuse the same option and seller guards when an order-change proposal is
+ * saved after its temporary cart was priced. This never reserves stock. */
+export async function prepareReplacementOption(db: D1Database, cartId: string, input: Omit<OfferCartChoice, 'requestId'>, now: number, buyerId?: string | null) {
   validateOfferChoice(input);
   const current = await currentChoice(db, input, now, buyerId);
-  return [
-    ...current.guards(input.quantity),
-    db.prepare(`INSERT INTO cart_offer_lines(id,cart_id,product_id,offer_id,version_id,public_version_id,quantity,revision,snapshot_json,created_at,updated_at)
+  return {
+    guards:()=>current.guards(input.quantity),
+    insert:db.prepare(`INSERT INTO cart_offer_lines(id,cart_id,product_id,offer_id,version_id,public_version_id,quantity,revision,snapshot_json,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,0,?,?,?)`).bind(crypto.randomUUID(), cartId, input.productId, input.offerId,
       input.versionId, input.publicVersionId, input.quantity, JSON.stringify(current.snapshot), now, now),
-  ];
+  };
 }
 
 function validateOfferChoice(input: Omit<OfferCartChoice, 'requestId'>) {
@@ -68,16 +76,21 @@ export async function addOfferCartLine(db:D1Database,tokenHash:string,input:Offe
  if(await receipt(db,cart.id,input.requestId,payload))return;
  const existing=await db.prepare(`SELECT ${columns} FROM cart_offer_lines WHERE cart_id=? AND offer_id=?`).bind(cart.id,input.offerId).first<Line>(),next=(existing?.quantity??0)+input.quantity;quantity(next);
  if(existing&&(existing.versionId!==input.versionId||existing.publicVersionId!==input.publicVersionId||JSON.parse(existing.snapshotJson).offer.pricePaisa!==input.pricePaisa))throw new CartConflictError('Review and update the option already saved in your cart before adding more.');
- const current=await currentChoice(db,input,now,buyerId),guard=cartGuard(db,`EXISTS(SELECT 1 FROM carts WHERE id=? AND anonymous_token_hash=?) AND ${existing?'EXISTS(SELECT 1 FROM cart_offer_lines WHERE id=? AND cart_id=? AND revision=?)':'NOT EXISTS(SELECT 1 FROM cart_offer_lines WHERE cart_id=? AND offer_id=?) AND ((SELECT COUNT(*) FROM cart_items WHERE cart_id=?)+(SELECT COUNT(*) FROM cart_offer_lines WHERE cart_id=?))<?'}`,[cart.id,tokenHash,...(existing?[existing.id,cart.id,existing.revision]:[cart.id,input.offerId,cart.id,cart.id,MAX_CART_LINES])]);
- await commit(db,cart.id,input.requestId,payload,now,[guard[0],...current.guards(next),existing?db.prepare('UPDATE cart_offer_lines SET quantity=?,revision=revision+1,updated_at=? WHERE id=? AND cart_id=? AND revision=?').bind(next,now,existing.id,cart.id,existing.revision):db.prepare('INSERT INTO cart_offer_lines(id,cart_id,product_id,offer_id,version_id,public_version_id,quantity,revision,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,0,?,?,?)').bind(crypto.randomUUID(),cart.id,input.productId,input.offerId,input.versionId,input.publicVersionId,input.quantity,JSON.stringify(current.snapshot),now,now),...cartGuard(db,'changes()=1',[]),guard[1]]);
+ const {limits,guards}=await readCartLimits(db);
+ checkCartQuantity(limits.itemQuantity,next);
+ if(!existing)await checkNewLine(db,cart.id,limits.cartLines);
+ const current=await currentChoice(db,input,now,buyerId),guard=cartGuard(db,`EXISTS(SELECT 1 FROM carts WHERE id=? AND anonymous_token_hash=?) AND ${existing?'EXISTS(SELECT 1 FROM cart_offer_lines WHERE id=? AND cart_id=? AND revision=?)':'NOT EXISTS(SELECT 1 FROM cart_offer_lines WHERE cart_id=? AND offer_id=?) AND ((SELECT COUNT(*) FROM cart_items WHERE cart_id=?)+(SELECT COUNT(*) FROM cart_offer_lines WHERE cart_id=?))<?'}`,[cart.id,tokenHash,...(existing?[existing.id,cart.id,existing.revision]:[cart.id,input.offerId,cart.id,cart.id,limits.cartLines])]);
+ await commit(db,cart.id,input.requestId,payload,now,[guard[0],...current.guards(next),existing?db.prepare('UPDATE cart_offer_lines SET quantity=?,revision=revision+1,updated_at=? WHERE id=? AND cart_id=? AND revision=?').bind(next,now,existing.id,cart.id,existing.revision):db.prepare('INSERT INTO cart_offer_lines(id,cart_id,product_id,offer_id,version_id,public_version_id,quantity,revision,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,0,?,?,?)').bind(crypto.randomUUID(),cart.id,input.productId,input.offerId,input.versionId,input.publicVersionId,input.quantity,JSON.stringify(current.snapshot),now,now),...cartGuard(db,'changes()=1',[]),guard[1],...guards()]);
 }
 
 export interface UpdateOfferCartChoice {itemId:string;quantity:number;revision:number;requestId:string;refresh?:{versionId:string;publicVersionId:string|null;pricePaisa:number};}
 export async function updateOfferCartLine(db:D1Database,tokenHash:string,input:UpdateOfferCartChoice,now:number,buyerId?:string|null){
  quantity(input.quantity);requestId(input.requestId);if(!textId(input.itemId)||!Number.isSafeInteger(input.revision)||input.revision<0)throw new CartConflictError('Review the current saved option before changing its quantity.');
  const cart=await findCart(db,tokenHash);if(!cart)throw new CartConflictError('Cart not found.');const payload=JSON.stringify({action:'update',itemId:input.itemId,quantity:input.quantity,revision:input.revision,refresh:input.refresh??null});if(await receipt(db,cart.id,input.requestId,payload))return;
+ const {limits,guards}=await readCartLimits(db);
+ checkCartQuantity(limits.itemQuantity,input.quantity);
  const line=await db.prepare(`SELECT ${columns} FROM cart_offer_lines WHERE id=? AND cart_id=?`).bind(input.itemId,cart.id).first<Line>();if(!line||line.revision!==input.revision)throw new CartConflictError('This cart line changed. Compare its latest quantity and option.');const previous=JSON.parse(line.snapshotJson) as Snapshot,choice={productId:line.productId,offerId:line.offerId,...(input.refresh??{versionId:line.versionId,publicVersionId:line.publicVersionId,pricePaisa:previous.offer.pricePaisa})},current=await currentChoice(db,choice,now,buyerId),guard=cartGuard(db,'EXISTS(SELECT 1 FROM cart_offer_lines WHERE id=? AND cart_id=? AND revision=?)',[line.id,cart.id,line.revision]);
- await commit(db,cart.id,input.requestId,payload,now,[guard[0],...current.guards(input.quantity),db.prepare('UPDATE cart_offer_lines SET quantity=?,version_id=?,public_version_id=?,snapshot_json=?,revision=revision+1,updated_at=? WHERE id=? AND cart_id=? AND revision=?').bind(input.quantity,choice.versionId,choice.publicVersionId,JSON.stringify(current.snapshot),now,line.id,cart.id,line.revision),...cartGuard(db,'changes()=1',[]),guard[1]]);
+ await commit(db,cart.id,input.requestId,payload,now,[guard[0],...current.guards(input.quantity),db.prepare('UPDATE cart_offer_lines SET quantity=?,version_id=?,public_version_id=?,snapshot_json=?,revision=revision+1,updated_at=? WHERE id=? AND cart_id=? AND revision=?').bind(input.quantity,choice.versionId,choice.publicVersionId,JSON.stringify(current.snapshot),now,line.id,cart.id,line.revision),...cartGuard(db,'changes()=1',[]),guard[1],...guards()]);
 }
 
 export async function listOfferCartLines(db:D1Database,cartId:string,now=Date.now(),buyerId?:string|null):Promise<Array<CartItemRow&{createdAt:number}>>{

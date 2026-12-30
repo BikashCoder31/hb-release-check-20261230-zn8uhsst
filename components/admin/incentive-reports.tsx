@@ -580,7 +580,7 @@ export function LoyaltyActivityReport({
               <td data-label="Activity" className={cell}>
                 {row.kind === 'daily_claim'
                   ? 'Daily claim'
-                  : 'Points redemption'}
+                  : row.kind==='review_reward' ? 'Review reward' : 'Points redemption'}
               </td>
               <td data-label="Points" className={cell + ' tabular-nums'}>
                 {row.points > 0 ? '+' : ''}

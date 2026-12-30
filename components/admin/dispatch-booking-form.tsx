@@ -25,6 +25,7 @@ import {
   readConfiguredSubmission,
 } from '@/lib/forms/client-submission';
 import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
+import { bookingBatch } from '@/lib/delivery/booking-choice';
 import { DispatchCourierDetails } from './dispatch-courier-details';
 import {
   dispatchConfiguredControlSize,
@@ -174,6 +175,7 @@ export function DispatchBookingForm({
       const trackingUrl = new FormData(form).get('trackingUrl');
       for (const parcel of targets) {
         const payload = {
+          ...bookingBatch(targets),
           orderId: parcel.orderId,
           sellerId: parcel.sellerId,
           jobId: parcel.version === null ? null : parcel.jobId,

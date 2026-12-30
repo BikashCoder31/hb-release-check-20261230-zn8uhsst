@@ -6,6 +6,7 @@ import { getNotificationPanel } from '@/lib/operations/notification-panel';
 import { readCustomerDelayQuestions } from '@/lib/orders/customer-delay-answer';
 import { readCustomerOrderParcels } from '@/lib/orders/customer-parcels';
 import { customerParcelState } from '@/lib/orders/customer-parcel-state';
+import { issuedBankAccountSql } from '@/lib/payments/issued-bank-account';
 
 type RecentOrder = { id: string; orderNumber: string; codPending: number; bankReview: number };
 type BankAction = { id: string; orderNumber: string; remainingPaisa: number; deadlineAt: number; claimState: string | null };
@@ -20,7 +21,8 @@ export async function readAccountYourTurn(db: D1Database, customer: CustomerUser
       FROM orders o JOIN manual_payment_cutoffs w ON w.order_id=o.id JOIN manual_payment_balances b ON b.order_id=o.id
       LEFT JOIN manual_payment_claims c ON c.order_id=o.id AND c.customer_id=o.customer_id
       WHERE o.customer_id=? AND o.status<>'cancelled' AND w.closed_at IS NULL AND w.paid_at IS NULL AND w.cutoff_at>${clock}
-      AND ((c.id IS NULL OR c.current_state IN('rejected','withdrawn')) AND b.payable_paisa>b.received_paisa AND w.deadline_at>${clock} OR c.current_state='needs_information')
+      AND ((c.id IS NULL OR c.current_state IN('rejected','withdrawn')) AND b.payable_paisa>b.received_paisa
+        AND w.deadline_at>${clock} AND ${issuedBankAccountSql('w.order_id')} OR c.current_state='needs_information')
       AND NOT EXISTS(SELECT 1 FROM manual_payment_exceptions x WHERE x.order_id=o.id AND x.kind IN('receipt_reversal','cancelled_money','expired_money') AND x.state<>'resolved')
       ORDER BY w.deadline_at,o.id LIMIT 8`).bind(customer.userId).all<BankAction>(),
     db.prepare(`SELECT o.order_number AS orderNumber,r.reference_number AS reference
@@ -42,7 +44,8 @@ export async function readAccountOverview(db: D1Database, customer: CustomerUser
       CASE WHEN o.payment_mode='prepaid' AND o.status='placed' AND EXISTS (
         SELECT 1 FROM manual_payment_cutoffs w LEFT JOIN manual_payment_claims c ON c.order_id=w.order_id
         WHERE w.order_id=o.id AND (w.paid_at IS NOT NULL AND w.released_at IS NULL
-          OR w.closed_at IS NULL AND w.cutoff_at>${clock} AND c.current_state IN('submitted','clarified','matched'))
+          OR w.closed_at IS NULL AND w.cutoff_at>${clock} AND (c.current_state IN('submitted','clarified','matched')
+            OR NOT ${issuedBankAccountSql('w.order_id')}))
       ) THEN 1 ELSE 0 END AS bankReview
       FROM orders o WHERE o.customer_id=? AND o.status NOT IN('delivered','cancelled')
       ORDER BY o.created_at DESC,o.id DESC LIMIT 5`).bind(customer.userId).all<RecentOrder>(),
@@ -66,7 +69,7 @@ export async function readAccountOverview(db: D1Database, customer: CustomerUser
   const bankOrders = new Set(banks.map(bank => bank.id));
   const onTheWay = orders.results.flatMap(order => bankOrders.has(order.id) ? [] : (parcels.get(order.id) ?? []).flatMap(parcel => {
     if (['delivered','cancelled','returned'].includes(parcel.status) || questionSellers.get(order.id)?.has(parcel.sellerId)) return [];
-    const state = customerParcelState({ status: parcel.status, companyHandled: parcel.companyHandled, codPending: Boolean(order.codPending), bankReview: Boolean(order.bankReview) });
+    const state = customerParcelState({ status: parcel.status, companyHandled: parcel.companyHandled, combinedShipping: parcel.combinedShipping, codPending: Boolean(order.codPending), bankReview: Boolean(order.bankReview) });
     return [{ orderNumber: order.orderNumber, parcel, state }];
   })).slice(0, 5);
   return { summary: { active: summary?.active ?? 0, delivered: summary?.delivered ?? 0, unread: notices.unreadCount },

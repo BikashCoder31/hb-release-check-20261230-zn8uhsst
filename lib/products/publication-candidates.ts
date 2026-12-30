@@ -1,3 +1,4 @@
+import {sizeChartGuards} from './size-chart-policy';
 import {commandReceipt,type CommandContext} from '../workflows/contracts';
 import {getCategoryDetailGroups,getProductIntakeDraft} from './category-contracts';
 import {detailText} from './category-fields';
@@ -30,7 +31,7 @@ export async function prepareProductPublicationCandidate(db:D1Database,ctx:Comma
  if(baseVersionId!==(head?.currentVersionId??null))throw new OfferError('The public version changed. Compare it with your preserved private draft and explicitly rebase before submitting.');
  const versionId=crypto.randomUUID(),offerVersionId=crypto.randomUUID(),sku=link?undefined:createProductSku(),revision=head?head.revision+1:0;
  const ownerSql="EXISTS(SELECT 1 FROM product_intake_drafts d JOIN seller_profiles s ON s.id=d.seller_id JOIN users u ON u.id=d.owner_id WHERE d.id=? AND d.owner_id=? AND s.user_id=u.id AND u.status='active' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller')))";
- const statements:D1PreparedStatement[]=[...offerGuard(db,ownerSql,[input.draftId,ownerId]),...publicationHeadGuard(db,productId,head)];
+ const statements:D1PreparedStatement[]=[...await sizeChartGuards(db,source.sellerId,snapshot.mediaIds,head?.currentPublicationId),...offerGuard(db,ownerSql,[input.draftId,ownerId]),...publicationHeadGuard(db,productId,head)];
  if(input.categoryReviewSubmission){
   statements.push(...offerGuard(db,"EXISTS(SELECT 1 FROM product_intake_events WHERE id=? AND case_id=? AND version_id=? AND actor_id=? AND kind='received')",
     [input.categoryReviewSubmission.eventId,input.caseId,input.workspaceVersionId,ownerId]),

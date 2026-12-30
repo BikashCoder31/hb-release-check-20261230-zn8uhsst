@@ -53,7 +53,7 @@ void test('all eight approved admin areas retain existing destinations and curre
   const superAdmin = adminNavigation('super_admin');
   const newDestinations = ['/admin/not-in-use', '/admin/orders/dispatch', '/admin/customers', '/admin/products/intakes',
     '/admin/payments/refunds', '/admin/payments/recoveries', '/admin/payouts/run', '/admin/offers',
-    '/admin/system-health/incidents', '/admin/orders/delivery-partners', '/admin/runtime-controls'];
+    '/admin/system-health/incidents', '/admin/orders/delivery-partners', '/admin/runtime-controls', '/admin/control-centre', '/admin/upgrade-fees', '/admin/products/brands', '/admin/orders/custody', '/admin/orders/inventory', '/admin/orders/combined-shipping', '/admin/proof-maintenance'];
   const paths = new Set(superAdmin.map(link => link.href));
   assert.equal(paths.size, 43 + newDestinations.length);
   for (const path of newDestinations) assert.ok(paths.has(path), path);
@@ -63,8 +63,10 @@ void test('all eight approved admin areas retain existing destinations and curre
   assert.equal(superAdmin.find(link => link.href === '/admin/forms')?.group, 'System health & records');
   const delegated = adminNavigation('admin', ['product.review']);
   assert.ok(delegated.some(link => link.href === '/admin/products'));
-  assert.ok(!delegated.some(link => ['/admin/forms', '/admin/payouts', '/admin/products/publications', '/admin/runtime-controls'].includes(link.href)));
+  assert.ok(!delegated.some(link => ['/admin/forms', '/admin/payouts', '/admin/products/publications', '/admin/runtime-controls', '/admin/control-centre', '/admin/upgrade-fees', '/admin/products/brands', '/admin/orders/custody', '/admin/orders/inventory', '/admin/orders/combined-shipping', '/admin/proof-maintenance'].includes(link.href)));
   assert.equal(delegated.find(link => link.href === '/admin/team')?.label, 'My responsibilities');
+  const settingsAdmin=adminNavigation('admin',['business_settings.manage']);
+  assert.ok(!settingsAdmin.some(link => ['/admin/control-centre','/admin/upgrade-fees', '/admin/products/brands', '/admin/orders/custody', '/admin/orders/inventory', '/admin/orders/combined-shipping', '/admin/proof-maintenance'].includes(link.href)));
   assert.equal(adminNavigation('customer').length, 0);
 });
 

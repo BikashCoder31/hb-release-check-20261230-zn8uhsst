@@ -4,7 +4,7 @@ import {listReviewTasks,reviewTaskReminderSource} from '../workflows/review-task
 import {paymentGuard} from '../payments/manual-receipts';
 import {businessEmailQueue} from './business-notifications';
 import {listOrderEmailHistory} from './email-queue';
-import {auditDestination} from '../db/repositories/business-activity';
+import {auditDestination,privateAuditTypes} from '../db/repositories/business-activity';
 export interface SystemRecordFilters{environment:string;reference?:string;type?:string;actor?:string;from?:string;to?:string;status?:string;action?:string;limit?:number}
 export interface SystemRecord{reference:string;type:string;record:string;action:string;status:string;environment:string;releaseId:string|null;version:number|null;category:string|null;createdAt:number;actorId?:string|null;href?:string|null;changes?:{field:string;before:string|null;after:string|null}[];}
 export async function searchSystemRecords(db:D1Database,actorId:string,input:SystemRecordFilters){
@@ -53,7 +53,7 @@ export async function searchSystemRecords(db:D1Database,actorId:string,input:Sys
  }
  if(input.type==='action'){
   const audit=await staffMutationGuard(db,actorId,'audit_log.view',FormHealthAccessError,'super_admin');
-  const where:string[]=[],args:unknown[]=[];
+  const where:string[]=[`subject_type NOT IN ${privateAuditTypes}`],args:unknown[]=[];
   if(input.reference){where.push('(id=? OR subject_id=? OR request_id=?)');args.push(input.reference,input.reference,input.reference);}if(input.actor){where.push('actor_id=?');args.push(input.actor);}if(input.action){where.push('action=?');args.push(input.action);}if(from!==null){where.push('created_at>=?');args.push(from);}if(to!==null){where.push('created_at<?');args.push(to+86400000);}
   const events=await db.prepare(`SELECT id,actor_id actorId,action,subject_type subjectType,subject_id subjectId,created_at createdAt FROM audit_logs ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY created_at DESC,id DESC LIMIT ?`).bind(...args,limit).all<{id:string;actorId:string|null;action:string;subjectType:string;subjectId:string;createdAt:number}>();
   rows.push(...events.results.map(row=>({reference:row.id,type:'action',record:row.subjectType,action:row.action,status:'recorded',environment:input.environment,releaseId:null,version:null,category:null,createdAt:row.createdAt,actorId:row.actorId,href:auditDestination(row.subjectType,row.subjectId)})));await db.batch(audit.statements);

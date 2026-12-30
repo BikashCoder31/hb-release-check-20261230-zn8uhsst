@@ -36,7 +36,7 @@ const topics = [
 const returns = phaseOneMarketplacePolicy.value.returns;
 const questions = [
   { id: 'returns', title: 'How long do I have to ask for a return?', answer: `For eligible items, ask within ${returns.generalRequestWindowDays} days of delivery, or ${returns.sealedGoodsWindowDays} days for goods supplied sealed if the seal is intact. The product page says whether change-of-mind returns apply. Damaged, faulty, wrong or not-as-described items are covered.`, href: '/returns', link: 'Read the return policy' },
-  { id: 'delivery', title: 'Why did my order arrive in more than one parcel?', answer: 'Each seller sends their own parcel. Your order shows the delivery details and, for cash on delivery, how much to give the courier for each parcel.', href: '/track', link: 'Track an order' },
+  { id: 'delivery', title: 'Why did my order arrive in more than one parcel?', answer: 'Each shop packs its own parcel. Two shops’ parcels may travel in one package with one tracking number. Your order shows the delivery details and, for cash on delivery, how much to give the courier for each parcel.', href: '/track', link: 'Track an order' },
   { id: 'cancelling', title: 'Can I cancel an order?', answer: 'Open the order to see which seller parcels you can cancel before dispatch. For parcels that have already shipped, use Get help so we can review what is possible.', href: '/account/orders', link: 'Open My orders' },
   { id: 'missed-delivery', title: 'The courier missed me. What now?', answer: 'Check your parcel for the latest courier update. Use Get help with that parcel if you need to change the delivery address or ask about another attempt.', href: '/shipping', link: 'Read the delivery policy' },
   { id: 'bank-transfer', title: 'How do bank-transfer orders work?', answer: `Open the bank transfer page in My orders. Put your order number in the transfer remarks. Pay and report your transfer by the deadline shown. ${BANK_TRANSFER_REPORT_REQUIREMENTS} Find the bank reference number on your receipt. Notes are optional. Our team checks that the money arrived before sellers start preparing your order.`, href: '/account/orders', link: 'Open My orders' },
@@ -82,7 +82,7 @@ export default async function HelpPage({ searchParams }: { searchParams?: Promis
               const parcel = order.parcels.find(parcel => parcel.sellerId === question?.sellerId)
                 ?? order.parcels.find(parcel => !['delivered', 'cancelled', 'returned'].includes(parcel.status)) ?? order.parcels[0];
               const photo = parcel?.items.find(item => item.mediaId)?.mediaId;
-              const state = customerParcelState({ status: parcel?.status ?? order.status, companyHandled: parcel?.companyHandled,
+              const state = customerParcelState({ status: parcel?.status ?? order.status, companyHandled: parcel?.companyHandled, combinedShipping: parcel?.combinedShipping,
                 proposedDate: Boolean(question), bankDue: order.bankAction, bankReview: order.bankReview, codPending: order.firstCodPending });
               return <li key={order.id} className={accountSurface + ' flex min-w-0 items-start gap-3 p-3'}>
                 {photo ? <Image src={'/api/product-media/' + encodeURIComponent(photo)} alt="" width={48} height={48} data-media-mode="cover" unoptimized className="size-11 shrink-0 rounded-lg object-cover" /> :

@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers';
 import Link from 'next/link';
 import { Banknote, Boxes, Package, RotateCcw } from 'lucide-react';
+import { ShopActivity } from '@/components/seller/shop-activity';
+import { shopActivity } from '@/lib/sellers/shop-activity';
 import { SellerHeading, SellerMetric } from '@/components/seller/workspace-ui';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { requireSellerPage } from '@/lib/auth/seller';
@@ -11,10 +13,11 @@ export const dynamic = 'force-dynamic';
 
 export default async function SellerAnalyticsPage() {
   const seller = await requireSellerPage('/seller/analytics');
-  const data = await getSellerAnalytics(
-    requireDatabase(env as unknown as { DB?: D1Database }),
-    seller.sellerId,
-  );
+  const db = requireDatabase(env as unknown as { DB?: D1Database });
+  const [data, activity] = await Promise.all([
+    getSellerAnalytics(db,seller.sellerId),
+    shopActivity(db,seller).catch(() => null),
+  ]);
   const maximum = Math.max(1, ...data.monthly.map((row) => row.salesPaisa));
   return (
     <div className="space-y-7">
@@ -49,6 +52,7 @@ export default async function SellerAnalyticsPage() {
           icon={RotateCcw}
         />
       </div>
+      <ShopActivity activity={activity} />
       <div className="grid gap-5 lg:grid-cols-2">
         <section className="rounded-2xl border bg-card p-6">
           <h2 className="font-heading text-2xl">Monthly delivered sales</h2>

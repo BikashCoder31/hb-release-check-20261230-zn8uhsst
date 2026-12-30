@@ -22,6 +22,7 @@ registerHooks({ resolve(specifier, context, next) {
     url: `data:text/javascript,${encodeURIComponent(`export const env={
       get DB(){return globalThis.sellerRegistrationEmailFixture.db},
       MEDIA:{async put(){}},
+      HASTABAZAAR_PRIVATE_MEDIA_KEYS:JSON.stringify({active:'fixture',keys:[{id:'fixture',key:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')}]}),
       get APP_ORIGIN(){return globalThis.sellerRegistrationEmailFixture.origin},
       get HASTABAZAAR_RUNTIME_ENV(){return globalThis.sellerRegistrationEmailFixture.runtime},
       EMAIL:{configured:true,send(message){return globalThis.sellerRegistrationEmailFixture.send(message)}}

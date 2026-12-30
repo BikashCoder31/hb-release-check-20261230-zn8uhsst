@@ -77,9 +77,9 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
    if(!await database.prepare('SELECT 1 FROM seller_route_transition_applications WHERE id=? AND seller_id=?').bind(body.applicationId,sellerId).first())return reply({error:'Transition not found for this maker.'},404);
    await applyReviewedRouteTransition(database,{applicationId:body.applicationId,actorId:actor.id,reason:body.reason,requestId,now,environment,form:contextForm});
   }else if(body.action==='review_transition'){
-   if(!allowed(body,['applicationId','decision','reason','effectiveLocal','effectiveAt'])||typeof body.applicationId!=='string'||!['approve','reject','request_changes'].includes(String(body.decision))||typeof body.reason!=='string'||body.decision==='approve'&&(typeof body.effectiveAt!=='number'||!Number.isSafeInteger(body.effectiveAt)))return reply({error:'Invalid transition decision.'},400);
+   if(!allowed(body,['applicationId','expectedVersion','decision','reason','effectiveLocal','effectiveAt'])||body.expectedVersion!==undefined&&!Number.isSafeInteger(body.expectedVersion)||typeof body.applicationId!=='string'||!['approve','reject','request_changes'].includes(String(body.decision))||typeof body.reason!=='string'||body.decision==='approve'&&body.effectiveAt!=='now'&&(typeof body.effectiveAt!=='number'||!Number.isSafeInteger(body.effectiveAt)))return reply({error:'Invalid transition decision.'},400);
    if(!await database.prepare('SELECT 1 FROM seller_route_transition_applications WHERE id=? AND seller_id=?').bind(body.applicationId,sellerId).first())return reply({error:'Route transition was not found for this seller.'},404);
-   await reviewRouteTransition(database,{applicationId:body.applicationId,actorId:actor.id,action:body.decision as 'approve'|'reject'|'request_changes',reason:body.reason,effectiveAt:body.decision==='approve'?body.effectiveAt as number:undefined,requestId,now,environment,form:contextForm});
+   await reviewRouteTransition(database,{expectedVersion:(body.expectedVersion??1) as number,applicationId:body.applicationId,actorId:actor.id,action:body.decision as 'approve'|'reject'|'request_changes',reason:body.reason,effectiveAt:body.decision==='approve'?body.effectiveAt as number|'now':undefined,requestId,now,environment,form:contextForm});
   }
   return reply({ok:true,sellerId,simulation:true});
  }catch(error){

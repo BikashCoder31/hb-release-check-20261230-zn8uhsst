@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -30,9 +31,10 @@ function fixture() {
   for (const hash of [createHash('sha256').update(token).digest('hex'), 'unrelated-session-hash']) {
     sqlite.prepare('INSERT INTO user_sessions VALUES (?,?,?,?,?)').run(hash, 'hosted', now + 60_000, now, now);
   }
+  sqlite.exec(readFileSync(new URL('../drizzle/0041_marketplace_settings.sql', import.meta.url), 'utf8'));
   globalThis.localLogoutDb = { prepare(sql: string) {
     const statement = sqlite.prepare(sql);
-    return { bind(...values: SQLInputValue[]) { return {
+    return { async first() { return statement.get() ?? null; }, bind(...values: SQLInputValue[]) { return {
       async first() { return statement.get(...values) ?? null; },
       async run() { return statement.run(...values); },
     }; } };

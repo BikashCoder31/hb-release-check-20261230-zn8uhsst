@@ -84,6 +84,19 @@ void test('homepage omits the featured section when no eligible top or promoted 
   assert.match(html, /id="customer-care"/);
 });
 
+void test('ranked and regular cards show the same approved savings and hide them on a price range', async () => {
+  const { HomepageProductCard } = await import('../components/homepage/homepage-products');
+  const sale = { ...product('sale'), compareAtPricePaisa: 150000 };
+  for (const rank of [undefined, 1]) {
+    const render = (priceFrom: boolean) => renderToStaticMarkup(
+      createElement(HomepageProductCard, { rank, product: { ...sale, priceFrom } }),
+    ).replace(/<[^>]+>/g, ' ');
+    assert.match(render(false), /NPR 1,200\s+NPR 1,500\s+20% OFF\s+You save NPR 300\./);
+    assert.match(render(true), /From NPR 1,200/);
+    assert.doesNotMatch(render(true), /NPR 1,500|% OFF|You save|On sale/);
+  }
+});
+
 void test('homepage top products take priority over the approved promotion fallback', async () => {
   const section = topSection(
     await homepage([product('top-only')], [product('promotion-only')]),

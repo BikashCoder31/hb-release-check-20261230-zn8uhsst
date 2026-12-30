@@ -1,3 +1,4 @@
+import { PackingInbox } from '@/components/commerce/packing-inbox';
 import { env } from 'cloudflare:workers';
 import Link from 'next/link';
 import { SellerOrderList } from '@/components/seller/seller-order-list';
@@ -7,6 +8,7 @@ import { orderSteps, readSellerOrderQueue } from './order-queue';
 import { SellerOrderDetail } from './order-detail';
 import { SellerOrdersSearch } from './order-search';
 import { getSellerReadiness } from '@/lib/sellers/readiness';
+import { parcelToolsAccess } from '@/lib/orders/parcel-tools';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +17,10 @@ export default async function SellerOrdersPage({ searchParams }: {
 }) {
   const [seller, query] = await Promise.all([requireSellerCenterPage('/seller/orders'), searchParams]);
   const db = requireDatabase(env as unknown as { DB?: D1Database });
-  const orders = seller.sellerId ? await readSellerOrderQueue(db, seller.sellerId) : [];
+  const [orders, tools] = await Promise.all([
+    seller.sellerId ? readSellerOrderQueue(db, seller.sellerId) : [],
+    seller.sellerId && seller.approvedSeller ? parcelToolsAccess(db, seller.sellerId).catch(() => null) : null,
+  ]);
   const search = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
   const active = orderSteps.find(step => step.id === query.status) ?? orderSteps[0];
   const filtered = orders.filter(order => {
@@ -33,7 +38,14 @@ export default async function SellerOrdersPage({ searchParams }: {
   const setup = emptyShop && (!seller.sellerId || !seller.approvedSeller || readiness?.publicProductCount === 0);
 
   return <div className="space-y-5 text-[#14213D]">
-    <h1 className="font-heading text-3xl md:text-4xl">Orders</h1>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="font-heading text-3xl md:text-4xl">Orders</h1>
+      {tools && (tools.codes || tools.max > 1 || tools.prepareMax>1) ? <Link href="/seller/orders/parcels" prefetch={false}
+        className="inline-flex min-h-11 items-center rounded-lg border bg-white px-4 text-sm font-semibold">
+        {tools.prepareMax>1?'Prepare or print parcels':tools.codes ? 'Print or scan parcels' : 'Print several packing slips'}
+      </Link> : null}
+    </div>
+    {seller.approvedSeller ? <PackingInbox db={db} actor={{role:'seller',id:seller.userId,authSubject:seller.authSubject}}/> : null}
     <nav aria-label="Order stages" className="flex flex-wrap gap-x-2 border-b lg:gap-x-3">
       {orderSteps.map(step => {
         const params = new URLSearchParams({ status: step.id });

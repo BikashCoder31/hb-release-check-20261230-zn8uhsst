@@ -1,3 +1,4 @@
+import { readControl } from '@/lib/control-centre/access';
 import { paymentGuard } from '../payments/manual-receipts';
 import { publicCatalogueInventory } from '../products/public-catalogue-query';
 import { publicProductEligibility } from '../products/eligibility';
@@ -72,6 +73,8 @@ export async function openAfterPublication(
       .first<{ sellerId: string }>();
     if (!shop) return;
     const { sellerId } = shop;
+    const control = await readControl(db, 'opening', sellerId);
+    if (!control.enabled) return;
     const approval = await firstOpeningDecision(db, sellerId);
     if (!approval?.id || !approval.reviewer || !approval.details) return;
     const { id, ownerId, reviewer, details } = approval;
@@ -110,6 +113,7 @@ export async function openAfterPublication(
     )
       return;
     const checks = () => [
+      ...control.guards(),
       ...decisionGuards(db, sellerId, { id, ownerId, reviewer, details }),
       ...paymentGuard(db, exact, params),
     ];

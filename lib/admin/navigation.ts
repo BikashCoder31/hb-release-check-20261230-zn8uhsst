@@ -15,11 +15,11 @@ type AdminArea = typeof adminNavigationGroups[number];
 const areaRoutes: readonly [AdminArea, readonly string[]][] = [
   ['Overview & work queue', ['/admin', '/admin/notifications', '/admin/progress', '/admin/analytics', '/admin/exceptions']],
   ['Sellers', ['/admin/sellers']],
-  ['Products & storefront', ['/admin/products/publications', '/admin/products/intakes', '/admin/products', '/admin/catalog', '/admin/homepage', '/admin/reviews']],
-  ['Orders & customer care', ['/admin/orders', '/admin/orders/dispatch', '/admin/shipping', '/admin/orders/delivery-partners', '/admin/cases', '/admin/customers', '/admin/privacy', '/admin/riders', '/admin/feedback', '/admin/delivery-rates']],
+  ['Products & storefront', ['/admin/products/publications', '/admin/products/intakes', '/admin/products', '/admin/products/brands', '/admin/catalog', '/admin/homepage', '/admin/reviews']],
+  ['Orders & customer care', ['/admin/orders', '/admin/orders/dispatch', '/admin/orders/custody', '/admin/orders/inventory', '/admin/orders/combined-shipping', '/admin/shipping', '/admin/orders/delivery-partners', '/admin/cases', '/admin/customers', '/admin/privacy', '/admin/riders', '/admin/feedback', '/admin/delivery-rates']],
   ['Finance & payments', ['/admin/payments', '/admin/payouts', '/admin/payouts/run', '/admin/payments/refunds', '/admin/payments/recoveries', '/admin/accounting']],
   ['Fees, programs & promotions', ['/admin/fees', '/admin/offers', '/admin/referrals', '/admin/promo-codes', '/admin/fee-waivers', '/admin/loyalty', '/admin/commission', '/admin/programs', '/admin/gift-cards']],
-  ['Team & business policies', ['/security', '/admin/team', '/admin/runtime-controls', '/admin/business-settings', '/admin/legal-policies', '/admin/legal-policies/active', '/admin/not-in-use']],
+  ['Team & business policies', ['/security', '/admin/control-centre', '/admin/proof-maintenance', '/admin/upgrade-fees', '/admin/team', '/admin/runtime-controls', '/admin/business-settings', '/admin/legal-policies', '/admin/legal-policies/active', '/admin/not-in-use']],
   ['System health & records', ['/admin/system-health', '/admin/system-health/incidents', '/admin/backup-transfer', '/admin/forms', '/admin/business-emails', '/admin/order-emails', '/admin/activity', '/admin/governance', '/admin/staff-form-history', '/admin/form-submissions']],
 ];
 const areaForRoute = new Map(areaRoutes.flatMap(([area, routes]) => routes.map(route => [route, area] as const)));
@@ -174,6 +174,20 @@ const destinations: readonly {
     permission: 'commercial_policy.manage',
   },
   {
+    href: '/admin/upgrade-fees',
+    label: 'Registered seller fees',
+    icon: 'settings',
+    permission: 'business_settings.manage',
+    role: 'super_admin',
+  },
+  {
+    href: '/admin/control-centre',
+    label: 'Control Centre',
+    icon: 'settings',
+    permission: 'business_settings.manage',
+    role: 'super_admin',
+  },
+  {
     href: '/admin/business-settings',
     label: 'Business Settings',
     icon: 'settings',
@@ -197,6 +211,10 @@ const destinations: readonly {
     icon: 'orders',
     permission: 'order.manage',
   },
+  { href: '/admin/orders/inventory', label: 'Warehouse stock', icon: 'shipping', permission: 'order.manage', role: 'super_admin' },
+  { href: '/admin/orders/combined-shipping', label: 'Send parcels together', icon: 'shipping', permission: 'order.manage', role: 'super_admin' },
+  { href: '/admin/proof-maintenance', label: 'Protect older documents', icon: 'settings', permission: 'business_settings.manage', role: 'super_admin' },
+  { href: '/admin/orders/custody', label: 'Parcel storage', icon: 'shipping', permission: 'order.manage', role: 'super_admin' },
   { href: '/admin/orders/dispatch', label: 'Dispatch', icon: 'shipping', permission: 'order.manage' },
   { href: '/admin/orders/delivery-partners', label: 'Delivery partners', icon: 'shipping', permission: 'order.manage', role: 'super_admin' },
   {
@@ -231,6 +249,13 @@ const destinations: readonly {
     label: 'Homepage products',
     icon: 'homepage',
     permission: 'job.catalog',
+  },
+  {
+    href: '/admin/products/brands',
+    label: 'Brand names',
+    icon: 'catalog',
+    permission: 'business_settings.manage',
+    role: 'super_admin',
   },
   {
     href: '/admin/catalog',
@@ -385,6 +410,14 @@ const taskGuides: Readonly<
     ],
   ],
   '/admin/customers': ['Find a customer and check their orders.', ['Search by name, phone, email or order number.', 'Choose a name to see recent orders.', 'Check the courier’s notes before asking a Super Admin to turn on confirmation calls.']],
+  '/admin/orders/inventory': ['Record where a shop keeps its items.', ['Check the shop, item and quantity before a move.', 'Record each change and keep the receipt.']],
+  '/admin/orders/combined-shipping': ['Send sealed parcels from the same site together.', ['Check the paid order, parcel numbers, weight and quote.', 'Get approval before recording a shared pickup.']],
+  '/admin/proof-maintenance': ['Protect private seller documents.', ['Check that recovery works before preparing a copy.', 'Have a different Super Admin check the copy.']],
+  '/admin/orders/custody': ['Find and release stored parcels.', [
+    'Choose the site and bin that hold the parcel.',
+    'Check the parcel number when you put it away or move it.',
+    'Release it before pickup. The courier still needs to confirm collection.',
+  ]],
   '/admin/orders/dispatch': ['Book courier pickup for parcels that are ready.', ['Check the seller pickup address.', 'Record the courier, pickup window and reference.', 'Record handoff when the courier collects the parcel.']],
   '/admin/shipping': [
     'Review courier bookings, delivery progress and shipping claims.',
@@ -471,6 +504,14 @@ const taskGuides: Readonly<
       'Explain your decision. Publishing makes the text and photos public.',
     ],
   ],
+  '/admin/products/brands': [
+    'Check brand names and group different spellings.',
+    [
+      'Look for names that belong to the same brand.',
+      'Check the items and the name shoppers will see.',
+      'Explain why the names belong together before you confirm.',
+    ],
+  ],
   '/admin/catalog': [
     'Manage product categories and shopping occasions.',
     [
@@ -515,6 +556,14 @@ const taskGuides: Readonly<
       'Prepare the eligible balance and review its approval state.',
       'Process payment separately, then record the actual result.',
     ],
+  ],
+  '/admin/upgrade-fees': [
+    'Set the cost for becoming a registered seller.',
+    ['Review fees and waivers.', 'Preview the cost a maker will see.', 'Confirm the change. Check the workspace before taking payment.'],
+  ],
+  '/admin/control-centre': [
+    'Find a feature, check who can use it and schedule changes.',
+    ['Choose a feature or search for it.', 'Preview what will change for existing orders and shops.', 'Confirm your change and check its history.'],
   ],
   '/admin/business-settings': [
     'Find and update the company account, commission, payout schedule and business policies.',
@@ -655,6 +704,9 @@ const taskOrder: readonly string[] = [
   '/admin',
   '/admin/accounting',
   '/admin/orders',
+  '/admin/orders/custody',
+  '/admin/orders/inventory',
+  '/admin/orders/combined-shipping',
   '/admin/orders/dispatch',
   '/admin/shipping',
   '/admin/orders/delivery-partners',
@@ -677,6 +729,7 @@ const taskOrder: readonly string[] = [
   '/admin/products/intakes',
   '/admin/products/publications',
   '/admin/reviews',
+  '/admin/products/brands',
   '/admin/catalog',
   '/admin/homepage',
   '/admin/fees',
@@ -691,6 +744,9 @@ const taskOrder: readonly string[] = [
   '/admin/loyalty',
   '/admin/gift-cards',
   '/admin/team',
+  '/admin/control-centre',
+  '/admin/proof-maintenance',
+  '/admin/upgrade-fees',
   '/admin/runtime-controls',
   '/admin/system-health',
   '/admin/system-health/incidents',

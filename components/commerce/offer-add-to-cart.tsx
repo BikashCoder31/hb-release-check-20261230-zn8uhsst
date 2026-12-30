@@ -15,6 +15,8 @@ type OfferAddProps = {
   available: number;
   pricePaisa?: number | null;
   purchasable?: boolean;
+  ordersOpen?: boolean;
+  quantityLimit?: number;
   productPage?: boolean;
 };
 
@@ -22,7 +24,7 @@ export function OfferAddToCart(props: OfferAddProps) {
   return <ScopedOfferAddToCart key={props.productId} {...props} />;
 }
 
-function ScopedOfferAddToCart({ productId, available, pricePaisa, purchasable, productPage = false }: OfferAddProps) {
+function ScopedOfferAddToCart({ quantityLimit = 10, ordersOpen, productId, available, pricePaisa, purchasable, productPage = false }: OfferAddProps) {
   const context = useProductOfferSelection();
   const set = context?.set;
   const selected = context?.selected;
@@ -94,7 +96,7 @@ function ScopedOfferAddToCart({ productId, available, pricePaisa, purchasable, p
 
   if (!pending && !set) {
     if (context?.missing || context && !context.hydrated) return null;
-    if (purchasable) return <AddToCart productId={productId} available={available} selection={context ?? undefined} pricePaisa={pricePaisa} productPage={productPage} />;
+    if (purchasable) return <AddToCart quantityLimit={quantityLimit} ordersOpen={ordersOpen} productId={productId} available={available} selection={context ?? undefined} pricePaisa={pricePaisa} productPage={productPage} />;
     return productPage ? null : <p className="mt-5 rounded-xl border bg-muted p-4 text-sm">This product is currently unavailable to order.</p>;
   }
   if (!pending && !set?.orderable) return <div className="mt-4 space-y-2">
@@ -103,7 +105,7 @@ function ScopedOfferAddToCart({ productId, available, pricePaisa, purchasable, p
     {message}
   </div>;
 
-  const maximum = Math.min(10, selected?.available ?? available);
+  const maximum = Math.min(quantityLimit, selected?.available ?? available);
   const needsChoice = productPage && raw !== undefined && context?.hydrated && context.nextAxis;
   const guidance = needsChoice ? 'Choose ' + needsChoice.label.toLowerCase() + ' first. Tap either button to find it.' : null;
   const blocked = raw === undefined || !context?.hydrated ? 'Checking your choice…'
@@ -119,6 +121,7 @@ function ScopedOfferAddToCart({ productId, available, pricePaisa, purchasable, p
         onChange={event => setQuantity(Number(event.target.value))} disabled={!selected?.orderable || sending || Boolean(pending)}
         className="ml-3 w-20 rounded-lg border bg-background px-3 py-2" />
     </label>}
+    {quantityLimit < 10 && (selected?.available ?? available) > quantityLimit ? <p className="text-sm">You can order up to {quantityLimit} of this choice.</p> : null}
     {pending ? <div data-product-mobile-add={productPage ? '' : undefined} className="grid gap-2">
       <div data-product-action-summary className="col-span-full text-sm">
         <p>{pending.buyNow ? 'Buy now' : 'Add to cart'} · {pending.input.quantity} × {pending.label}</p>
@@ -128,7 +131,7 @@ function ScopedOfferAddToCart({ productId, available, pricePaisa, purchasable, p
         disabled={sending} onClick={() => void submit(pending.buyNow)}>
         {sending ? 'Confirming…' : pending.buyNow ? 'Retry Buy now' : 'Retry exact cart action'}
       </Button>
-    </div> : <ProductActions productPage={productPage} quantity={quantity} label={label} pricePaisa={selected?.pricePaisa}
+    </div> : <ProductActions ordersOpen={ordersOpen} productPage={productPage} quantity={quantity} label={label} pricePaisa={selected?.pricePaisa}
       blocked={needsChoice ? null : blocked} guidance={guidance} notice={message} pending={null}
       onAction={action => {
         if (needsChoice) context.focusNext();

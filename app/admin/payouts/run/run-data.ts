@@ -1,4 +1,5 @@
 import type { StaffUser } from '@/lib/auth/staff';
+import { pendingDecisionBlock } from '@/lib/admin/pending-decision';
 import { getEffectiveBusinessSetting } from '@/lib/db/repositories/business-settings';
 import { PayoutConflictError, preparePayoutOperationStatements, standardLedgerEligibility } from '@/lib/db/repositories/payouts';
 import { FormRuntimeError } from '@/lib/forms/runtime';
@@ -32,6 +33,7 @@ export type PayoutRunData = {
 
 type RunSource = {
   id: string;
+  preparedBy: string;
   reference: string;
   seller: string;
   sellerId: string;
@@ -54,7 +56,7 @@ type RunSource = {
 
 function runSourceSql(exactPayout: boolean) {
   return `SELECT p.id, p.payout_number AS reference, s.trading_name AS seller, s.id AS sellerId,
-      p.status, p.amount_paisa AS amountPaisa, p.updated_at AS updatedAt,
+      p.status, p.prepared_by AS preparedBy, p.amount_paisa AS amountPaisa, p.updated_at AS updatedAt,
       COALESCE(p.destination_reference=s.payout_account_reference, 0) AS destinationMatches,
       CASE WHEN substr(p.destination_reference,1,12)='BENEFICIARY:' THEN substr(p.destination_reference,13) END AS beneficiaryVersionId,
       revisions.identity_revision AS identityRevision, revisions.bank_revision AS bankRevision,
@@ -78,7 +80,7 @@ function runSourceSql(exactPayout: boolean) {
     LEFT JOIN order_items i ON i.id=e.order_item_id
     LEFT JOIN orders o ON o.id=i.order_id
     WHERE p.status IN ('prepared','scheduled') AND ${payoutSellerActorSql('s.user_id', '?')} ${exactPayout ? 'AND p.id=?' : ''}
-    GROUP BY p.id, p.payout_number, s.trading_name, s.id, p.status, p.amount_paisa, p.created_at, p.updated_at,
+    GROUP BY p.id, p.payout_number, s.trading_name, s.id, p.status, p.prepared_by, p.amount_paisa, p.created_at, p.updated_at,
       p.destination_reference, s.payout_account_reference, revisions.identity_revision, revisions.bank_revision`;
 }
 
@@ -106,6 +108,8 @@ export async function readPayoutRunRows(db: D1Database, actorId: string, now: nu
   const sources = (await db.prepare(runSourceSql(exactPayoutId !== undefined) + ' ORDER BY p.created_at, p.id')
     .bind(actorId, actorId, ...(exactPayoutId !== undefined ? [exactPayoutId] : [])).all<RunSource>()).results;
   const bankBySeller = new Map<string, ReturnType<typeof sellerPayoutRequestReadiness>>();
+  const ownDecisionBlock = sources.some(source => source.preparedBy === actorId)
+    ? pendingDecisionBlock(db, actorId, actorId) : null;
   async function readBank(sellerId: string) {
     let bank = bankBySeller.get(sellerId);
     if (!bank) {
@@ -115,7 +119,7 @@ export async function readPayoutRunRows(db: D1Database, actorId: string, now: nu
     return bank;
   }
   return Promise.all(sources.map(async (source): Promise<PayoutRunRow> => {
-    const blocker = sourceBlocker(source, now);
+    const blocker = (source.preparedBy === actorId ? ownDecisionBlock : null) ?? sourceBlocker(source, now);
     const common = {
       id: source.id, reference: source.reference, seller: source.seller,
       amountPaisa: source.amountPaisa, orderCount: source.orderCount,

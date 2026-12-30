@@ -90,6 +90,7 @@ export default async function ProductReviewQueuePage({
       >
         {[
           { href: url(false), label: 'Review products', current: !published },
+          ...(staff.role==='super_admin'?[{href:'/admin/products/brands',label:'Brand names',current:false}]:[]),
           ...(canPublish
             ? [
                 {

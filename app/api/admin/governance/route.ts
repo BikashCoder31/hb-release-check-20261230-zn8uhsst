@@ -7,6 +7,7 @@ import {
   performGovernanceAction,
 } from '@/lib/db/repositories/operations';
 import { isTrustedMutationRequest } from '@/lib/http/request-security';
+import { ACTOR_INTENT_HEADER, hasActorIntentMismatch } from '@/lib/http/actor-intent';
 import { BodyTooLargeError } from '@/lib/http/bounded-body';
 import { isValidatedFormVersionStale, validateSellerFormSubmission } from '@/lib/forms/submission';
 import { FormRuntimeError } from '@/lib/forms/runtime';
@@ -53,7 +54,14 @@ export async function POST(request: Request) {
     if (['action', 'requestId', 'formVersion', 'customAnswers'].some((key) => Object.hasOwn(body.data!, key)))
       return Response.json({ error: 'Protected governance fields must be submitted separately.' }, { status: 400 });
     const incidentAction=body.action==='incident.create'||body.action==='incident.update';
-    const staff=await requireStaffApi(incidentAction?'system.incidents.manage':'catalog.manage');
+    const decision = body.action === 'promotion.approve' || body.action === 'promotion.reject';
+    const intendedActorId = request.headers.get(ACTOR_INTENT_HEADER);
+    if (decision && !intendedActorId)
+      return Response.json({ error: 'Open the promotion again before you decide.' }, { status: 403 });
+    const staff=await requireStaffApi(incidentAction?'system.incidents.manage':'catalog.manage',
+      intendedActorId ? { intendedActorId } : undefined);
+    if (hasActorIntentMismatch(request, staff.id))
+      return Response.json({ error: 'The signed-in account changed. Open the page again.' }, { status: 403 });
     if(incidentAction)return Response.json({error:'Use the System health incident workspace. Legacy history is retained and cannot be resolved through this older form.',href:'/admin/system-health/incidents'+(typeof body.data.id==='string'?'?legacy='+encodeURIComponent(body.data.id):'')},{status:409,headers:{'Cache-Control':'no-store'}});
     const db = requireDatabase(env as unknown as { DB?: D1Database });
     const formId = formForAction[body.action as keyof typeof formForAction];

@@ -1,3 +1,4 @@
+import {readStaffShortcut} from '@/lib/auth/staff-workspace-link';
 import styles from './site-header.module.css';
 import Image from 'next/image';
 import { env } from 'cloudflare:workers';
@@ -32,8 +33,10 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
   const [identity, searchPresentation] = await Promise.all([
     getAuthenticatedUser(), loadQueryPresentationConfig(db, 'catalog.header-search'),
   ]);
-  const workspace = !identity ? null : sellerLink === undefined
-    ? await readSellerWorkspaceLink(db, identity.userId) : sellerLink;
+  const [workspace, staffLabel] = await Promise.all([
+    !identity ? null : sellerLink === undefined ? readSellerWorkspaceLink(db, identity.userId) : sellerLink,
+    readStaffShortcut(db, identity?.userId),
+  ]);
   const savedHref = identity ? '/account/wishlist' : signInPath('/account/wishlist');
   const accountHref = identity ? '/account' : signInPath('/account');
   return (
@@ -42,6 +45,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
         <div className="shell flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-xs sm:text-sm">
           <p>{companySlogan}</p>
           <p className="flex items-center gap-2 text-white/80">
+            {staffLabel && <Link href="/admin" prefetch={false} className="mr-3 font-semibold text-white underline underline-offset-4">{staffLabel}</Link>}
             <MapPin className="size-3.5" />
             Nepal <span aria-hidden="true">·</span> NPR{' '}
             <span className="hidden sm:inline">· Cash on delivery</span>
@@ -51,7 +55,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
       <header id="storefront-header" className={`sticky top-0 z-40 ${styles.header}`}>
         <div className={`site-header-main shell flex min-h-20 items-center justify-between gap-2 py-3 sm:gap-5 ${styles.main}`}>
           <div className="site-header-brand-group flex min-w-0 items-center gap-1 sm:gap-2">
-            <MobileNavigation sellerLink={workspace} />
+            <MobileNavigation sellerLink={workspace} staffLabel={staffLabel} />
             <Link
               href="/"
               aria-label="Hastabazaar home"

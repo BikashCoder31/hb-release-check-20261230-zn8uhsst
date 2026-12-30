@@ -25,6 +25,9 @@ type SecurityStatus = {
     | 'recovery';
   mfaRequired?: boolean;
   canDisable?: boolean;
+  setupBlocked?: string | null;
+  verifyEmail?: boolean;
+  history?: { action: string; changedAt: number }[];
   needsPassword: boolean;
   passwordVerified?: boolean;
   passwordCheckExpiresInMs?: number;
@@ -130,6 +133,11 @@ function readStatus(value: Record<string, unknown>): SecurityStatus {
     !session ||
     !Number.isFinite(session.absoluteHours) ||
     !Number.isFinite(session.idleMinutes) ||
+    (value.setupBlocked != null && typeof value.setupBlocked !== 'string') ||
+    (value.history !== undefined && (!Array.isArray(value.history) || value.history.some(
+      entry => !entry || !Number.isSafeInteger(entry.changedAt) ||
+        !['security.mfa.enabled', 'security.mfa.disabled', 'security.mfa.replaced'].includes(entry.action),
+    ))) ||
     typeof value.needsPassword !== 'boolean' ||
     typeof value.canManage !== 'boolean' ||
     typeof value.localSimulation !== 'boolean' ||
@@ -212,7 +220,7 @@ function safeReturnTo(value?: string, fallback = '/admin') {
 
 export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
   const actorId=useRef<string|undefined>(undefined),alive=useRef(true),generation=useRef(0),retired=useRef(false);
-  const staffPasswordStep = useRef<string | null>(null);
+  const passwordStep = useRef<string | null>(null);
   const[accessDenied,setAccessDenied]=useState(false);
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -234,7 +242,10 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
   const [disableRecovery, setDisableRecovery] = useState(false);
   const [disableAcknowledged, setDisableAcknowledged] = useState(false);
   const seller = status?.user.role === 'seller';
-  const destination = safeReturnTo(returnTo, seller ? '/seller' : '/admin');
+  const customer = status?.user.role === 'customer';
+  const staff = status?.user.role === 'admin' || status?.user.role === 'super_admin';
+  const destination = safeReturnTo(returnTo, seller ? '/seller' : staff ? '/admin' : '/account');
+  const [signedOut, setSignedOut] = useState(false);
 
   function clearSecrets() {
     setPassword('');
@@ -263,9 +274,9 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
     catch(error) {
       if (alive.current && !retired.current && token === generation.current &&
         error && typeof error === 'object' && 'status' in error) {
-        if (error.status === 401 && (staffPasswordStep.current || (status && !seller) ||
+        if (error.status === 401 && (passwordStep.current || staff ||
           ('code' in error && error.code === 'SESSION_EXPIRED'))) {
-          signInAfterExpiry(staffPasswordStep.current ?? destination);
+          signInAfterExpiry(passwordStep.current ?? destination);
         } else if (actorId.current !== undefined && (error.status === 401 || error.status === 403)) {
           retire();
         }
@@ -275,13 +286,15 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
   }
 
   function applyStatus(next: SecurityStatus) {
-    if ((next.user.role === 'admin' || next.user.role === 'super_admin') && next.status === 'verify') {
-      if (next.passwordVerified === true) staffPasswordStep.current = safeReturnTo(returnTo);
-      else if (staffPasswordStep.current) {
-        signInAfterExpiry(staffPasswordStep.current);
+    if (next.setupBlocked) clearSecrets();
+    if (next.status === 'verify') {
+      const fallback = next.user.role === 'seller' ? '/seller' : next.user.role === 'customer' ? '/account' : '/admin';
+      if (next.passwordVerified === true) passwordStep.current = safeReturnTo(returnTo, fallback);
+      else if (passwordStep.current) {
+        signInAfterExpiry(passwordStep.current);
         return;
       }
-    } else staffPasswordStep.current = null;
+    } else passwordStep.current = null;
     setStatus(next);
   }
 
@@ -319,7 +332,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
     };
   }, []);
   useEffect(() => {
-    if (!staffPasswordStep.current || !status?.passwordCheckExpiresInMs) return;
+    if (!passwordStep.current || !status?.passwordCheckExpiresInMs) return;
     const timeout = window.setTimeout(() => checkStatus(), status.passwordCheckExpiresInMs);
     return () => window.clearTimeout(timeout);
   }, [status]);
@@ -339,13 +352,21 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
         'code' in error &&
         error.code === 'PASSWORD_REQUIRED'
       ) {
-        if (staffPasswordStep.current) {
-          signInAfterExpiry(staffPasswordStep.current);
+        if (passwordStep.current) {
+          signInAfterExpiry(passwordStep.current);
           return;
         }
         setStatus((current) =>
           current ? { ...current, passwordVerified: false } : current,
         );
+        return;
+      }
+      if (error instanceof Error && 'code' in error &&
+        (error.code === 'SETUP_BLOCKED' || error.code === 'VERIFY_EMAIL')) {
+        clearSecrets();
+        setStatus(current => current ? {
+          ...current, setupBlocked: error.message, verifyEmail: error.code === 'VERIFY_EMAIL',
+        } : current);
         return;
       }
       setError(
@@ -363,20 +384,27 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
   }
 
 
-  const privileged =
-    status && ['admin', 'super_admin', 'seller'].includes(status.user.role);
+  const eligible =
+    status && ['admin', 'super_admin', 'seller', 'customer'].includes(status.user.role);
   const freshSession =
     status?.status === 'active' && status.sessionVerified === true;
   const currentFactorLabel =
     (recoveryMode ? 'Recovery code' : 'Authenticator code') +
     (freshSession ? ' (optional)' : '');
+  if (signedOut) return (
+    <section className={card}>
+      <h1 className="section-title">Two-step sign-in is off</h1>
+      <p className="my-4">We signed you out on all devices. We could not send the email alert.</p>
+      <Link className={button + ' inline-flex'} href="/login">Sign in again</Link>
+    </section>
+  );
   if(accessDenied)return <section className={card} role="alert"><h1 className="section-title">Account security</h1><p className="mt-3">Your account or its security access changed. Private security details have been cleared. Reload security for the current account before continuing.</p><button type="button" className={secondary+' mt-4'} onClick={()=>window.location.reload()}>Reload security for current account</button></section>;
   return (
     <div className="grid min-w-0 gap-6">
       <header>
         <p className="eyebrow">Account security</p>
         <h1 className="section-title">
-          {seller ? 'Protect your seller account' : 'Protect your Admin access'}
+          {seller ? 'Protect your seller account' : staff ? 'Protect your Admin access' : 'Protect your account'}
         </h1>
         <p className="mt-3 max-w-3xl text-sm leading-7 text-muted-foreground">
           Use your password and an authenticator app. Keep recovery codes
@@ -390,7 +418,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           className="rounded-xl border border-destructive p-4 text-sm leading-6"
         >
           {error}
-          {!seller && status?.status === 'verify' && status.passwordVerified === true ? null : (
+          {status?.status === 'verify' && status.passwordVerified === true ? null : (
             <p className="mt-2">
               <Link
                 href={`/login?return_to=${encodeURIComponent(returnTo ? destination : '/security')}`}
@@ -413,7 +441,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
       {status ? (
         <section className={card} aria-label="Current security status">
           <h2 className="text-xl font-semibold">
-            {privileged
+            {eligible
               ? status.status === 'active'
                 ? 'Two-step verification active'
                 : status.status === 'verify'
@@ -430,15 +458,13 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           <p className="mt-2 break-words text-sm">
             {status.user.displayName} · {status.user.email}
           </p>
-          {privileged ? (
+          {eligible ? (
             <>
               <p className="mt-3 text-sm leading-6">
-                After two-step verification (MFA), you sign out after {status.session.absoluteHours}{' '}
+                With two-step sign-in, we sign you out after {status.session.absoluteHours}{' '}
                 hours or {status.session.idleMinutes} minutes without activity.
-                Signing in again requires{' '}
-                {status.mfaRequired === false
-                  ? 'your password.'
-                  : 'your password and authenticator or a single-use recovery code.'}
+                {status.mfaRequired === false ? null :
+                  ' To sign in again, use your password and an app code or a recovery code.'}
               </p>
               {status.user.role === 'super_admin' && status.canManage && (
                 <Link href="/admin/runtime-controls#logout" prefetch={false}
@@ -446,7 +472,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
                   Change my automatic logout time
                 </Link>
               )}
-              {status.status !== 'active' && status.status !== 'verify' ? (
+              {!status.setupBlocked && status.status !== 'active' && status.status !== 'verify' ? (
                 <p className="mt-3 text-sm leading-6">
                   {status.status === 'disabled'
                     ? 'You turned off two-step verification after verifying account ownership. Enable it again below to protect future sign-ins.'
@@ -454,7 +480,9 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
                       ? 'Your approved recovery has cleared the old authenticator. Add a replacement and save your new recovery codes before returning to your account.'
                       : status.status === 'optional'
                         ? 'Two-step verification is optional. Enable it to add an authenticator code to your sign-in.'
-                        : 'Your existing access remains available while setup is pending. Protection becomes active after you confirm your authenticator and save the recovery codes.'}
+                        : status.mfaRequired
+                          ? 'Two-step sign-in is required for your Super Admin account. Confirm your app and save your recovery codes to finish setup.'
+                          : 'You can still sign in as usual while you set up your app. Two-step sign-in starts when you confirm your app and save your recovery codes.'}
                 </p>
               ) : null}
               {status.status === 'active' ? (
@@ -465,7 +493,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
             </>
           ) : (
             <p className="mt-3 text-sm leading-6">
-              This security setup is available for existing seller and staff
+              This security setup is available for shopping, seller and staff
               accounts.
             </p>
           )}
@@ -479,7 +507,19 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
         </section>
       ) : null}
 
-      {privileged && seller && status.needsPassword ? (
+      {eligible && status.setupBlocked ? (
+        <section className={card}>
+          <h2 className="text-xl font-semibold">Set up two-step sign-in</h2>
+          <output className="mt-2 block text-sm leading-6">{status.setupBlocked}</output>
+          {customer && status.verifyEmail && (
+            <Link className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold underline" href="/account/profile#verify-contact">
+              Verify email
+            </Link>
+          )}
+        </section>
+      ) : null}
+
+      {eligible && !staff && !status.setupBlocked && status.needsPassword ? (
         <section className={card}>
           <h2 className="text-xl font-semibold">Set your account password</h2>
           <p className="mt-2 text-sm leading-6">
@@ -494,7 +534,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           </Link>
         </section>
       ) : null}
-      {privileged && !seller && status.needsPassword ? (
+      {eligible && staff && status.needsPassword ? (
         <section className={card}>
           <h2 className="text-xl font-semibold">Set your first password</h2>
           <p className="mt-2 text-sm leading-6">
@@ -615,7 +655,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
         </section>
       ) : null}
 
-      {privileged && !status.needsPassword &&
+      {eligible && !status.needsPassword &&
       status.status === 'verify' && status.passwordVerified !== true ? (
         <section className={card}>
           <h2 className="text-xl font-semibold">Confirm your password</h2>
@@ -632,17 +672,17 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
         </section>
       ) : null}
 
-      {privileged &&
+      {eligible &&
       !status.needsPassword &&
       ((status.status === 'verify' && status.passwordVerified === true) ||
-        (!seller &&
+        (staff &&
           (['optional', 'disabled'].includes(status.status) ||
             (status.status === 'setup' && status.mfaRequired === false)))) ? (
         <section className={card}>
           <h2 className="text-xl font-semibold">Complete your sign-in</h2>
           <form
             data-form-id={
-              seller ? 'system.seller-mfa-verify' : 'system.security-mfa-verify'
+              customer ? 'system.customer-mfa-verify' : seller ? 'system.seller-mfa-verify' : 'system.security-mfa-verify'
             }
             className="mt-5 grid max-w-xl gap-4"
             onSubmit={(event) =>
@@ -652,7 +692,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
                     ...(status.status === 'verify' ? { code, recovery: recoveryMode } : { password }),
                     returnTo: destination,
                   });
-                  staffPasswordStep.current = null;
+                  passwordStep.current = null;
                   generation.current++;
                   clearSecrets();
                   window.location.assign(destination);
@@ -737,9 +777,10 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
         </section>
       ) : null}
 
-      {privileged &&
+      {eligible &&
       !status.needsPassword &&
       status.canManage &&
+      !status.setupBlocked &&
       status.status !== 'verify' &&
       (status.status !== 'active' || replacing) &&
       !recovery ? (
@@ -794,7 +835,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           )}
           <form
             data-form-id={
-              seller ? 'system.seller-mfa-setup' : 'system.security-mfa-setup'
+              customer ? 'system.customer-mfa-setup' : seller ? 'system.seller-mfa-setup' : 'system.security-mfa-setup'
             }
             className="mt-5 grid max-w-xl gap-4"
             onSubmit={(event) =>
@@ -970,7 +1011,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           </ul>
           <form
             data-form-id={
-              seller
+              customer ? 'system.customer-mfa-activation' : seller
                 ? 'system.seller-mfa-activation'
                 : 'system.security-mfa-activation'
             }
@@ -981,17 +1022,18 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
                   throw new Error(
                     'Save your recovery codes and confirm before continuing.',
                   );
-                if (recovery.setupId)
-                  await securityRequest('confirm', {
+                const activation = recovery.setupId
+                  ? await securityRequest('confirm', {
                     setupId: recovery.setupId,
                     acknowledge: true,
                     password,
-                  });
+                  }) : null;
                 clearSecrets();
                 await refresh();
                 setNotice(
                   recovery.setupId
-                    ? 'Two-step verification is active. Your previous privileged sessions have been revoked.'
+                    ? 'Two-step verification is active. We signed you out on other devices.' +
+                      (activation?.notificationSent === false ? ' We could not send the email alert.' : '')
                     : 'New recovery codes saved. The previous set no longer works.',
                 );
               })
@@ -1024,7 +1066,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
         </section>
       ) : null}
 
-      {privileged &&
+      {eligible &&
       status.status === 'active' &&
       status.canManage &&
       !recovery &&
@@ -1041,7 +1083,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           </p>
           <form
             data-form-id={
-              seller
+              customer ? 'system.customer-recovery-codes' : seller
                 ? 'system.seller-recovery-codes'
                 : 'system.security-recovery-codes'
             }
@@ -1126,7 +1168,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           </form>
         </section>
       ) : null}
-      {privileged &&
+      {eligible &&
       status.status === 'active' &&
       status.canManage &&
       !recovery &&
@@ -1157,7 +1199,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           </button>
         </section>
       ) : null}
-      {privileged &&
+      {eligible &&
       status.status === 'active' &&
       status.canManage &&
       status.canDisable &&
@@ -1169,13 +1211,13 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           <p className="mt-2 text-sm leading-6">
             Verify your password and a fresh authenticator or unused recovery
             code. This signs out all your sessions and invalidates your recovery
-            codes. Future sign-ins will use your password until you enable two-step verification
-            again. {seller ? '' : 'Security-key exports still require two-step verification.'}
+            codes. You can sign in without an app code until you turn it on again.
+            {status.user.role === 'super_admin' ? ' Security-key exports still require two-step verification.' : ''}
           </p>
           <form
             aria-label="Disable two-step verification"
             data-form-id={
-              seller
+              customer ? 'system.customer-mfa-disable' : seller
                 ? 'system.seller-mfa-disable'
                 : 'system.security-mfa-disable'
             }
@@ -1183,14 +1225,19 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
             onSubmit={(event) =>
               submit(event, async () => {
                 try {
-                  await securityRequest('disable', {
+                  const result = await securityRequest('disable', {
                     password: disablePassword,
                     code: disableCode,
                     recovery: disableRecovery,
                     acknowledge: disableAcknowledged,
                   });
                   clearSecrets();
-                  window.location.assign('/login');
+                  if (result.notificationSent === false) {
+                    retired.current = true;
+                    generation.current++;
+                    setStatus(null);
+                    setSignedOut(true);
+                  } else window.location.assign('/login');
                 } finally {
                   setDisablePassword('');
                   setDisableCode('');
@@ -1244,8 +1291,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
                 }
                 disabled={busy}
               />
-              I understand future sign-ins will use only my password until I
-              enable two-step verification again.
+              I understand I can sign in without an app code. I will keep my password private.
             </label>
             <button
               type="submit"
@@ -1257,11 +1303,27 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           </form>
         </section>
       ) : null}
-      {privileged ? (
+      {eligible && status.history?.length ? (
+        <section className={card}>
+          <h2 className="text-xl font-semibold">Recent changes</h2>
+          <ul className="mt-3 divide-y text-sm">
+            {status.history.map(({ action, changedAt }, index) => (
+              <li key={index} className="flex flex-wrap justify-between gap-2 py-3">
+                <span>{action === 'security.mfa.disabled' ? 'Turned off two-step sign-in'
+                  : action === 'security.mfa.replaced' ? 'Changed the sign-in app' : 'Turned on two-step sign-in'}</span>
+                <span>{new Intl.DateTimeFormat('en-GB', {
+                  timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short',
+                }).format(changedAt)} Nepal time</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm">If you did not make a change, contact support right away.</p>
+        </section>
+      ) : null}
+      {eligible ? (
         <p className="text-sm leading-6 text-muted-foreground">
           Lost your authenticator and every recovery code? Contact Hastabazaar
-          support for Super Admin-reviewed recovery. Email sign-in alone cannot
-          remove two-step verification.
+          support for help. Email sign-in alone cannot remove two-step verification.
         </p>
       ) : null}
       <div className="flex flex-wrap gap-4 text-sm font-semibold">
@@ -1269,7 +1331,7 @@ export function SecurityWorkspace({ returnTo }: { returnTo?: string } = {}) {
           href={destination}
           className="min-h-11 py-2 text-primary underline underline-offset-4"
         >
-          {seller ? 'Return to seller dashboard' : 'Return to Admin'}
+          {seller ? 'Return to seller dashboard' : customer ? 'Return to my account' : 'Return to Admin'}
         </Link>
         <button
           className="min-h-11 py-2 text-primary underline underline-offset-4"

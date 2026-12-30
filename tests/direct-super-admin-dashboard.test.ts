@@ -27,9 +27,14 @@ void test('dashboard explains direct Super Admin decisions and pending Admin con
   assert.doesNotMatch(direct,/different authorized person|Independent approvals|Keep approvals independent|does not authorize you to approve/);
   assert.match(direct,/Your Super Admin decisions apply directly/);
   assert.match(direct,/Pending confirmations/);
+  assert.match(direct,/Approval Centre/);
+  fixture.sqlite.exec(`INSERT INTO marketplace_settings (\`key\`,value,updated_by,updated_at) VALUES ('control:approvalCentre','{"revision":"pause","rule":{"mode":"paused","checks":[],"shops":[]},"planned":null}','owner',1)`);
+  const paused=renderToStaticMarkup(await Dashboard());
+  assert.doesNotMatch(paused,/Approval Centre/);
+  assert.match(paused,/Pending confirmations/);
   globals.dashboardRole='admin';const pending=renderToStaticMarkup(await Dashboard());
   assert.match(pending,/Submit requests for Super Admin confirmation/);
-  assert.doesNotMatch(pending,/Your Super Admin decisions apply directly/);
+  assert.doesNotMatch(pending,/Your Super Admin decisions apply directly|Approval Centre/);
   globals.dashboardRole='super_admin';fixture.sqlite.exec("UPDATE users SET status='disabled' WHERE id='owner'");
   await assert.rejects(Dashboard(),/Current staff permission/);
  }finally{delete globals.dashboardRole;delete globals.dashboardDb;await fixture.dispose();}

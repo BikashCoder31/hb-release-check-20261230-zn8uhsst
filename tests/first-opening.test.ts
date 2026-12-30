@@ -407,3 +407,22 @@ for (const block of [
     },
   );
 }
+
+void test('turning off automatic opening invalidates the prior preview and preserves manual approval', async () => {
+  const f = await companyApprovalFixture();
+  try {
+    const { application, firstOpening } = await setup(f);
+    const { saveControl } = await import('../lib/control-centre/management');
+    await saveControl(f.db, 'reviewer', {
+      key: 'opening', revision: null, currentStart: null, starts: null,
+      reason: 'Use manual approval for now', rule: { mode: 'off', shops: [], checks: [] },
+    });
+    assert.equal(await firstOpeningPreview(f.db, 'reviewer', application.sellerId, Date.now()), null);
+    await assert.rejects(reviewSellerApplication(f.db, { ...application, firstOpening }), /Automatic opening is off/);
+    await reviewSellerApplication(f.db, application);
+    assert.equal((await f.review(application.sellerId)).enabled, false);
+    assert.deepEqual(counts(f), [0, 0]);
+  } finally {
+    f.dispose();
+  }
+});

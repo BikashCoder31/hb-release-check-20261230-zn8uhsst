@@ -1,3 +1,8 @@
+import {photosForPacking} from '../../orders/packing-photos';
+import {parcelScope} from '../../control-centre/parcel-scope';
+import {stepsForItems} from '../../control-centre/packing';
+import { packingForPickup, PackingChangeError } from '../../orders/packing-change';
+import { readControl, matchesPackingList } from '../../control-centre/access';
 import { sellerDistrict, sellerDistrictSql } from '../../seller/order-district';
 import { companySaleReady } from '../../orders/company-parcel';
 import { companyOwnedItemSql } from '../../payments/company-owned';
@@ -23,8 +28,9 @@ import { staffMutationGuard } from './staff-mutation-guard';
 import type { NepalAddress } from '@/lib/shipping/provider';
 import type { OrderStatus } from '@/lib/marketplace/types';
 import { buildEarningsAccrualStatements } from '@/lib/db/repositories/payouts';
+import { savedShopFees } from '@/lib/checkout/delivery-receipt';
 import {
-  readDeliveryPricingSnapshot, savedShopFees, type ShopDeliveryFee,
+  readDeliveryPricingSnapshot, type ShopDeliveryFee,
   type DeliveryPricingSnapshot,
 } from '@/lib/checkout/delivery-rates';
 import { buildFormAnswerInsert } from './form-answers';
@@ -335,6 +341,7 @@ const sellerActions: Record<
 type PreparationInput = {
   orderId: string; sellerId: string; actorId: string; action: SellerFulfillmentAction;
   note: string; requestId: string; now: number; itemIds?:readonly string[]; originalProof?:AtomicActionProof;
+  checklist?: unknown;
   packedParcelWeightGrams?: unknown;
   automaticPickup?: boolean;
   pickupPolicyRevision?: string;
@@ -423,10 +430,38 @@ export async function transitionCompanyPreparation(database: D1Database, options
   }
 }
 
+// Stage the same validated seller transition for an all-or-nothing batch.
+// Never stage pickup here. Each order keeps its own command and audit trail.
+export async function stagePackingStart(database:D1Database,
+ options:Pick<PreparationInput,'orderId'|'sellerId'|'actorId'|'requestId'|'itemIds'|'now'>) {
+ const statements:D1PreparedStatement[]=[];
+ await transitionPreparation(database,{...options,action:'start_packing',note:'Seller started the selected orders together.'},undefined,statements);
+ if(!statements.length)throw new FulfillmentConflictError('Open the current order before starting work.');
+ return statements;
+}
+
+// This entry point can only attest to the start of preparation. Staff
+// must use the seller's current invitation. Pickup remains seller-only.
+export async function recordAssistedStart(database:D1Database,options:{
+ actor:{id:string;role:'staff'|'seller';authSubject:string};orderId:string;sellerId:string;revision:string;
+}){
+ const {actor,orderId,sellerId}=options;
+ const {packingHelp,PackingHelpConflict}=await import('../../orders/packing-help');
+ const decision=await packingHelp(database,actor,orderId,sellerId);
+ if(actor.role!=='staff'||!decision)throw new PackingHelpConflict('Check the seller’s permission.');
+ const step=decision.prepare('start',options.revision);
+ const statements:D1PreparedStatement[]=[];
+ await transitionPreparation(database,{orderId,sellerId,actorId:actor.id,action:'start_packing',requestId:step.id,now:step.now,
+   itemIds:step.itemIds,note:'Staff started preparation with the seller’s permission.'},
+   {guards:[step.record],action:'order.assisted.start_packing',catalogDigest:options.revision},statements);
+ await database.batch([...step.guards,...statements,...step.after]);
+}
+
 async function transitionPreparation(
   database: D1Database,
   options: PreparationInput,
   company?: { guards: readonly D1PreparedStatement[]; action: string; catalogDigest: string },
+  staged?:D1PreparedStatement[],
 ): Promise<void> {
   const definition=sellerActions[options.action];if(!definition||!/^[a-zA-Z0-9:_-]{1,150}$/.test(options.requestId)||options.note.length>500||options.itemIds&&(!options.itemIds.length||options.itemIds.length>100||new Set(options.itemIds).size!==options.itemIds.length||options.itemIds.some(id=>typeof id!=='string'||id.length>160)))throw new FulfillmentConflictError('Review the exact items and request reference.');
   const authoritySql=`EXISTS(SELECT 1 FROM seller_profiles s JOIN users u ON u.id=s.user_id WHERE s.id=? AND u.id=? AND u.status='active'
@@ -434,9 +469,16 @@ async function transitionPreparation(
   if(!company&&!await database.prepare('SELECT 1 WHERE '+authoritySql).bind(options.sellerId,options.actorId,options.orderId).first())throw new FulfillmentConflictError('Only the active owner of this seller portion can prepare these items.');
   const receiptContext={actorId:options.actorId,requestId:options.requestId,expectedRevision:null,now:options.now};
   const receiptSource={action:'order.preparation.command',subjectType:'order',subjectId:options.orderId};
-  const receiptPayload={sellerId:options.sellerId,action:options.action,note:options.note.trim(),itemIds:options.itemIds?[...options.itemIds].sort():null,
+  const receiptPayload={sellerId:options.sellerId,...(options.checklist!==undefined?{checklist:options.checklist}:{}),action:options.action,note:options.note.trim(),itemIds:options.itemIds?[...options.itemIds].sort():null,
     ...(options.packedParcelWeightGrams!==undefined?{packedParcelWeightGrams:options.packedParcelWeightGrams}:{})};
   const receipt=company?null:await commandReceipt(database,receiptContext,receiptSource,receiptPayload);if(receipt?.replayed){if(options.originalProof)throw new FulfillmentConflictError('Original authenticated action proof is unavailable; keep this attempt unconfirmed.');return;}
+  const packingRule = !company && options.action === 'ready_for_pickup'
+    ? await readControl(database,'packing',options.sellerId) : null;
+  const packing = packingRule ? await packingForPickup(database,options.orderId,options.sellerId,packingRule.checklist)
+    .catch(error => {
+      if (error instanceof PackingChangeError) throw new FulfillmentConflictError(error.message);
+      throw error;
+    }) : null;
   let packedParcelWeightGrams: number | null = null;
   if (options.action === 'ready_for_pickup' && await packedWeightSchemaAvailable(database)) {
     if (!isPackedWeightGrams(options.packedParcelWeightGrams)) throw new PackedParcelWeightError(packedWeightRange);
@@ -446,6 +488,13 @@ async function transitionPreparation(
   }
   const selected=options.itemIds?[...options.itemIds].sort():(await database.prepare("SELECT i.id FROM order_items i WHERE i.order_id=? AND i.seller_id=? AND i.fulfillment_status=? AND NOT EXISTS(SELECT 1 FROM order_fulfillment_holds h WHERE h.order_item_id=i.id AND h.ended_at IS NULL AND h.prevents_preparation=1) ORDER BY i.id").bind(options.orderId,options.sellerId,definition.from).all<{id:string}>()).results.map(i=>i.id);
   if(!selected.length)throw new FulfillmentConflictError('No selected items can take this action now. Review the current progress and holds.');const marks=selected.map(()=>'?').join(','),authorityGuard=crypto.randomUUID();
+  const scope=packingRule?.checklist ? await parcelScope(database,options.orderId,options.sellerId,packingRule.setting.rule) : null;
+  const photos=packingRule ? await photosForPacking(database,options.orderId,options.sellerId,options.actorId):null;
+  if(photos?.enabled && (selected.some(id=>!photos.items?.includes(id)) || photos.needs.some(item=>selected.includes(item.id)&&!item.saved)))
+    throw new FulfillmentConflictError('Check the selected items and save each required packing photo before pickup.');
+  const expectedList=stepsForItems(packing?.checklist,scope?.scope,selected);
+  if(!matchesPackingList(expectedList,options.checklist))
+    throw new FulfillmentConflictError('The packing steps changed or are incomplete. Refresh this order and check each step.');
   await assertFirstCodFulfillmentAllowed(
     database,
     options.orderId,
@@ -484,7 +533,9 @@ async function transitionPreparation(
     ) THEN 'ready_for_pickup'
     ELSE 'packing'
   END`;
-  let results:D1Result<unknown>[];try{results = await database.batch([
+  const before=[...(photos?.guards()??[])];
+  let results:D1Result<unknown>[];try{const statements=[
+    ...before,
     database
       .prepare(
         `UPDATE orders SET operation_request_id = ?, updated_at = ?
@@ -576,7 +627,7 @@ async function transitionPreparation(
         options.orderId,
         note,
         JSON.stringify({ itemStatus: transition.from }),
-        JSON.stringify({ itemStatus: transition.to, ...(company ? { sellerId: options.sellerId, catalogDigest: company.catalogDigest } : {}),
+        JSON.stringify({ itemStatus: transition.to, ...(expectedList ? { checklist:options.checklist, itemIds:selected } : {}), ...(company ? { sellerId: options.sellerId, catalogDigest: company.catalogDigest } : {}),
           ...(packedParcelWeightGrams === null ? {} : { packedParcelWeightGrams, sellerId: options.sellerId,
             ...(options.pickupPolicyRevision ? { pickupPolicyRevision: options.pickupPolicyRevision }
               : options.automaticPickup ? { automaticPickup: 1 } : {}) }) }),
@@ -599,15 +650,17 @@ async function transitionPreparation(
     database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(authorityGuard),
     ...(!company?[database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN ${authoritySql} AND NOT EXISTS(SELECT 1 FROM managed_commercial_snapshots WHERE order_item_id IN (${marks}) AND legal_seller_reference=?) THEN 1 ELSE 0 END`).bind(authorityGuard,options.sellerId,options.actorId,options.orderId,...selected,companyDetails.entityReference),database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(authorityGuard)]:[]),
     ...(receipt&&!receipt.replayed?[receipt.insert({ok:true})]:[]),
-    ...(company?.guards ?? []),...(options.originalProof?.statements??[]),
-  ]);}catch(error){
+    ...(scope?.guards() ?? []),...(packingRule?.guards() ?? []),...(packing?.guards() ?? []),...(company?.guards ?? []),...(options.originalProof?.statements??[]),...(photos?.after()??[]),
+  ];
+  if(staged){staged.push(...statements);return;}
+  results=await database.batch(statements);}catch(error){
     if(!company&&await database.prepare('SELECT 1 WHERE '+authoritySql).bind(options.sellerId,options.actorId,options.orderId).first()){
       const recovered=await commandReceipt(database,receiptContext,receiptSource,receiptPayload);if(recovered.replayed&&!options.originalProof)return;
     }
     throw error;
   }
 
-  if ((results[0].meta.changes ?? 0) !== 1) {
+  if ((results[before.length].meta.changes ?? 0) !== 1) {
     throw new FulfillmentConflictError(
       'This action is no longer available. Refresh the order.',
     );

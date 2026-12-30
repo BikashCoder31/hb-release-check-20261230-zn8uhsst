@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bookReadyNcmParcels } from '../lib/delivery/automatic-ncm';
-import { ncmDispatchState } from '../lib/delivery/ncm-booking';
+import {
+  bookWithNcm,
+  getNcmBookingDraft,
+  ncmDispatchState,
+} from '../lib/delivery/ncm-booking';
+import { saveControl } from '../lib/control-centre/management';
+import { readDispatchParcels } from '../app/admin/orders/dispatch/read-dispatch';
+import { bookingBatch } from '../lib/delivery/booking-choice';
+import { validateSellerFormSubmission } from '../lib/forms/submission';
 import { planSellerPickups } from '../lib/delivery/ncm-pickup';
 import { commerceOrderFixture } from './helpers/commerce-order-fixture';
 import {
@@ -26,6 +34,7 @@ for (const scenario of [
   'changed during booking',
   'branch only',
   'unavailable',
+  'bulk paused during booking',
 ] as const) {
   void test(
     'two seller checkout on one pickup branch · ' + scenario,
@@ -82,6 +91,15 @@ for (const scenario of [
           if (url.pathname === '/api/v1/order/create') {
             const body = JSON.parse(options.body);
             bookings.push(body);
+            if (scenario === 'bulk paused during booking')
+              await saveControl(db, 'owner', {
+                key: 'bulkBooking',
+                revision: null,
+                starts: null,
+                currentStart: null,
+                reason: 'Stop before another pickup.',
+                rule: { mode: 'paused', shops: [], checks: [] },
+              });
             if (scenario === 'changed during booking' && body.weight === 0.51)
               sqlite.exec(
                 "UPDATE seller_operational_addresses SET locality='New place',updated_at=3 WHERE seller_id='seller-a'",
@@ -153,6 +171,79 @@ for (const scenario of [
             request,
             index + 1,
           );
+      }
+      if (scenario === 'bulk paused during booking') {
+        const parcels = await readDispatchParcels(db);
+        assert.equal(parcels.length, 2);
+        const commands = await Promise.all(
+          parcels.map(async (selection) => {
+            const draft = await getNcmBookingDraft(
+              db,
+              runtime,
+              selection,
+              'ncm',
+              'KATHMANDU',
+            );
+            const requestId = crypto.randomUUID();
+            const form = await validateSellerFormSubmission(
+              db,
+              'staff.parcel-control',
+              1,
+              [],
+              requestId,
+            );
+            return {
+              selection,
+              partnerId: 'ncm',
+              destinationBranch: 'KATHMANDU',
+              reviewKey: draft.reviewKey!,
+              requestId,
+              form: {
+                requestId,
+                versionId: form.versionId,
+                answers: form.answers,
+              },
+              ...bookingBatch(parcels),
+            };
+          }),
+        );
+        const book = (index: number) =>
+          bookWithNcm(db, runtime, 'owner', commands[index]);
+        assert.equal(await book(0), '801');
+        assert.equal(await book(0), '801');
+        for (const change of [
+          { batch: undefined },
+          { batch: [...commands[0].batch!].reverse() },
+          { destinationBranch: 'ANOTHER' },
+          { reviewKey: '0'.repeat(64) },
+          { form: { ...commands[0].form, versionId: 'changed' } },
+        ]) {
+          await assert.rejects(
+            bookWithNcm(db, runtime, 'owner', { ...commands[0], ...change }),
+            /original booking/,
+          );
+        }
+        await assert.rejects(book(1), /one at a time/);
+        const proof = sqlite.prepare(
+          "SELECT next_json FROM audit_logs WHERE action='ncm.booking_requested'",
+        ).get()!.next_json;
+        assert.match(String(proof), /^\{"requestDigest":"[a-f0-9]{64}"\}$/);
+        // Simulate a booking made before the request digest was recorded.
+        sqlite.exec("UPDATE audit_logs SET next_json=NULL WHERE action='ncm.booking_requested'");
+        assert.equal(await book(0), '801');
+        assert.equal(bookings.length, 1);
+        assert.equal(tickets.length, 0);
+        const saved = await ncmDispatchState(
+          db,
+          Date.now(),
+          parcels.map((p) => p.jobId),
+        );
+        assert.equal(
+          saved.byJob.get(parcels[0].jobId!)?.pickup?.state,
+          'review',
+        );
+        assert.equal(saved.byJob.size, 1);
+        return;
       }
       const results = await Promise.all(
         scenario === 'parallel workers' ? [run(), run()] : [run()],

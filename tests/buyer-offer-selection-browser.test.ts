@@ -5,6 +5,8 @@ import tailwind from '@tailwindcss/postcss';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import postcss from 'postcss';
+import { showControl } from '../lib/control-centre/access';
+import { saveControl } from '../lib/control-centre/management';
 import { getPublishedProductBySlug } from '../lib/db/repositories/products';
 import { productOriginDisclosure } from '../lib/products/truthful-presentation';
 import { publishedOfferFixture } from './helpers/public-offer-fixture';
@@ -16,8 +18,9 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   const product = await getPublishedProductBySlug(fixture.db, fixture.slug);
   assert.ok(product?.offerSet);
   product.originDisclosure = productOriginDisclosure('NP', 'seller_declared');
+  product.sizeChartSrc='/api/product-media/sizechart_fixture';
   const set = product.offerSet;
-  set.details = { ...set.details, sizeGuide: 'Small: Holds 100 ml\nMedium: Holds 250 ml\nLarge: Holds 350 ml', unitContents: 'One handmade cup' };
+  set.details = { ...set.details, sizeGuide: 'Small: Holds 100 ml\nMedium: Holds 250 ml · Width 25.4 cm\nLarge: Holds 350 ml', unitContents: 'One handmade cup' };
   const medium = set.offers.find(row => row.id === 'medium')!;
   medium.packedWeightGrams = 625;
   const large = set.offers.find(row => row.id === 'large')!;
@@ -33,9 +36,10 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
         import {OfferAddToCart} from './components/commerce/offer-add-to-cart';
         import {DEFAULT_DELIVERY_RATES} from './lib/checkout/delivery-rates';
         const product = window.fixtureProduct;
+        const ordersOpen = window.fixtureOrdersOpen;
         createRoot(document.getElementById('root')).render(
-          <StorefrontProductDetail product={product} deliveryRates={DEFAULT_DELIVERY_RATES} courierRates purchaseActions={
-            <OfferAddToCart productId={product.id} available={product.inventoryQuantity} purchasable productPage />
+          <StorefrontProductDetail product={product} newOrdersPaused={!ordersOpen} deliveryRates={DEFAULT_DELIVERY_RATES} courierRates purchaseActions={
+            <OfferAddToCart productId={product.id} available={product.inventoryQuantity} ordersOpen={ordersOpen} purchasable productPage />
           }/>
         );` },
       bundle: true, write: false, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"production"' },
@@ -68,14 +72,14 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   async function visit(search: string) {
     await page.goto('https://buyer-choice.test/products/cup' + search);
     await page.addStyleTag({ content: styles.css + modules.outputFiles.map(file => file.text).join('') });
-    await page.addScriptTag({ content: 'window.fixtureProduct=' + JSON.stringify(product) + ';' + source.outputFiles[0].text });
+    const ordersOpen = await showControl(fixture.db, 'orders');
+    await page.addScriptTag({ content: 'window.fixtureOrdersOpen=' + ordersOpen + ';window.fixtureProduct=' + JSON.stringify(product) + ';' + source.outputFiles[0].text });
   }
 
   await visit('?colour=indigo');
   const description = page.getByRole('region', { name: 'Product description' });
   await description.getByText('Country of origin', { exact: true }).waitFor();
-  assert.equal(await description.locator('p').first().innerText(), 'Country of origin · Nepal');
-  assert.doesNotMatch(await description.innerText(), /seller declared/i);
+  assert.equal(await description.locator('p').first().innerText(), 'Country of origin · Nepal (seller declared)');
   assert.equal(await page.getByText('Country of origin', { exact: true }).count(), 1);
   const colour = page.getByRole('group', { name: 'Colour', exact: true });
   const size = page.getByRole('group', { name: 'Size', exact: true });
@@ -97,11 +101,24 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
 
   for (const width of [320, 390, 768, 1280, 1440]) {
     await page.setViewportSize({ width, height: 840 });
-    const shop = await page.locator('a[href^="/makers/"]').first().boundingBox();
-    const reviews = await page.locator('a[href="#reviews"]').boundingBox();
-    assert.ok(shop && reviews && (shop.y + shop.height <= reviews.y || shop.x + shop.width + 12 <= reviews.x),
-      'The shop and reviews links need a gap when they share a row');
+    // A resize during smooth scrolling can move both links between two
+    // Playwright calls. Check the visible links in a single layout pass.
+    const [shop, reviews] = await page.evaluate(() => [
+      document.querySelector('a[href^="/makers/"]')?.getBoundingClientRect().toJSON(),
+      document.querySelector('a[href="#reviews"]')?.getBoundingClientRect().toJSON(),
+    ]);
+    assert.ok(shop?.width && shop.height && reviews?.width && reviews.height);
+    assert.ok(shop.bottom <= reviews.y || shop.right + 12 <= reviews.x,
+      'The shop and reviews links need a gap when they share a row. ' + JSON.stringify({ width, shop, reviews }));
+    const chart = page.getByRole('region',{name:'Size guide'});
+    await chart.getByRole('img',{name:/Size chart for/}).waitFor();
+    assert.equal(await chart.locator('tr[aria-current=true] th').innerText().then(text=>text.startsWith('Medium')),true);
+    await chart.getByRole('button',{name:'inches'}).click();
+    assert.match(await chart.locator('tr[aria-current=true]').innerText(),/Width 10 in.*Holds 250 ml/);
+    await chart.getByRole('button',{name:'cm'}).click();
+    assert.match(await chart.locator('tr[aria-current=true]').innerText(),/Width 25.4 cm/);
     await colour.getByRole('button', { name: 'Brick Red' }).press('Enter');
+    assert.match(await chart.locator('tr[aria-current=true]').innerText(),/Large/);
     assert.equal(await size.getByRole('button', { name: 'Large' }).getAttribute('aria-pressed'), 'true');
     assert.equal(await size.getByRole('button', { name: /Small.*Sold out/ }).isDisabled(), true);
     assert.equal(await size.getByRole('button', { name: /Medium.*Not offered/ }).isDisabled(), true);
@@ -110,10 +127,18 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
     await page.getByText('Packed weight · 1 × 750 g = 0.75 kg').waitFor();
     assert.match(await price.innerText(), /1,000/);
     assert.match(await summary.innerText(), /Brick Red.*Large.*1.*1,000/);
-    const [left, right] = await Promise.all([add.boundingBox(), buy.boundingBox()]);
-    assert.ok(left && right && left.y === right.y && left.x + left.width <= right.x && right.x + right.width <= width);
+    // Focus scrolls the page after a keyboard choice. Read both controls
+    // and their bar in the same frame, even when the viewport is moving.
+    await Promise.all([add.waitFor(), buy.waitFor()]);
+    const [left, right, actions] = await page.evaluate(([cart, purchase]) => {
+      const bar = document.querySelector('[data-product-mobile-add]');
+      return [cart.getBoundingClientRect().toJSON(), purchase.getBoundingClientRect().toJSON(),
+        bar?.getBoundingClientRect().toJSON()] as const;
+    }, [await add.elementHandle(), await buy.elementHandle()] as const);
+    assert.ok(left.width > 0 && right.width > 0 && left.height > 0 && right.height > 0);
+    assert.ok(left.y === right.y && left.x >= 0 && left.x + left.width <= right.x && right.x + right.width <= width,
+      JSON.stringify({ width, left, right }));
     if (width < 768) {
-      const actions = await page.locator('[data-product-mobile-add]').boundingBox();
       assert.ok(actions && actions.y + actions.height === 840 - 64 && left.y + left.height < 840 - 64);
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -254,5 +279,19 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   await mixedPolicy.locator('summary').click();
   assert.ok(await mixedPolicy.getByText('T'.repeat(1500)).isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await saveControl(fixture.db, 'reviewer', {
+    key: 'orders', revision: null, currentStart: null, starts: null,
+    rule: { mode: 'paused', shops: [], checks: [] }, reason: 'Check paused ordering on a fictional product',
+  });
+  for (const width of [360, 1366]) {
+    await page.setViewportSize({ width, height: 840 });
+    await visit('?offer=medium');
+    await page.getByText('New orders paused', { exact: true }).first().waitFor({ state: 'attached' });
+    await add.click({ trial: true });
+    assert.ok(await buy.isDisabled());
+    assert.match(await summary.innerText(), /New orders are paused/);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Available to order|available for this option|Ready to dispatch/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
   assert.deepEqual(errors, []);
 });

@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import test from 'node:test';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
 import { stubFixtureLink } from './helpers/browser-fixture-link';
 
@@ -90,9 +90,11 @@ async function fixture() {
     INSERT INTO users VALUES ('admin','active','Admin','admin@example.test'),('customer','active','Asha Rai','customer@example.test'),('other','active','Other','other@example.test');
     CREATE TABLE user_roles(user_id TEXT NOT NULL,role TEXT NOT NULL);
     INSERT INTO user_roles VALUES ('admin','admin'),('customer','customer'),('other','customer');
+    CREATE TABLE marketplace_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,updated_at INTEGER NOT NULL);
+    CREATE TABLE operation_transaction_guards(id TEXT PRIMARY KEY,valid INTEGER NOT NULL CHECK(valid=1));
     CREATE TABLE staff_permission_profiles(user_id TEXT PRIMARY KEY,permissions_json TEXT NOT NULL);
     INSERT INTO staff_permission_profiles VALUES ('admin','["support.manage","product.review"]');
-    CREATE TABLE audit_logs(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,reason TEXT,previous_json TEXT,next_json TEXT,request_id TEXT,ip_hash TEXT,created_at INTEGER);
+    CREATE TABLE audit_logs(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,reason TEXT,previous_json TEXT,next_json TEXT,request_id TEXT,command_result_json TEXT,ip_hash TEXT,created_at INTEGER);
     CREATE TABLE addresses(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),label TEXT NOT NULL,recipient_name TEXT NOT NULL,phone TEXT NOT NULL,province TEXT NOT NULL,district TEXT NOT NULL,municipality TEXT NOT NULL,ward TEXT,locality TEXT NOT NULL,landmark TEXT,postal_code TEXT,is_default INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
     CREATE TABLE address_locations(address_id TEXT PRIMARY KEY REFERENCES addresses(id) ON DELETE CASCADE,latitude REAL NOT NULL,longitude REAL NOT NULL);
     CREATE TABLE data_rights_requests(id TEXT PRIMARY KEY,reference_number TEXT NOT NULL,customer_id TEXT NOT NULL REFERENCES users(id),request_type TEXT NOT NULL,detail TEXT NOT NULL,status TEXT NOT NULL,assigned_to TEXT,resolution TEXT,created_request_id TEXT NOT NULL UNIQUE,operation_request_id TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,completed_at INTEGER);
@@ -137,11 +139,18 @@ async function fixture() {
     ALTER TABLE shipping_jobs ADD COLUMN direction TEXT;
     ALTER TABLE shipping_jobs ADD COLUMN status TEXT;
     ALTER TABLE shipping_jobs ADD COLUMN tracking_code TEXT;
+    CREATE TABLE company_payment_accounts(id TEXT PRIMARY KEY,latest_version_id TEXT);
+    CREATE TABLE company_payment_account_versions(id TEXT PRIMARY KEY,account_id TEXT,status TEXT);
+    CREATE TABLE company_payment_instructions(order_id TEXT PRIMARY KEY,account_version_id TEXT);
     CREATE TABLE manual_payment_cutoffs(order_id TEXT,deadline_at INTEGER,cutoff_at INTEGER,closed_at INTEGER,paid_at INTEGER,released_at INTEGER);
     CREATE TABLE manual_payment_claims(order_id TEXT,current_state TEXT);
     CREATE TABLE manual_payment_balances(order_id TEXT,payable_paisa INTEGER,received_paisa INTEGER);
     CREATE TABLE manual_payment_exceptions(order_id TEXT,kind TEXT,state TEXT);
-    CREATE TABLE order_response_portions(id TEXT,order_id TEXT,seller_id TEXT);
+    CREATE TABLE order_response_portions(id TEXT,order_id TEXT,seller_id TEXT,operator_mode TEXT);
+    CREATE TABLE order_response_items(order_item_id TEXT,portion_id TEXT);
+    CREATE TABLE order_response_events(id TEXT,portion_id TEXT,order_id TEXT,kind TEXT,case_id TEXT,
+      source_key TEXT,case_revision INTEGER,case_state TEXT,created_at INTEGER);
+    CREATE TABLE order_fulfillment_holds(order_item_id TEXT,source_type TEXT,source_id TEXT,started_at INTEGER,ended_at INTEGER);
     CREATE TABLE order_response_cases(id TEXT,portion_id TEXT,kind TEXT,state TEXT,proposed_ready_at INTEGER,
       created_at INTEGER,revision INTEGER,public_message TEXT,scope_json TEXT);
     CREATE TABLE shipments(order_id TEXT,estimated_min_days INTEGER,estimated_max_days INTEGER,tracking_code TEXT);
@@ -824,14 +833,20 @@ void test('owner account pages render private address, privacy and review answer
     const { default: AddressesPage } = await import('../app/account/addresses/page');
     const { default: PrivacyPage } = await import('../app/account/privacy/page');
     const { default: OrdersPage } = await import('../app/account/orders/page');
+    // The orders page includes an async packing inbox. Wait for it before checking the full page.
+    async function renderAccountPage(page: React.ReactNode) {
+      const stream = await renderToReadableStream(page);
+      await stream.allReady;
+      return new Response(stream).text();
+    }
     for (const render of [AddressesPage, PrivacyPage, OrdersPage]) {
-      const html = renderToStaticMarkup(await render());
+      const html = await renderAccountPage(await render());
       assert.match(html, /Blue gate instruction/);
       assert.match(html, /Near the blue gate/);
     }
     globalThis.accountCatalogActor = { userId: 'other' };
     for (const render of [AddressesPage, PrivacyPage, OrdersPage]) {
-      const html = renderToStaticMarkup(await render());
+      const html = await renderAccountPage(await render());
       assert.doesNotMatch(html, /Blue gate instruction|Near the blue gate/);
     }
   } finally { sqlite.close(); }

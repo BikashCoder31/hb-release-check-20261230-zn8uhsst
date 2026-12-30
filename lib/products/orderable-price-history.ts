@@ -1,4 +1,6 @@
 import type {CommandContext} from '../workflows/contracts';
+import {readControl} from '../control-centre/access';
+import {readShopHolidays} from '../sellers/holiday-mode';
 import {sellerOrderReadinessGuards} from '../sellers/order-readiness-guards';
 import {publicProductEligibility} from './eligibility';
 import {offerMoney,physicalOfferIdentity,type OfferDraft} from './offer-contracts';
@@ -11,6 +13,22 @@ export interface OrderablePriceObservation {id:string;offerId:string;offerVersio
 /** Caller must retain and commit its current independent review read guards. */
 export async function orderablePriceObservations(db:D1Database,productId:string,sellerId:string){
  return (await db.prepare('SELECT id,offer_id AS offerId,offer_version_id AS offerVersionId,public_version_id AS publicVersionId,physical_json AS physicalIdentity,scope_json AS scope,selling_paisa AS sellingPaisa,currency,observed_at AS observedAt FROM product_orderable_price_observations WHERE product_id=? AND seller_id=? ORDER BY observed_at DESC,id DESC').bind(productId,sellerId).all<OrderablePriceObservation>()).results;
+}
+// An advertised amount is evidence of a former selling price only when
+// buyers could place an order. Keep existing observations during pauses.
+export async function priceObservationAccess(db: D1Database, sellerId: string, now: number) {
+  const [orders, holiday] = await Promise.all([
+    readControl(db, 'orders', sellerId, now),
+    readShopHolidays(db, [sellerId]),
+  ]);
+  return {
+    blocked: !orders.enabled
+      ? 'New orders are paused. Save a buyer price when orders reopen.'
+      : holiday.paused
+        ? 'This shop is taking a break. Save a buyer price when it reopens.'
+        : null,
+    guards: () => [...orders.guards(), ...holiday.guards()],
+  };
 }
 /** Explicit observation of current orderability, never a reconstructed continuous period. */
 export async function captureOrderablePriceObservation(db:D1Database,ctx:CommandContext,input:{productId:string;offerId:string;publicVersionId:string;caseId:string;versionId:string;expectedCaseRevision:string;reason:string}){
@@ -33,7 +51,10 @@ export async function captureOrderablePriceObservation(db:D1Database,ctx:Command
   const pricingApproved=Number(source.pricingApproved)===1;
   const price=pricingApproved?priceApprovedVariant(basePrice,Number(source.returnEligible)===1,mode).customerUnitPaisa:basePrice;
   const pricingGuard=pricingApproved?'AND p.return_eligible=?':'';
+  const access = await priceObservationAccess(db, source.sellerId, ctx.now);
+  if (access.blocked) throw new OfferError(access.blocked);
   const readiness=await sellerOrderReadinessGuards(db,source.sellerId,ctx.now);
+  readiness.push(...access.guards());
   const predicate=`EXISTS(SELECT 1 FROM products p JOIN product_offer_heads h ON h.product_id=p.id JOIN product_offer_current c ON c.product_id=p.id AND c.version_id=h.current_version_id JOIN product_publication_heads ph ON ph.product_id=p.id JOIN product_publication_decisions d ON d.id=ph.current_publication_id JOIN product_publication_candidates pc ON pc.id=ph.current_version_id AND pc.offer_version_id=c.version_id JOIN offer_stock s ON s.offer_id=c.offer_id WHERE p.id=? AND p.seller_id=? AND h.revision=? AND c.offer_id=? AND c.version_id=? AND c.offer_json=? AND ph.current_version_id=? AND ph.current_publication_id=? AND d.public_json=? AND d.ordering_facts_ready=1 AND s.revision=? AND s.available=? AND s.available>0 AND s.paused=0 AND s.needs_reconfirmation=0 AND s.confirmed_at=? ${pricingGuard} AND ${publicProductEligibility('p',ctx.now)})`;
   const values=[input.productId,source.sellerId,source.revision,input.offerId,source.offerVersionId,source.offerJson,source.publicVersionId,source.publicationId,source.publicJson,source.stockRevision,source.available,source.confirmedAt,...(pricingApproved?[source.returnEligible]:[])],id=crypto.randomUUID();
   return {result:{id,observedAt:ctx.now,caseId:input.caseId},statements:[...authority,...readiness,...offerGuard(db,reviewSource,reviewValues),...offerGuard(db,predicate,values),db.prepare("INSERT INTO product_orderable_price_observations(id,product_id,seller_id,offer_id,offer_version_id,public_version_id,publication_id,physical_json,scope_json,selling_paisa,currency,observed_at,actor_id,reason) VALUES(?,?,?,?,?,?,?,?,?,?,'NPR',?,?,?)").bind(id,input.productId,source.sellerId,input.offerId,source.offerVersionId,source.publicVersionId,source.publicationId,physicalOfferIdentity(row),scope,price,ctx.now,ctx.actorId,reason)]};

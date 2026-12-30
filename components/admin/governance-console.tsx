@@ -17,6 +17,7 @@ import { configuredJsonPayload, readConfiguredSubmission } from '@/lib/forms/cli
 import { clearSessionAttempt, getOrCreateSessionAttempt, hasSessionAttempt, sessionAttemptKey } from '@/lib/forms/client-attempt';
 import type { GovernanceOverview } from '@/lib/db/repositories/operations';
 import { parseNepalDateTime } from '@/lib/incentives/presentation';
+import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
 
 const selectClass =
   'w-full rounded-lg border bg-background px-3 py-2 text-base';
@@ -48,16 +49,20 @@ const date = (value: number) =>
   }).format(value);
 
 export function GovernanceConsole({
+  initialSection = 'rules',
+  ownDecisionBlock,
   data,
   superAdmin,
   actorId,
 }: {
+  initialSection?: 'rules' | 'promotions';
+  ownDecisionBlock?: string | null;
   data: GovernanceOverview;
   superAdmin: boolean;
   actorId: string;
 }) {
   const router = useRouter();
-  const { send, pending: decisionPending, error } = useAdminMutation();
+  const { send, pending: decisionPending, error } = useAdminMutation(actorId);
   const configuredLock = useRef(false);
   const [configuredPending, setConfiguredPending] = useState(false);
   const [activeAttempts, setActiveAttempts] = useState<Record<string, boolean>>({});
@@ -174,7 +179,7 @@ export function GovernanceConsole({
       const requestId = getOrCreateSessionAttempt(key);
       setActiveAttempts((prior) => ({ ...prior, [key]: true }));
       const response = await fetch('/api/admin/governance', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: { 'content-type': 'application/json', [ACTOR_INTENT_HEADER]: actorId },
         body: JSON.stringify({ action, data: body, ...configured, requestId }),
       });
       const result = (await response.json().catch(() => null)) as { error?: string; code?: string; ok?: boolean } | null;
@@ -223,7 +228,7 @@ export function GovernanceConsole({
         </p>
       ) : null}
       <fieldset disabled={pending} className="min-w-0">
-        <Tabs defaultValue="rules" className="gap-5">
+        <Tabs key={initialSection} defaultValue={initialSection} className="gap-5">
           <div className="overflow-x-auto pb-1">
             <TabsList aria-label="Governance sections" className="min-h-12">
               <TabsTrigger value="rules" className="px-4">
@@ -425,7 +430,9 @@ export function GovernanceConsole({
                         <br />
                         {date(item.startsAt)} – {date(item.endsAt)} (Nepal time)
                       </p>
-                      {superAdmin && item.status === 'pending_approval' ? (
+                      {superAdmin && item.status === 'pending_approval' && item.createdBy === actorId ? (
+                        <p className="text-sm">{ownDecisionBlock || 'Ask another Super Admin to check the request you prepared.'}</p>
+                      ) : superAdmin && item.status === 'pending_approval' ? (
                           <div className="flex gap-2">
                             {(['approve', 'reject'] as const).map((action) => (
                               <Button

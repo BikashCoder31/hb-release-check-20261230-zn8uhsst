@@ -1,4 +1,5 @@
-import { ncmParcelPrice, ncmWeightTariff, type NcmWeightTariff } from './ncm-weight-price';
+import { readNcmWeights } from './ncm-weight-control';
+import { ncmParcelPrice, type NcmWeightTariff } from './ncm-weight-price';
 import { offerPackedWeightGrams, type OfferDraft } from '../products/offer-contracts';
 import { MAX_CART_LINES } from '../cart/storage';
 import { normalizeDistrict } from '../checkout/nepal-address';
@@ -23,6 +24,7 @@ const activePartner = "LOWER(TRIM(name))='nepal can move' AND status='in_use' AN
 // the full quote. Count all active partners, even one with no settings yet.
 async function canCollectCod(db: D1Database, runtime: unknown) {
   try {
+    if ((await readNcmWeights(db, runtime)).paused) return false;
     const config = ncmApiConfiguration(runtime);
     if (!config) return false;
     const {results} = await db.prepare(`SELECT p.collects_cod AS collectsCod, n.connection_fingerprint AS fingerprint,
@@ -157,9 +159,11 @@ async function quote(db: D1Database, runtime: unknown, sellerIds: readonly strin
   if (affected.length || results.length !== ids.length || bySeller.size !== ids.length)
     throw new NcmQuoteError('Hastabazaar needs to check the shop’s pickup address, phone or courier branch. Keep your address as it is. Contact us for help or remove the affected items from your bag.', 'pickup', affected);
 
-  let parcels;
+  let parcels, pricing;
   try {
-    const tariff = ncmWeightTariff(runtime);
+    pricing = await readNcmWeights(db, runtime);
+    if (pricing.paused) throw new NcmQuoteError('Nepal Can Move prices are paused. Keep your cart and try again later.');
+    const { tariff } = pricing;
     parcels = tariff ? await parcelWeights(db, ids, lines, tariff) : undefined;
   } catch (error) {
     if (error instanceof NcmQuoteError) throw error;
@@ -169,7 +173,7 @@ async function quote(db: D1Database, runtime: unknown, sellerIds: readonly strin
   // A rate lookup depends on the route. Even if two shops use one branch,
   // allocate one full returned rate to each independent pickup.
   const branches = [...new Set(results.map(row => row.pickupBranch))];
-  if (!await reserveNcmUsage(db, 'view', branches.length, Date.now())) throw new NcmQuoteError(unavailable);
+  if (!await reserveNcmUsage(db, 'view', branches.length, Date.now(), pricing.guards())) throw new NcmQuoteError(unavailable);
   const rates = new Map<string, number>();
   try {
     await Promise.all(branches.map(async origin => {
@@ -197,8 +201,10 @@ async function quote(db: D1Database, runtime: unknown, sellerIds: readonly strin
     ...row, pickupFingerprint: await pickupFingerprint(bySeller.get(row.sellerId)!),
   })));
   return {
-    quotes, deliveryPaisa, snapshot: { partnerId, deliveryType: settings.deliveryType, shipments },
+    quotes, deliveryPaisa, snapshot: { partnerId, deliveryType: settings.deliveryType, shipments,
+      ...(pricing.revision ? { weightRevision: pricing.revision, tariff: pricing.tariff } : {}) },
     guards: () => [
+      ...pricing.guards(),
       ...(parcels?.guards() ?? []),
       ...ncmTransactionGuard(db, `EXISTS(SELECT 1 FROM ncm_partner_settings n JOIN delivery_partners p ON p.id=n.partner_id
         WHERE p.id=? AND p.status='in_use' AND p.booking_mode='api' AND LOWER(TRIM(p.name))='nepal can move'

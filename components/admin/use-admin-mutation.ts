@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { sendJson } from '@/lib/http/client-request';
 
 /** Preserve the identifier for an unchanged retry after an uncertain response. */
-export function useAdminMutation() {
+export function useAdminMutation(intendedActorId?: string) {
   const router = useRouter();
   const locked = useRef(false);
   const attempt = useRef<{ fingerprint: string; id: string } | null>(null);
@@ -21,7 +21,7 @@ export function useAdminMutation() {
     setPending(true);
     setError('');
     try {
-      const fingerprint = JSON.stringify({ url, method, body });
+      const fingerprint = JSON.stringify({ url, method, body, intendedActorId });
       if (attempt.current?.fingerprint !== fingerprint)
         attempt.current = { fingerprint, id: crypto.randomUUID() };
       await sendJson(
@@ -29,6 +29,7 @@ export function useAdminMutation() {
         method,
         { ...body, [key]: attempt.current.id },
         'The action could not be saved. Please try again.',
+        intendedActorId,
       );
       attempt.current = null;
       router.refresh();

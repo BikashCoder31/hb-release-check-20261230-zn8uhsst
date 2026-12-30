@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
+import { orderPauseLabel } from '@/lib/catalog/order-availability';
 import { notifyPublicCartStorage, usePublicCartStorage } from '@/hooks/use-public-cart-storage';
 import { readPendingOfferCartAction } from '@/lib/cart/public-cart-reference';
 import {
@@ -211,8 +212,10 @@ function ScopedProductOfferProvider({ productId, offerSet, children, preview = f
   );
 }
 
-export function PhoneProductSummary({ name, pricePaisa, compareAtPricePaisa, from, purchasable }: {
+export function PhoneProductSummary({ name, pricePaisa, compareAtPricePaisa, from, purchasable, shopPaused, newOrdersPaused }: {
   name: string; pricePaisa: number | null; compareAtPricePaisa?: number | null; from?: boolean; purchasable: boolean;
+  shopPaused?: boolean;
+  newOrdersPaused?: boolean;
 }) {
   const context = useProductOfferSelection();
   const display = context?.set || context?.missing ? context.display : null;
@@ -221,15 +224,17 @@ export function PhoneProductSummary({ name, pricePaisa, compareAtPricePaisa, fro
     <h1 className="wrap-anywhere font-heading text-2xl font-semibold">{name}</h1>
     {price !== null && <StorefrontPrice variant="phone" pricePaisa={price}
       originalPaisa={display ? display.compareAtPricePaisa : compareAtPricePaisa} from={display ? display.from : from} />}
-    <p className="text-sm font-medium">{context?.guidance ?? (purchasable ? 'Available to order' : 'This item can’t be ordered right now.')}</p>
+    <p className="text-sm font-medium">{orderPauseLabel(shopPaused, newOrdersPaused) ?? context?.guidance ?? (purchasable ? 'Available to order' : 'This item can’t be ordered right now.')}</p>
   </div>;
 }
 
-export function ProductOfferPrice({ pricePaisa, compareAtPricePaisa, priceFrom, purchasable, inventoryQuantity, preview = false, draftPreview = false }: {
+export function ProductOfferPrice({ pricePaisa, compareAtPricePaisa, priceFrom, purchasable, inventoryQuantity, preview = false, draftPreview = false, shopPaused, newOrdersPaused }: {
   pricePaisa: number | null;
   compareAtPricePaisa: number | null;
   priceFrom?: boolean;
   purchasable?: boolean;
+  shopPaused?: boolean;
+  newOrdersPaused?: boolean;
   inventoryQuantity: number;
   preview?: boolean;
   draftPreview?: boolean;
@@ -241,7 +246,8 @@ export function ProductOfferPrice({ pricePaisa, compareAtPricePaisa, priceFrom, 
   const price = display ? display.pricePaisa : pricePaisa;
   const comparison = display ? display.compareAtPricePaisa : compareAtPricePaisa;
   const browsing = !preview && set && !set.orderable;
-  const status = context?.guidance ?? (selected ? `${selected.available} available for this option`
+  const pause = orderPauseLabel(shopPaused, newOrdersPaused);
+  const status = pause ?? context?.guidance ?? (selected ? `${selected.available} available for this option`
     : purchasable && inventoryQuantity > 0 ? `${inventoryQuantity} available` : 'Currently unavailable to order');
   const size = set && detailOption(set.axes, 'size');
   const sizeName = size && context?.choices[size.id]?.value;
@@ -278,7 +284,7 @@ export function ProductOfferPrice({ pricePaisa, compareAtPricePaisa, priceFrom, 
       {measures && <p className="wrap-anywhere"><strong>{sizeName}</strong> · {measures}</p>}
       {selected && (!preview || selected.unitsPerOffer > 0) && <p className="text-muted-foreground">Each purchase includes {selected.unitsPerOffer} {selected.baseUnit}{selected.unitsPerOffer === 1 ? '' : 's'}.</p>}
       {selected?.packedWeightGrams && <p className="text-muted-foreground">Packed weight for one {selected.unitsPerOffer > 1 ? 'pack' : 'item'} · {selected.packedWeightGrams} g ({packedWeightLabel(selected.packedWeightGrams)})</p>}
-      {(!preview || draftPreview) && <p className={selected?.orderable ? 'font-medium text-[#1f664b]' : 'font-medium'}>{status}</p>}
+      {(!preview || draftPreview) && <p className={selected?.orderable && !pause ? 'font-medium text-[#1f664b]' : 'font-medium'}>{status}</p>}
     </div>
   </div>;
 }

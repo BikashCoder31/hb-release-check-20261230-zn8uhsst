@@ -1,4 +1,5 @@
 'use client';
+import { isSizeChart } from '@/lib/products/size-chart';
 import {taskTime} from '@/lib/admin/task-time';
 import {ProductScopeBoundary,useDenyProductScope} from '@/components/products/product-scope-boundary';
 import Image from 'next/image';
@@ -38,7 +39,7 @@ const yesNoFields=new Set<ProductDetailKey>(['fitDependent','activeDevice','warr
 // this version. Show the same checks as publication, using only the shared copy.
 function categoryIssues(work:Review){
  const offer=work.snapshot.offers.offers.find(row=>row.included);
- const cover=work.uploads.find(file=>['image/jpeg','image/png','image/webp'].includes(file.mimeType));
+ const cover=work.uploads.find(file=>!isSizeChart(file.id)&&['image/jpeg','image/png','image/webp'].includes(file.mimeType));
  return evaluateCategoryReadiness(work.categoryModel,{
   ...work.snapshot.answers,price:offer?.price??'',coverImage:cover?.id??'',
  }).publication.filter(issue=>issue.code!=='eligibility');
@@ -134,6 +135,7 @@ function ProductIntakeReviewBody({initial,category,categories,sellerName,onRecor
    ? <RequestedProductChanges key={work.id+':'+work.revision} work={work} categories={categories} blocked={busy||!!pending}
       send={(patch,note)=>void send({action:'propose',caseId:work.id,versionId:work.versionId,expectedRevision:String(work.revision),
        requestId:crypto.randomUUID(),sellerRequested:true,patch,sourceNote:note},'Sent to the seller. They can check each change in their draft.')}/>
+   :work.helpPaused?<p className="text-sm">New requests for listing help are paused for this shop. You can still review earlier work.</p>
    :work.followUpCaseId?<a className={button+' inline-flex items-center underline'} href={'/admin/products/intakes/'+encodeURIComponent(work.followUpCaseId)}>Open the latest product request</a>:null;
   const assistanceDetails=<>
  <section className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-heading text-2xl">{detailText(work.snapshot.answers,'nameEn')||'Incomplete product information'}</h2><p className="text-sm">{work.state.replaceAll('_',' ')} · Requested {taskTime(work.firstRequestedAt)} · {work.triagedAt?'First reply '+taskTime(work.triagedAt):'Reply by '+taskTime(work.triageDueAt)}</p>{work.reviewDueAt!==null&&<p className="text-sm">{work.firstReviewedAt?'First review '+taskTime(work.firstReviewedAt):'Review by '+taskTime(work.reviewDueAt)}</p>}<p className="text-sm text-muted-foreground">{work.state==='resolved'?'This review is finished. You can still check what the seller sent.':'Check what the seller sent. The seller must accept any edits before they can be used.'}</p><button type="button" className={button} disabled={busy} onClick={()=>void compare()}>Compare current case</button></section>
@@ -152,7 +154,7 @@ function ProductIntakeReviewBody({initial,category,categories,sellerName,onRecor
 
   <div ref={offersSection}><VariantEditor onPhoto={id=>setPhotoOffer(id??null)} value={draft.offers} onChange={set=>setDraft(old=>({...old,offers:set}))} onHelp={()=>responseSection.current?.scrollIntoView({behavior:'smooth'})}/></div>
 
-  {photoOffer&&<section className="space-y-3 rounded border p-3"><h3 className="font-medium">Choose a photo actually shared with this candidate</h3><div className="grid grid-cols-2 gap-3">{work.uploads.filter(file=>file.mimeType.startsWith('image/')).map(file=><button key={file.id} type="button" className="rounded border p-2 text-sm" onClick={()=>{setDraft(old=>({...old,offers:{...old.offers,offers:old.offers.offers.map(row=>row.id===photoOffer?{...row,mediaId:file.id}:row)}}));setPhotoOffer(null);}}><Image data-media-mode="contain" unoptimized width={640} height={480} src={'/api/seller/product-intakes/media/'+encodeURIComponent(file.id)+'?caseId='+encodeURIComponent(work.id)} alt={file.originalName} className="h-28 w-full object-contain"/>{file.originalName}</button>)}</div><p className="text-sm">For another photo, ask the owner to attach the actual file to this saved product reference.</p><button type="button" className={button} onClick={()=>setPhotoOffer(null)}>Keep current offer photo</button></section>}
+  {photoOffer&&<section className="space-y-3 rounded border p-3"><h3 className="font-medium">Choose a photo actually shared with this candidate</h3><div className="grid grid-cols-2 gap-3">{work.uploads.filter(file=>!isSizeChart(file.id)&&file.mimeType.startsWith('image/')).map(file=><button key={file.id} type="button" className="rounded border p-2 text-sm" onClick={()=>{setDraft(old=>({...old,offers:{...old.offers,offers:old.offers.offers.map(row=>row.id===photoOffer?{...row,mediaId:file.id}:row)}}));setPhotoOffer(null);}}><Image data-media-mode="contain" unoptimized width={640} height={480} src={'/api/seller/product-intakes/media/'+encodeURIComponent(file.id)+'?caseId='+encodeURIComponent(work.id)} alt={file.originalName} className="h-28 w-full object-contain"/>{file.originalName}</button>)}</div><p className="text-sm">For another photo, ask the owner to attach the actual file to this saved product reference.</p><button type="button" className={button} onClick={()=>setPhotoOffer(null)}>Keep current offer photo</button></section>}
 
   {draft.offers.offers.length>0&&<label className="grid gap-2 text-sm">Offer to preview<select className="min-h-11 rounded-lg border p-3" value={offer?.id??''} onChange={event=>setSelected(event.target.value)}>{draft.offers.offers.map((row,index)=><option key={row.id} value={row.id}>Offer {index+1}{row.sku?' · '+row.sku:''}</option>)}</select></label>}<ProductIntakePreview snapshot={draft} offer={offer} uploads={work.uploads} caseId={work.id}/>
 
@@ -182,7 +184,7 @@ function ProductIntakeReviewBody({initial,category,categories,sellerName,onRecor
  return <div className="min-w-0 space-y-4">
   <section aria-label={held?'Submitted product':'Product help request'} className="min-w-0 space-y-3.5 rounded-[14px] border border-[#E4DACA] bg-white p-[22px] text-[#14213D]">
    <header className="flex min-w-0 items-center gap-3.5">
-    <CatalogProductPhoto caseId={work.id} photoId={work.snapshot.mediaIds.find(id=>work.uploads.some(file=>file.id===id&&file.mimeType.startsWith('image/')))} large/>
+    <CatalogProductPhoto caseId={work.id} photoId={work.snapshot.mediaIds.find(id=>!isSizeChart(id)&&work.uploads.some(file=>file.id===id&&file.mimeType.startsWith('image/')))} large/>
     <div className="min-w-0 [overflow-wrap:anywhere]">
      <p className="text-sm text-[#46536F]">{sellerName??'Submitted '+taskTime(work.firstRequestedAt)}</p>
      <h2 className="font-heading text-[24px] font-medium leading-[1.12]">{detailText(work.snapshot.answers,'nameEn')||'Incomplete product information'}</h2>

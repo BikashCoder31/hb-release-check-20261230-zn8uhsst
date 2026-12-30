@@ -105,7 +105,7 @@ export async function recordTrafficEvent(
   return { recorded: true, expiresAt };
 }
 
-function trafficScope(policy: FirstPartyAnalyticsPolicy, now: number, from?: number) {
+export function trafficScope(policy: FirstPartyAnalyticsPolicy, now: number, from?: number) {
   const retainedSince = now - policy.retentionDays * 86_400_000;
   // Historical beacons may have stored literal receipt/document paths. Keep
   // those out of every traffic aggregate without copying their identifiers.

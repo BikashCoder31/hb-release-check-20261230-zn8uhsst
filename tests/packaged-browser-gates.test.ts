@@ -7,10 +7,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
+import { proofWriteStatus, sellerProofId } from '../lib/sellers/proof-storage';
 import * as packagedBrowser from '../scripts/testing/verify-packaged-browser-gates.mjs';
 import {
   assertLoopbackOrigin,
   assertHostedBrowserState,
+  packagedProofBindings,
   safeChildEnvironment,
   withOwnedProcesses,
   assertRecordedIdentity,
@@ -64,9 +66,24 @@ void test('browser children receive no ambient database, host, native or service
   const environment = safeChildEnvironment({ PATH: 'fictional-path', TMPDIR: 'fictional-temp',
     PLAYWRIGHT_MODULE: 'file:///fixture/playwright.mjs', CHROME_PATH: '/fixture/chromium',
     DB_PASSWORD: 'private', HASTABAZAAR_SECURITY_KEY: 'private', HATSKALA_STAGING_NATIVE: '1',
+    HASTABAZAAR_PRIVATE_MEDIA_KEYS: 'private', HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS: 'private',
     SMTP_HOST: 'mail.invalid', NODE_OPTIONS: '--require untrusted', APP_ORIGIN: 'https://retained.invalid' });
   assert.deepEqual(environment, { NODE_ENV: 'development', PATH: 'fictional-path', TMPDIR: 'fictional-temp',
     PLAYWRIGHT_MODULE: 'file:///fixture/playwright.mjs', CHROME_PATH: '/fixture/chromium' });
+});
+
+void test('packaged registration gets a fresh protected storage key for the app server alone', () => {
+  const secrets = new Set<string>();
+  const server = { NODE_ENV: 'production', HASTABAZAAR_RUNTIME_ENV: 'production' };
+  assert.equal(proofWriteStatus(server), 'blocked');
+  for (let run = 0; run < 2; run++) {
+    const bindings = packagedProofBindings(secret => secrets.add(secret));
+    assert.equal(proofWriteStatus({ ...server, ...bindings }), 'encrypted');
+    assert.match(sellerProofId(bindings, crypto.randomUUID()), /-hbproof1$/);
+    assert.ok(secrets.has(JSON.parse(bindings.HASTABAZAAR_PRIVATE_MEDIA_KEYS).keys[0].key));
+    assert.ok(!safeChildEnvironment(bindings).HASTABAZAAR_PRIVATE_MEDIA_KEYS);
+  }
+  assert.equal(secrets.size, 2);
 });
 
 void test('owned child is stopped and awaited when setup throws after acquisition', async () => {

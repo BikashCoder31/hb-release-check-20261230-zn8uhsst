@@ -1,3 +1,4 @@
+import { isSizeChart } from './size-chart';
 import { CategoryContractError } from './category-contracts';
 import { readProductIntakeMedia } from './intake-media';
 import { maximumProductImageBytes, isProductImageType } from './intake-media-limits';
@@ -17,7 +18,7 @@ export async function listingAiCover(db: D1Database, media: R2Bucket, cover: Cov
     WHERE draft_id=? AND owner_id=? AND state='ready' AND mime_type IN ('image/jpeg','image/png','image/webp')`)
     .bind(draftId, ownerId).all<{ id: string }>();
   const photos = new Set(results.map(row => row.id));
-  if (!Array.isArray(ids) || ids.find(id => photos.has(id)) !== coverId) {
+  if (!Array.isArray(ids) || ids.find(id => !isSizeChart(id) && photos.has(id)) !== coverId) {
     throw new CategoryContractError('The cover changed. Save your draft and check the photo before sharing it.');
   }
   try {

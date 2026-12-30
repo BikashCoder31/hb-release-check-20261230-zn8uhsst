@@ -24,6 +24,7 @@ export const accountingSourceKinds = [
   'referral_redemption',
   'promo_redemption',
   'loyalty_claim',
+  'review_reward',
   'loyalty_redemption',
   'gift_card',
   'invoice_adjustment',

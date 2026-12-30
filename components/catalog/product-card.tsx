@@ -59,7 +59,7 @@ export function ProductCard({
             : product.price?`${product.priceFrom?'From ':''}NPR ${product.price}`:'Price unavailable'}
           <ArrowUpRight className="mt-0.5 size-4 shrink-0" />
         </p>
-        {product.purchasable === false ? <p className="mt-1 text-sm text-muted-foreground">Not available to order yet</p> : null}
+        {product.purchasable === false ? <p className="mt-1 text-sm text-muted-foreground">{product.shopPaused ? 'Shop on a break' : 'Not available to order yet'}</p> : null}
       </div>
     </Link>
   );

@@ -50,9 +50,13 @@ export function groupActivity(events:BusinessActivity[]) {
  }
  return rows;
 }
+// Generic activity and diagnostics must not identify the parties to a
+// private conversation or connect a report to the person who filed it.
+export const privateAuditTypes = "('product_question','shop_report','shop_report_review')";
+
 export async function listBusinessActivity(db:D1Database,staff:PermissionSubject,input:Record<string,string|undefined>,pageSize:20|100=100):Promise<BusinessActivity[]> {
  if(!can(staff,'job.reports'))throw new Error('Ask a Super Admin for Reports and history.');
- const f=auditFilters(input);const where:string[]=[];const values:(string|number)[]=[];
+ const f=auditFilters(input);const where:string[]=[`a.subject_type NOT IN ${privateAuditTypes}`];const values:(string|number)[]=[];
  for(const [column,value] of [['a.action',f.action],['a.actor_id',f.actor],['a.subject_type',f.type],['a.subject_id',input.subject]] as const)if(value){where.push(column+' = ?');values.push(value);}
  if(f.from!==undefined){where.push('a.created_at >= ?');values.push(f.from);}if(f.to!==undefined){where.push('a.created_at < ?');values.push(f.to);}
  const area=input.area;

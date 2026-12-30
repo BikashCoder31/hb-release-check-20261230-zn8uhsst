@@ -9,9 +9,11 @@ import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { stubFixtureLink } from './helpers/browser-fixture-link';
+import { stubFixtureImage, stubFixtureLink } from './helpers/browser-fixture-link';
 import type { AuthenticatedUser } from '../app/auth';
 import type { CustomerUser } from '../lib/auth/customer';
+import { initialRule } from '../lib/control-centre/features';
+import { saveControl } from '../lib/control-centre/management';
 
 type CustomerApi = {
   requireCustomerApi(): Promise<CustomerUser>;
@@ -22,6 +24,7 @@ type CustomerApi = {
 
 // Customer authorization and its emitted queries execute against real disposable SQL.
 const publicRouteDependencies: Record<string, string> = {
+  '@/lib/sellers/holiday-mode': "export const readShopHolidays = async () => ({paused:false, states:new Map()}); export const holidayMessage = '';",
   '@/lib/db/repositories/products': `
     export const getPublishedProductBySlug = async () => ({
       id: 'cup', slug: 'cup', nameEn: 'Fictional cup', media: [],
@@ -40,7 +43,7 @@ const publicRouteDependencies: Record<string, string> = {
   `,
   '@/lib/db/repositories/delivery-rates': 'export const getDeliveryRates = async () => [];',
   '@/lib/db/repositories/review-extras':
-    'export const getReviewExtras = async () => ({ photos: [], replies: [] });',
+    'export const getReviewExtras = async () => ({ photos: [], replies: [], tags: new Map() });',
   '@/lib/seo/discovery': `
     export const publicUrl = (path) => path;
     export const productPhotoUrls = () => [];
@@ -73,10 +76,11 @@ const publicRouteDependencies: Record<string, string> = {
 };
 const publicWidgets = `
   const unusedWidget = () => null;
-  export const OfferAddToCart = unusedWidget, ProductCard = unusedWidget,
+  export const ComparePicker = unusedWidget, OfferAddToCart = unusedWidget, ProductCard = unusedWidget,
     ProductDelivery = unusedWidget, ProductGallery = unusedWidget, SiteFooter = unusedWidget,
     SiteHeader = unusedWidget, ReviewForm = unusedWidget, ReviewPhotos = unusedWidget,
-    PublicSellerReply = unusedWidget;
+    HelpfulVote = unusedWidget, ReviewGallery = unusedWidget, ProductQuestions = unusedWidget,
+    ReviewTags = unusedWidget, PublicSellerReply = unusedWidget;
   export const RecentlyViewed = ({ authenticated }) =>
     authenticated ? 'Customer view history' : 'Guest view history';
 `;
@@ -99,6 +103,7 @@ const compiled = build({
       name: 'customer-request-boundaries',
       setup(bundle) {
         stubFixtureLink(bundle);
+        stubFixtureImage(bundle);
         bundle.onResolve({ filter: /.*/ }, ({ path }) =>
           path in publicRouteDependencies ? { path, namespace: 'public-data' } : undefined,
         );
@@ -189,6 +194,7 @@ async function fixture(identity: AuthenticatedUser | null = signIn()) {
   }
   return {
     sqlite,
+    db,
     authCalls,
     api: load<CustomerApi>('customer'),
     async renderPublicProduct() {
@@ -543,7 +549,7 @@ void test('a seller-only public product view leaves their roles untouched until 
     const html = await f.renderPublicProduct();
     assert.deepEqual(f.state(), before);
     assert.match(html, /<button[^>]+aria-pressed="false"[^>]+aria-label="Save to wishlist"/);
-    assert.doesNotMatch(html, /return_to=|Review this item/);
+    assert.doesNotMatch(html, /return_to=|How were your items\?/);
     assert.match(html, /Guest view history/);
     assert.deepEqual(f.authCalls, [true]);
 
@@ -567,7 +573,7 @@ void test('an existing customer can still see a saved product and review eligibi
     const before = f.state();
     const html = await f.renderPublicProduct();
     assert.match(html, /<button[^>]+aria-pressed="true"[^>]+aria-label="Remove from wishlist"/);
-    assert.match(html, /Review this item/);
+    assert.match(html, /How were your items\?/);
     assert.match(html, /Customer view history/);
     assert.deepEqual(f.authCalls, [true]);
     assert.deepEqual(f.state(), before);
@@ -576,13 +582,29 @@ void test('an existing customer can still see a saved product and review eligibi
   }
 });
 
+void test('the product page uses both review headings saved in the Control Centre', async (t) => {
+  const f = await fixture();
+  t.after(() => f.sqlite.close());
+  f.seed(['customer', 'super_admin']);
+  const rule = initialRule('reviews');
+  rule.reviewWords!.heading = { en: 'How was your purchase?', ne: 'खरिद कस्तो लाग्यो?' };
+  await saveControl(f.db, 'existing', {
+    key: 'reviews', rule, revision: null, currentStart: null, starts: null,
+    reason: 'Use the same question on each rating form.',
+  });
+  const before = f.state();
+  const html = await f.renderPublicProduct();
+  assert.match(html, /How was your purchase\?<span lang="ne"[^>]*>खरिद कस्तो लाग्यो\?<\/span>/);
+  assert.deepEqual(f.state(), before);
+});
+
 void test('a guest product view leads to sign-in and guest history without account writes', async () => {
   const f = await fixture(null);
   try {
     const before = f.state();
     const html = await f.renderPublicProduct();
     assert.match(html, /<a href="\/login\?return_to=%2Fproducts%2Fcup"/);
-    assert.doesNotMatch(html, /aria-pressed=|Review this item/);
+    assert.doesNotMatch(html, /aria-pressed=|How were your items\?/);
     assert.match(html, /Guest view history/);
     assert.deepEqual(f.authCalls, [true]);
     const response = await f.history().GET();

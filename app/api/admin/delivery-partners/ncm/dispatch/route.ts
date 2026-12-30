@@ -15,6 +15,7 @@ import { readBoundedJsonObject } from '@/lib/http/form-json-body';
 import { isTrustedMutationRequest } from '@/lib/http/request-security';
 import { ParcelConflictError } from '@/lib/operations/parcels';
 import { NcmApiError } from '@/lib/shipping/nepal-can-move';
+import { bulkBookingAccess } from '@/lib/delivery/bulk-booking';
 
 const reply = (value: unknown, status = 200) =>
   Response.json(value, { status, headers:{'Cache-Control':'private, no-store',Vary:'Cookie'} });
@@ -38,6 +39,7 @@ export async function POST(request: Request) {
     if (!selection(target) || !id(partnerId)) return reply({error:'Choose a parcel and courier in Dispatch.'},400);
     const db = requireDatabase(env as unknown as {DB?:D1Database});
     if (action === 'prepare') {
+      await bulkBookingAccess(db, staff.id, target, body.batch);
       if (destinationBranch !== undefined && typeof destinationBranch !== 'string') return reply({error:'Choose a destination branch.'},400);
       return reply({ok:true,draft:await getNcmBookingDraft(db,env,target,partnerId,destinationBranch)});
     }
@@ -58,7 +60,7 @@ export async function POST(request: Request) {
     if (action === 'book') {
       if (typeof destinationBranch !== 'string' || !destinationBranch || typeof reviewKey !== 'string')
         return reply({error:'Check the NCM delivery details before booking.'},400);
-      tracking = await bookWithNcm(db,env,staff.id,{selection:target,partnerId,destinationBranch,reviewKey,requestId,form});
+      tracking = await bookWithNcm(db,env,staff.id,{selection:target,partnerId,destinationBranch,reviewKey,requestId,form,batch:body.batch});
     } else {
       if (typeof trackingNumber !== 'string') return reply({error:'Enter the NCM order number.'},400);
       tracking = await recoverNcmBooking(db,env,staff.id,{selection:target,partnerId,requestId,trackingNumber,form});

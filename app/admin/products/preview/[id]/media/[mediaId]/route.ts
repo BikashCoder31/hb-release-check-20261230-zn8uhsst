@@ -1,9 +1,11 @@
 import { env } from 'cloudflare:workers';
 import { getAuthenticatedUser } from '@/app/auth';
+import { showControl } from '@/lib/control-centre/access';
 import { requireDatabase, requireMediaBucket } from '@/lib/db/d1';
 import { CategoryContractError } from '@/lib/products/category-contracts';
 import { readProductIntakeMedia } from '@/lib/products/intake-media';
 import type { IntakeSnapshot } from '@/lib/products/intake-workspace';
+import { isSizeChart } from '@/lib/products/size-chart';
 import { previewSource, readProductPreviewSource } from '../../preview-data';
 
 const headers = {
@@ -30,6 +32,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const readSource = () => readProductPreviewSource(db, actor.userId, id, source);
   const work = await readSource();
   if (!work || work.versionId !== version || !(JSON.parse(work.snapshot) as IntakeSnapshot).mediaIds.includes(mediaId)) return missing();
+  if (isSizeChart(mediaId) && !await showControl(db, 'sizeChartImages', work.sellerId)) return missing();
 
   try {
     const file = await readProductIntakeMedia(db, requireMediaBucket(bindings), work.actorId, mediaId, work.caseId);

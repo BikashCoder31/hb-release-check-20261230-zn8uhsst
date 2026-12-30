@@ -25,6 +25,31 @@ map('seller.public_profile.','seller_public_profile',{
  support_saved:'seller.public-support-contacts',locations_saved:'seller.operational-locations',media_uploaded:'seller.public-profile-media',
  reviewed:'staff.public-profile-review',correction_reviewed:'staff.public-profile-review',staff_correction_requested:'staff.public-profile-correction-request',staff_assistance:'staff.public-profile-correction-request',legacy_history_reconciled:'staff.public-profile-history-reconciliation',
 });
+map('seller.parcel.','shop_parcel',{checked:'seller.parcel-evidence',handover:'seller.parcel-evidence'});
+map('storage.','parcel_storage',{location:'staff.parcel-custody',receive:'staff.parcel-custody',move:'staff.parcel-custody',release:'staff.parcel-custody'});
+map('warehouse.','warehouse_fee',{
+ accept:'seller.warehouse-fee',decline:'seller.warehouse-fee',credit:'staff.warehouse-credit',
+});
+map('warehouse.','warehouse_inventory',{
+ inventory:'staff.warehouse-inventory',
+});
+map('combined.','order',{
+ propose:'staff.combined-shipping',
+ approve:'staff.combined-shipping',
+ cancel:'staff.combined-shipping',
+ book:'staff.combined-shipping',
+ deliver:'staff.combined-shipping',
+ fail:'staff.combined-shipping',
+ retry:'staff.combined-shipping',
+ return_to_origin:'staff.combined-shipping',
+ receive_return:'staff.combined-shipping',
+});
+map('proof.','seller_document',{
+ checked:'system.proof-maintenance',
+ prepared:'system.proof-maintenance',
+ activated:'system.proof-maintenance',
+ cancelled:'system.proof-maintenance',
+});
 Object.freeze(mappings);
 export function nativeCommandMapping(action:string,audience?:'seller'|'staff'):Mapping|null{
  if(action==='order.response.issue.reported'&&audience)return {formId:audience+'.order-preparation',audience,subjectType:'order_response'};
@@ -119,7 +144,42 @@ async function nativeOutcomeExists(db:D1Database,row:NativeReceiptRow,result:unk
   const creation=action==='correction_requested'||action==='staff_correction_requested';
   return exists(`SELECT 1 FROM seller_public_profile_events WHERE ${sourceColumn}=? AND ${actor} AND created_at=? AND action IN(${events.map(()=>'?').join(',')})${creation?' AND seller_id=?':''}`,[sourceId,...actorValues,row.observedAt,...events,...(creation?[row.subjectId]:[])]);
  }
- const out=object(result);if(!ref(out.id))return false;
+ const out=object(result);
+ if(row.subjectType==='warehouse_fee'){
+  if(!ref(out.lotId)||row.action!=='warehouse.'+out.action||out.at!==row.observedAt||
+    row.requestId!==(out.action==='credit'?'whc:':'whd:')+out.lotId||!row.actorId)return false;
+  const quote=await db.prepare(`SELECT q.command_result_json AS snapshot FROM audit_logs q
+    JOIN audit_logs d ON d.subject_type=q.subject_type AND d.subject_id=q.subject_id
+    WHERE q.subject_type='warehouse_fee' AND q.action='warehouse.quote' AND q.request_id=?
+    AND d.id=? AND d.subject_id=? AND d.action=? AND d.actor_id=? AND d.request_id=?
+    AND d.created_at=? AND d.command_result_json=? AND d.command_key=? AND d.command_digest=?`)
+    .bind('whq:'+out.lotId,row.id,row.subjectId,row.action,row.actorId,row.requestId,row.observedAt,row.result,row.commandKey,row.commandDigest)
+    .first<{snapshot:string}>();
+  if(!quote)return false;
+  try{
+   const receipt=object(JSON.parse(quote.snapshot));
+   return receipt.lotId===out.lotId&&receipt.sellerId===row.subjectId&&receipt.amountPaisa===out.amountPaisa&&
+     ref(receipt.ownerId)&&(out.action==='credit'?receipt.ownerId!==row.actorId:receipt.ownerId===row.actorId);
+  }catch{return false;}
+ }
+ if(!ref(out.id))return false;
+ if(row.action.startsWith('proof.'))return exists(
+  'SELECT 1 FROM audit_logs WHERE id=? AND action=? AND subject_type=? AND subject_id=? AND created_at=? AND request_id=? AND '+actor,
+  [out.id,row.action+'.saved',row.subjectType,row.subjectId,row.observedAt,row.requestId,...actorValues]);
+ if(row.action==='warehouse.inventory')return out.id===row.requestId&&exists(
+  'SELECT 1 FROM audit_logs WHERE id=? AND action=\'warehouse.inventory.saved\' AND '+actor,[out.id,...actorValues]);
+ if(row.action.startsWith('combined.'))return out.id===row.requestId&&exists(
+  'SELECT 1 FROM parcel_operation_events WHERE id=? AND order_id=? AND action=? AND '+actor,
+  [out.id,row.subjectId,'combined_'+row.action.slice('combined.'.length),...actorValues]);
+ if(row.action.startsWith('storage.')){
+  if(out.id!==row.requestId||'storage.'+out.action!==row.action)return false;
+  if(row.action==='storage.location')return exists(`SELECT 1 FROM audit_logs WHERE id=? AND action='storage.bin.saved' AND ${actor}`,[out.id,...actorValues]);
+  return exists(`SELECT 1 FROM parcel_operation_events WHERE id=? AND shipping_job_id=? AND action=? AND ${actor}`,[out.id,row.subjectId,'storage_'+out.action,...actorValues]);
+ }
+ if(row.action==='seller.parcel.checked'||row.action==='seller.parcel.handover'){
+  return out.id===row.requestId&&exists(`SELECT 1 FROM parcel_operation_events WHERE id=? AND order_id=? AND action=? AND ${actor}`,
+   [out.id,row.subjectId,row.action==='seller.parcel.checked'?'shop_check':'shop_handover',...actorValues]);
+ }
  if(row.action==='order.response.issue.reported')return exists('SELECT 1 FROM order_response_cases c JOIN order_response_events e ON e.case_id=c.id WHERE c.id=? AND c.portion_id=? AND c.source_key=? AND e.source_key=? AND e.kind=\'delay\'',[out.id,row.subjectId,'report:'+row.actorId+':'+row.requestId,'issue:'+out.id]);
  if(row.action==='order.response.followup.recorded')return out.id===row.subjectId&&Number.isSafeInteger(out.revision)&&exists("SELECT 1 FROM order_response_events WHERE case_id=? AND source_key=? AND kind='followup'",[row.subjectId,'followup:'+row.actorId+':'+row.requestId]);
  return false;

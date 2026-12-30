@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Banknote, Check, MessageCircle, RotateCcw, Star, Store, Truck } from 'lucide-react';
 import { PhoneProductSummary, ProductOfferPrice, ProductOfferPromises, ProductOfferProvider } from '@/components/catalog/product-offer-selection';
+import { ProductSizeGuide } from './product-size-guide';
 import { ProductGallery } from '@/components/catalog/product-gallery';
 import { ProductDelivery } from '@/components/commerce/product-delivery';
 import type { DeliveryRates } from '@/lib/checkout/delivery-rates';
@@ -9,15 +10,17 @@ import { formatNepalDateOnly } from '@/lib/dates/nepal-calendar';
 import type { PublicProductRow } from '@/lib/db/repositories/products';
 import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
 import type { RequestedChoice } from '@/lib/products/buyer-offer-selection';
-import { buyerPreparationLabel, colourWithoutHandmadeNote, handmadeColourNote } from '@/lib/products/guided-product-details';
+import { buyerPreparationLabel, colourWithoutHandmadeNote, handmadeColourNote, readSizeMeasurements } from '@/lib/products/guided-product-details';
 import { productReturnDisclosure } from '@/lib/returns/presentation';
 
 interface StorefrontProductDetailProps {
   product: PublicProductRow & { media: readonly { id: string; altEn: string; mimeType?: string; src?: string }[] };
   deliveryRates: DeliveryRates | null;
   courierRates?: boolean;
+  zoom?: boolean;
   initialChoice?: RequestedChoice;
   purchaseActions?: ReactNode;
+  newOrdersPaused?: boolean;
   hasReviews?: boolean;
   rating?: { value: number; count: number } | null;
   preview?: { offerId?: string; preparationRecorded: boolean; seller?: { phone: boolean; occasionNames: readonly string[]; returnKnown: boolean } };
@@ -33,24 +36,26 @@ function preparationLabel({ madeToOrder, preparationDays }: PublicProductRow) {
   return time;
 }
 
-export function StorefrontProductDetail({ product, deliveryRates, courierRates, purchaseActions, hasReviews, rating, preview, initialChoice }: StorefrontProductDetailProps) {
+export function StorefrontProductDetail({ product, zoom, deliveryRates, courierRates, purchaseActions, newOrdersPaused, hasReviews, rating, preview, initialChoice }: StorefrontProductDetailProps) {
   const sellerName = product.makerName ?? product.tradingName;
   const sellerLabel = !product.companyOwned && product.participationRoute === 'managed_maker' ? 'Supplied by' : 'Sold by';
   const sellerHref = `/makers/${encodeURIComponent(product.sellerId)}`;
-  const showsDelivery = preview ? preview.preparationRecorded : product.purchasable;
+  const showsDelivery = preview ? preview.preparationRecorded : product.purchasable && product.inventoryQuantity > 0 && !newOrdersPaused;
   const draftPreview = Boolean(preview?.seller);
   const phonePreview = preview?.seller?.phone;
   const ProductTitle = draftPreview ? 'h3' : 'h1';
   const colour = colourWithoutHandmadeNote(product.colour ?? '');
   const handmadeVariation = colour !== (product.colour ?? '');
   const sizeGuide = product.offerSet?.details?.sizeGuide;
+  const dimensions = readSizeMeasurements(product.dimensions??'');
+  const hasSizeGuide = Boolean(sizeGuide || product.sizeChartSrc || dimensions.height || dimensions.width || dimensions.depth);
   return (
     <ProductOfferProvider productId={product.id} offerSet={product.offerSet} preview={Boolean(preview)}
       initialOfferId={preview ? preview.offerId : initialChoice?.offer} initialColourId={preview ? undefined : initialChoice?.colour} phonePreview={phonePreview}>
       <div className="min-w-0">
         {!preview && <PhoneProductSummary name={product.nameEn} pricePaisa={product.pricePaisa} from={product.priceFrom} compareAtPricePaisa={product.compareAtPricePaisa}
-          purchasable={Boolean(product.purchasable && product.inventoryQuantity > 0)} />}
-        <ProductGallery key={product.id} media={product.media} productName={product.nameEn} phonePreview={phonePreview} />
+          shopPaused={product.shopPaused} newOrdersPaused={newOrdersPaused} purchasable={Boolean(product.purchasable && product.inventoryQuantity > 0)} />}
+        <ProductGallery zoom={zoom && !preview} key={product.id} media={product.media} productName={product.nameEn} phonePreview={phonePreview} />
       </div>
       <div className="min-w-0">
         {preview ? (
@@ -66,9 +71,9 @@ export function StorefrontProductDetail({ product, deliveryRates, courierRates, 
           </Link>
         ) : draftPreview ? <p className="mt-2 text-sm text-[#46536f]">No published reviews yet</p> : null}
         <ProductOfferPrice pricePaisa={product.pricePaisa} compareAtPricePaisa={product.compareAtPricePaisa} priceFrom={product.priceFrom}
-          purchasable={product.purchasable} inventoryQuantity={product.inventoryQuantity} preview={Boolean(preview)} draftPreview={draftPreview} />
+          shopPaused={product.shopPaused} newOrdersPaused={newOrdersPaused} purchasable={product.purchasable} inventoryQuantity={product.inventoryQuantity} preview={Boolean(preview)} draftPreview={draftPreview} />
         {product.size && !sizeGuide && <p className="mt-2 whitespace-pre-line wrap-break-word text-sm text-[#46536f]"><strong>Size</strong> · {product.size}</p>}
-        {sizeGuide && !preview && <a href="#product-size-guide" className={`${detailLink} underline underline-offset-4`}>See size guide</a>}
+        {hasSizeGuide && !preview && <a href="#product-size-guide" className={`${detailLink} underline underline-offset-4`}>See size guide</a>}
         {handmadeVariation && <p className="mt-2 text-sm text-[#46536f]">{handmadeColourNote}</p>}
         {showsDelivery ? <p className="mt-4 flex items-start gap-2 text-sm text-[#1f664b]"><Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{preparationLabel(product)}</p> : null}
         <ProductOfferPromises terms={product.offerSet?.details} legacyWarranty={product.warranty}
@@ -78,7 +83,7 @@ export function StorefrontProductDetail({ product, deliveryRates, courierRates, 
         <section className="mt-4" aria-label="Product description">
           {!preview && product.originDisclosure && (
             <p className="mb-2 wrap-break-word text-sm leading-6 text-[#46536f]">
-              <strong className="text-[#14213d]">Country of origin</strong> · {product.originDisclosure.replace(/ \(seller declared\)$/, '')}
+              <strong className="text-[#14213d]">Country of origin</strong> · {product.originDisclosure}
             </p>
           )}
           <p className="whitespace-pre-line wrap-break-word text-base leading-7 text-[#46536f]">{product.descriptionEn}</p>
@@ -173,8 +178,11 @@ function ProductPurchaseFacts({ product, deliveryRates, courierRates, showsDeliv
 }
 
 function ProductDetails({ product, showsDelivery, preview, occasionNames }: { product: PublicProductRow; showsDelivery: boolean; preview: boolean; occasionNames?: readonly string[] }) {
+  const measurements = readSizeMeasurements(product.dimensions ?? '');
+  const dimensionsInGuide = measurements.height || measurements.width || measurements.depth;
+  const guide = product.offerSet?.details?.sizeGuide;
   const rows: Array<[string, ReactNode]> = [
-    ['Materials', product.materials], ['Dimensions', product.dimensions], ['Size', product.size], ['Colour', colourWithoutHandmadeNote(product.colour ?? '')],
+    ['Materials', product.materials], ['Dimensions', dimensionsInGuide ? null : product.dimensions], ['Size', product.size], ['Colour', colourWithoutHandmadeNote(product.colour ?? '')],
     ['Variations', product.variations], ['Specifications', product.specifications], ['Country of origin', preview && product.originDisclosure],
     ['Care', product.careInstructions], ['Safe use', product.safetyInformation],
     ['Manufactured', product.manufacturedAt == null ? null : formatNepalDateOnly(product.manufacturedAt)],
@@ -184,7 +192,7 @@ function ProductDetails({ product, showsDelivery, preview, occasionNames }: { pr
   ];
   for (const [key, label] of [
     ['brand', 'Brand'], ['model', 'Model'], ['unitContents', 'In the box'], ['packQuantity', 'Pieces in one sales unit'],
-    ['sizeGuide', 'Size guide'], ['compatibility','Compatibility'], ['power','Power, plug or battery'],
+    ['compatibility','Compatibility'], ['power','Power, plug or battery'],
   ] as const) {
     if (key === 'packQuantity' && product.offerSet?.offers.length) continue;
     const value = product.offerSet?.details?.[key];
@@ -195,13 +203,15 @@ function ProductDetails({ product, showsDelivery, preview, occasionNames }: { pr
       <h2 className="font-heading text-3xl font-semibold">The details</h2>
       {rows.some(([, value]) => Boolean(value)) ? (
         <dl className="mt-5 divide-y divide-[#e2d6c2] border-y border-[#e2d6c2] text-sm">
-          {rows.map(([label, value]) => value ? <div key={label} id={!preview && label === 'Size guide' ? 'product-size-guide' : undefined}
+          {rows.map(([label, value]) => value ? <div key={label}
             className="grid scroll-mt-44 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-3 py-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
             <dt className="wrap-break-word text-[#675b4e]">{label}</dt>
             <dd className="whitespace-pre-line wrap-break-word text-[#14213d]">{value}</dd>
           </div> : null)}
         </dl>
       ) : null}
+      <ProductSizeGuide chartSrc={product.sizeChartSrc} guide={typeof guide === 'string' ? guide : guide?.join('\n') ?? ''}
+        name={product.nameEn} dimensions={product.dimensions} preview={preview}/>
     </div>
   );
 }

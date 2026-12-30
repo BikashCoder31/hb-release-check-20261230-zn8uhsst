@@ -1,3 +1,4 @@
+import { PackingInbox } from '@/components/commerce/packing-inbox';
 import { AdminPageTitle } from '@/components/admin/page-help';
 import { env } from 'cloudflare:workers';
 import Link from 'next/link';
@@ -173,6 +174,7 @@ export default async function AdminOrdersPage({
       <AdminPageTitle>
         <h1 className="section-title">Orders &amp; delivery</h1>
       </AdminPageTitle>
+      {staff.role==='super_admin' ? <PackingInbox db={database} actor={{role:'staff',id:staff.id,authSubject:staff.authSubject}}/> : null}
       <div
         className={
           selected

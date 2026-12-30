@@ -32,6 +32,14 @@ void test('all named actions written directly into staff history have a plain de
   for(const key of keys)checkAction(key);
 });
 
+void test('Control Centre decisions and shop registration history use plain language', () => {
+  for (const action of ['changed','requested','approved','declined','withdrawn'])
+    checkAction('control.' + action);
+  for (const action of ['evidence','opened','verifyEvidence','redoEvidence','grant','note','revoke',
+    'submit','correct','cancel','reject','schedule','fee_hold','applied'])
+    checkAction('seller.conversion.' + action);
+});
+
 void test('new complaint, return, and refund steps must have a history sentence',()=>{
   const groups={
     'complaint.admin':{assign_to_me:1,investigate:1,request_customer:1,escalate:1,resolve:1,close:1,reopen:1} satisfies Record<ComplaintAdminAction,1>,

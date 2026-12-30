@@ -1,3 +1,10 @@
+import type { ParcelLimit } from '../delivery/ncm-weight-control';
+import { currentBrandNames } from './brand-directory';
+import { visibleBrand } from './brand-names';
+import { chartPhoto, isSizeChart, sizeChartIssue } from './size-chart';
+import { sizeChartGuards } from './size-chart-policy';
+import { readControl, showControl } from '@/lib/control-centre/access';
+import { continuingListingHelp, listingHelpPaused } from './listing-help';
 import { restoreDraftMessage } from './draft-visibility';
 import type {Correction} from './requested-corrections';
 import { applyPackedWeightCorrections, showCurrentPackedWeights } from './packed-weight-corrections';
@@ -40,10 +47,10 @@ export async function mediaGuard(db:D1Database,draftId:string,ownerId:string,ids
  const predicate="EXISTS(SELECT 1 FROM product_intake_media WHERE id=? AND draft_id=? AND owner_id=? AND state='ready')";
  for(const id of ids){
   const values=[id,draftId,ownerId];
-  const media=await db.prepare("SELECT size_bytes AS size,mime_type AS mime FROM product_intake_media WHERE id=? AND draft_id=? AND owner_id=? AND state='ready'")
-   .bind(...values).first<{size:number;mime:string}>();
+  const media=await db.prepare("SELECT id,size_bytes AS size,mime_type AS mime FROM product_intake_media WHERE id=? AND draft_id=? AND owner_id=? AND state='ready'")
+   .bind(...values).first<{id:string;size:number;mime:string}>();
   const sizeBytes=Number(media?.size);
-  if(!media||!Number.isSafeInteger(sizeBytes)||sizeBytes<=0||!(isProductImageType(media.mime)||media.mime==='video/mp4'))
+  if(!media||media.id!==id||!Number.isSafeInteger(sizeBytes)||sizeBytes<=0||!(isProductImageType(media.mime)||!isSizeChart(id)&&media.mime==='video/mp4'))
    throw new CategoryContractError('This file is not a supported completed upload belonging to the same private draft.',403);
   files.push({sizeBytes,mimeType:media.mime});
   statements.push(...offerGuard(db,predicate,values));
@@ -56,9 +63,9 @@ export {getProductIntakeReview,proposeProductIntakeChanges,confirmProductIntakeP
 async function readiness(db:D1Database,snapshot:IntakeSnapshot,draftId:string,ownerId:string){
  const category=await getCategoryDetailGroups(db,snapshot.categoryId),first=snapshot.offers.offers.find(row=>row.included),photos:{id:string}[]=[];
  for(let start=0;start<snapshot.mediaIds.length;start+=90){const ids=snapshot.mediaIds.slice(start,start+90);photos.push(...(await db.prepare(`SELECT id FROM product_intake_media WHERE id IN (${ids.map(()=>'?').join(',')}) AND state='ready' AND mime_type IN ('image/jpeg','image/png','image/webp')`).bind(...ids).all<{id:string}>()).results);}
- const result=evaluateCategoryReadiness(category,{...snapshot.answers,...(first?{price:first.price}:{}),coverImage:photos[0]?.id??''}),matrix=validateOfferMatrix(snapshot.offers);
+ const result=evaluateCategoryReadiness(category,{...snapshot.answers,...(first?{price:first.price}:{}),coverImage:photos.find(photo=>!isSizeChart(photo.id))?.id??''}),matrix=validateOfferMatrix(snapshot.offers);
  const offerIssues=[...offerPublicationIssues(matrix),...exchangeOfferIssues(snapshot.answers,matrix.matrix)];
- offerIssues.push(...offerPhotoIssues(matrix.matrix,new Set(photos.map(photo=>photo.id))));
+ offerIssues.push(...offerPhotoIssues(matrix.matrix,new Set(photos.filter(photo=>!isSizeChart(photo.id)).map(photo=>photo.id))));
  const identities=(await db.prepare('SELECT i.id,i.physical_json AS physical FROM product_publication_links l JOIN product_offer_identities i ON i.product_id=l.product_id WHERE l.draft_id=?').bind(draftId).all<{id:string;physical:string}>()).results;
  for(const row of matrix.matrix.offers.filter(row=>row.included)){const retained=identities.find(identity=>identity.id===row.id);if(retained&&retained.physical!==physicalOfferIdentity(row))offerIssues.push({field:'offers',offerId:row.id,reason:'A different physical unit or pack needs a new offer identity; retained stock and order history cannot be rewritten.',code:'invalid'});}
  const publication=[...result.publication,...offerIssues];
@@ -78,6 +85,12 @@ export async function prepareProductWorkspace(db:D1Database,ctx:CommandContext,i
  const versionId=crypto.randomUUID(),result={...details.result,versionId};
  const existing=await db.prepare('SELECT v.created_at AS savedAt,v.snapshot_json AS snapshot FROM product_intake_workspace_heads h JOIN product_intake_workspace_versions v ON v.id=h.version_id WHERE h.draft_id=?').bind(result.id).first<{savedAt:number;snapshot:string}>();
  const earlier=existing?JSON.parse(existing.snapshot) as IntakeSnapshot:null;
+ const chartIssue=sizeChartIssue(mediaIds,offers.offers);
+ if(chartIssue)throw new CategoryContractError(chartIssue,400);
+ const chart=chartPhoto(mediaIds);
+ const chartGuards=chart&&chart!==chartPhoto(earlier?.mediaIds??[])?await sizeChartGuards(db,input.sellerId,mediaIds):[];
+ // Keep the chart separate from the gallery even for clients that reorder files.
+ const ordered=chart?[...mediaIds.filter(id=>id!==chart),chart]:mediaIds;
  const previousRemovals=new Set(earlier?.removedMediaIds);
  const attached=new Set(mediaIds);
  const removedMediaIds=(requestedRemovals??Array.from(previousRemovals)).filter(id=>!attached.has(id));
@@ -96,7 +109,7 @@ export async function prepareProductWorkspace(db:D1Database,ctx:CommandContext,i
   if(input.packedWeightGrams!==null&&!isPackedWeightGrams(input.packedWeightGrams))throw new CategoryContractError(packedWeightRange,400);
   packedWeightGrams=input.packedWeightGrams;
  }
- const snapshot:IntakeSnapshot={formContext:form.context,categoryId:input.categoryId,answers:details.payload.answers,offers:structuredClone(offers),mediaIds,privateReview:review,
+ const snapshot:IntakeSnapshot={formContext:form.context,categoryId:input.categoryId,answers:details.payload.answers,offers:structuredClone(offers),mediaIds:ordered,privateReview:review,
   ...(removedMediaIds.length?{removedMediaIds}:{}),...(packedWeightGrams===undefined?{}:{packedWeightGrams})};
  if(existing && earlier){
   // An old editor can omit the new field. Explicit null switches a row back to the shared weight.
@@ -107,7 +120,7 @@ export async function prepareProductWorkspace(db:D1Database,ctx:CommandContext,i
   }
   await applyPackedWeightCorrections(db,result.id,existing.savedAt,snapshot,earlier);
  }
- const statements=[...details.statements,...form.statements,...removedGuards,...await mediaGuard(db,result.id,ctx.actorId,mediaIds),db.prepare('INSERT INTO product_intake_workspace_versions(id,draft_id,revision,snapshot_json,created_by,created_at) VALUES(?,?,?,?,?,?)').bind(versionId,result.id,result.revision,JSON.stringify(snapshot),ctx.actorId,ctx.now),existing?db.prepare('UPDATE product_intake_workspace_heads SET version_id=? WHERE draft_id=?').bind(versionId,result.id):db.prepare('INSERT INTO product_intake_workspace_heads(draft_id,version_id) VALUES(?,?)').bind(result.id,versionId),receipt.insert(result)];
+ const statements=[...chartGuards,...details.statements,...form.statements,...removedGuards,...await mediaGuard(db,result.id,ctx.actorId,mediaIds),db.prepare('INSERT INTO product_intake_workspace_versions(id,draft_id,revision,snapshot_json,created_by,created_at) VALUES(?,?,?,?,?,?)').bind(versionId,result.id,result.revision,JSON.stringify(snapshot),ctx.actorId,ctx.now),existing?db.prepare('UPDATE product_intake_workspace_heads SET version_id=? WHERE draft_id=?').bind(versionId,result.id):db.prepare('INSERT INTO product_intake_workspace_heads(draft_id,version_id) VALUES(?,?)').bind(result.id,versionId),receipt.insert(result)];
  return {result,statements,replayed:false,source,payload};
 }
 export async function saveProductWorkspace(db:D1Database,ctx:CommandContext,input:WorkspaceInput,additionalStatements?:(result:WorkspaceResult)=>D1PreparedStatement[]){
@@ -133,16 +146,21 @@ export async function getProductWorkspace(db:D1Database,actorId:string,id:string
  const stockIssue=usesGuidedProductEditor({legacy,publication})?firstDraftStockIssue(snapshot.offers,{allowMissing:true}):undefined;
  if(stockIssue){guidance.publication.push(stockIssue);guidance.reviewReady=false;guidance.publicationReady=false;guidance.orderingFactsReady=false;}
  const categoryReviewPending=Boolean(work&&work.firstCompleteAt===null&&work.state!=='resolved'&&await readCategoryReviewSubmission(db,work.caseId,work.versionId,actorId));
- return {...(saved?.draftShelf==='older'?{putAside:true}:{}),legacy,actorId,...draft,...snapshot,publication,categoryReviewPending,savedAt:head?.revision===draft.revision?head.savedAt:null,versionId:head?.revision===draft.revision?head.id:null,guidance,uploads,proposal:proposal?{...proposal,patch:JSON.parse(proposal.patch) as Correction & {offers?:OfferMatrix;mediaIds?:string[]}}:null,activity,case:work,submitted:work&&frozen?{versionId:work.versionId,kind:frozen.kind,snapshot:JSON.parse(frozen.snapshot) as IntakeSnapshot}:null};
+ const helpPaused=!continuingListingHelp(work,categoryReviewPending)&&!await showControl(db,'listingHelp',draft.sellerId);
+ const pricePaused = publication && !(await readControl(db,'prices',draft.sellerId)).enabled;
+ const publicBrand=snapshot.answers.brand?visibleBrand(snapshot.answers.brand,await currentBrandNames(db)):undefined;
+ return {...(helpPaused?{helpPaused:true}:{}),...(publicBrand===undefined?{}:{publicBrand}),...(pricePaused?{pricePaused:true}:{}),...(saved?.draftShelf==='older'?{putAside:true}:{}),legacy,actorId,...draft,...snapshot,publication,categoryReviewPending,savedAt:head?.revision===draft.revision?head.savedAt:null,versionId:head?.revision===draft.revision?head.id:null,guidance,uploads,proposal:proposal?{...proposal,patch:JSON.parse(proposal.patch) as Correction & {offers?:OfferMatrix;mediaIds?:string[]}}:null,activity,case:work,submitted:work&&frozen?{versionId:work.versionId,kind:frozen.kind,snapshot:JSON.parse(frozen.snapshot) as IntakeSnapshot}:null};
 }
 export interface ProductIntakeSubmission {confirmInitialStock?:true;draftId:string;versionId:string;intent:'review'|'help';note:string;replaceVersionId?:string|null;expectedCaseRevision?:string|null;expectedCaseId?:string|null}
-export async function submitProductIntake(db:D1Database,ctx:CommandContext,input:ProductIntakeSubmission,parcelLimit?:()=>number|undefined){return submitIntakeVersion(db,ctx,input,false,parcelLimit);}
+export async function submitProductIntake(db:D1Database,ctx:CommandContext,input:ProductIntakeSubmission,parcelLimit?:ParcelLimit){return submitIntakeVersion(db,ctx,input,false,parcelLimit);}
 /** Only a server-retained price snapshot may take this path; it never becomes the private editing head. */
 export async function submitRetainedPriceIntake(db:D1Database,ctx:CommandContext,input:ProductIntakeSubmission){return submitIntakeVersion(db,ctx,input,true);}
-async function submitIntakeVersion(db:D1Database,ctx:CommandContext,input:ProductIntakeSubmission,reviewOnly:boolean,parcelLimit?:()=>number|undefined){
+async function submitIntakeVersion(db:D1Database,ctx:CommandContext,input:ProductIntakeSubmission,reviewOnly:boolean,parcelLimit?:ParcelLimit){
  let workspace=await getProductWorkspace(db,ctx.actorId,input.draftId);if(!['review','help'].includes(input.intent)||typeof input.note!=='string'||input.note.length>4000)throw new CategoryContractError('Use the existing draft and a bounded ordinary product note.',400);
  const source={action:'product.intake.received',subjectType:'product_intake',subjectId:input.draftId},receipt=await commandReceipt(db,ctx,source,input);if(receipt.replayed)return receipt.result as {caseId:string;versionId:string;state:string;revision:number};
  if(workspace.putAside)throw new CategoryContractError(restoreDraftMessage);
+ const priceControl=reviewOnly?await readControl(db,'prices',workspace.sellerId):null;
+ if(priceControl&&!priceControl.enabled)throw new CategoryContractError('Price-only requests are off for this shop. Submitted requests stay in review.');
  if(reviewOnly){
   const retained=await db.prepare("SELECT snapshot_json AS snapshot,base_public_version_id AS baseVersionId FROM product_intake_workspace_versions WHERE id=? AND draft_id=? AND created_by=? AND kind='review_only'").bind(input.versionId,input.draftId,ctx.actorId).first<{snapshot:string;baseVersionId:string}>();
   if(!retained||!workspace.publication||retained.baseVersionId!==workspace.publication.currentVersionId)throw new CategoryContractError('The accepted public base changed. Retain the price request and compare the current public version.');
@@ -151,12 +169,15 @@ async function submitIntakeVersion(db:D1Database,ctx:CommandContext,input:Produc
  // A retained price request has its own immutable facts; a later private edit does not replace them.
  if(!workspace.versionId||!reviewOnly&&ctx.expectedRevision!==String(workspace.revision)||workspace.versionId!==input.versionId)throw new CategoryContractError('The saved draft changed. Compare and explicitly send the current version.');
  // Use the saved version, after replay. Unfinished drafts and requests for help stay available.
+ let weightGuards: D1PreparedStatement[] = [];
  if(input.intent==='review' && parcelLimit){
-  const maxGrams=parcelLimit();
+  const pricing=await parcelLimit();
+  const maxGrams=typeof pricing==='number'?pricing:pricing?.tariff?.maxGrams;
+  if(pricing && typeof pricing!=='number') weightGuards=pricing.guards();
   const weightIssue=maxGrams===undefined?null:packedWeightIssue(workspace.offers,workspace.packedWeightGrams,maxGrams);
   if(weightIssue)throw new CategoryContractError(weightIssue,400);
  }
- if(workspace.publication?.needsRebase&&input.intent==='review')throw new CategoryContractError('The shop page changed. Compare it with your draft and confirm the new version before you send it again. You can still ask for help.');
+ if(workspace.publication?.needsRebase&&input.intent==='review')throw new CategoryContractError('The shop page changed. Compare it with your draft and confirm the new version before you send it again.');
  if(input.confirmInitialStock!==undefined&&(input.confirmInitialStock!==true||input.intent!=='review'||reviewOnly))
   throw new CategoryContractError('Only the seller can confirm stock when sending a new product for review.',400);
  const categoryReviewPending=!reviewOnly&&input.intent==='review'&&!workspace.legacy&&!workspace.publication?.currentVersionId
@@ -177,11 +198,18 @@ async function submitIntakeVersion(db:D1Database,ctx:CommandContext,input:Produc
  if(previous&&(input.expectedCaseId!==undefined?input.expectedCaseId!==previous.caseId:previous.cycleNumber>0))throw new CategoryContractError('The review cycle changed. Compare the exact current case before sending.');
  const ownerGuard=()=>offerGuard(db,"EXISTS(SELECT 1 FROM product_intake_drafts d JOIN users u ON u.id=d.owner_id JOIN seller_profiles s ON s.id=d.seller_id WHERE d.id=? AND d.owner_id=? AND s.user_id=u.id AND u.status='active' AND d.revision=? AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller')))",[input.draftId,ctx.actorId,workspace.revision]);
  if(prior&&old&&firstCounts)throw new CategoryContractError('This product was already sent. Check the latest stock before confirming.');
- if(prior&&old){const result={caseId:old.caseId,versionId:old.versionId,state:old.state,revision:old.revision};await db.batch([...ownerGuard(),...offerGuard(db,'EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND revision=?)',[old.caseId,old.revision]),receipt.insert(result)]);return result;}
+ if(prior&&old){const result={caseId:old.caseId,versionId:old.versionId,state:old.state,revision:old.revision};await db.batch([...ownerGuard(),...offerGuard(db,'EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND revision=?)',[old.caseId,old.revision]),receipt.insert(result),...weightGuards]);return result;}
  if(old&&(input.expectedCaseRevision!==String(old.revision)||old.versionId!==input.versionId&&input.replaceVersionId!==old.versionId))throw new CategoryContractError('Compare the submitted version and explicitly replace it before sending a changed candidate.');
  if(previous?.state==='resolved'&&(input.expectedCaseRevision!==String(previous.revision)||input.replaceVersionId!==previous.versionId))throw new CategoryContractError('Compare the closed case and current public version before starting a new review.');
+ // An incomplete review request creates the same help task as an explicit question.
+ // Keep existing work and exact retries available even after a pause.
+ const newHelp=route==='assistance'&&!continuingListingHelp(old,workspace.categoryReviewPending);
+ const helpAccess=newHelp?await readControl(db,'listingHelp',workspace.sellerId):null;
+ if(helpAccess&&!helpAccess.enabled)throw new CategoryContractError(listingHelpPaused);
  const state=submitForReview?'submitted':'details_needed',revision=old?old.revision+1:0,eventId=crypto.randomUUID(),firstComplete=old?.firstCompleteAt??(submitForReview?ctx.now:null),triageDue=old?.triageDueAt??calculateServiceDueAt({startedAt:ctx.now,amount:1,unit:'service_day',calendarVersion:CONTINUOUS_CALENDAR_VERSION}),reviewDue=old?.reviewDueAt??(firstComplete===null?null:calculateServiceDueAt({startedAt:firstComplete,amount:1,unit:'service_day',calendarVersion:CONTINUOUS_CALENDAR_VERSION})),result={caseId,versionId:input.versionId,state,revision};
- const statements=[...ownerGuard(),...(previous&&!old?offerGuard(db,"EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND revision=? AND state='resolved')",[previous.caseId,previous.revision]):[]),...(old?offerGuard(db,'EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND revision=?)',[caseId,old.revision]):[]),old?db.prepare('UPDATE product_intake_cases SET version_id=?,revision=?,state=?,first_complete_at=?,review_due_at=?,last_event_id=?,active_proposal_id=NULL WHERE id=?').bind(input.versionId,revision,state,firstComplete,reviewDue,eventId,caseId):db.prepare('INSERT INTO product_intake_cases(id,draft_id,cycle_number,version_id,revision,state,first_requested_at,triage_due_at,first_complete_at,review_due_at,last_event_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(caseId,input.draftId,cycleNumber,input.versionId,revision,state,ctx.now,triageDue,firstComplete,reviewDue,eventId),db.prepare("UPDATE product_intake_proposals SET state='superseded' WHERE case_id=? AND state='pending'").bind(caseId),db.prepare('INSERT INTO product_intake_events(id,case_id,version_id,event_key,kind,actor_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(eventId,caseId,input.versionId,eventKey,'received',ctx.actorId,JSON.stringify({note:input.note.trim(),intent:input.intent,...(firstCounts?{confirmedInitialStock:true}:{}),issues:workspace.guidance.publication,...(categoryReviewPending?{categoryReviewPending:true}:{})}),ctx.now),receipt.insert(result)];
+ const pendingChart=input.intent==='review'&&!submitForReview&&chartPhoto(workspace.mediaIds)!==chartPhoto(workspace.publication?.current?.mediaIds??[]);
+ const chartGuards=pendingChart?await sizeChartGuards(db,workspace.sellerId,workspace.mediaIds):[];
+ const statements=[...chartGuards,...(priceControl?.guards()??[]),...ownerGuard(),...(previous&&!old?offerGuard(db,"EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND revision=? AND state='resolved')",[previous.caseId,previous.revision]):[]),...(old?offerGuard(db,'EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND revision=?)',[caseId,old.revision]):[]),old?db.prepare('UPDATE product_intake_cases SET version_id=?,revision=?,state=?,first_complete_at=?,review_due_at=?,last_event_id=?,active_proposal_id=NULL WHERE id=?').bind(input.versionId,revision,state,firstComplete,reviewDue,eventId,caseId):db.prepare('INSERT INTO product_intake_cases(id,draft_id,cycle_number,version_id,revision,state,first_requested_at,triage_due_at,first_complete_at,review_due_at,last_event_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(caseId,input.draftId,cycleNumber,input.versionId,revision,state,ctx.now,triageDue,firstComplete,reviewDue,eventId),db.prepare("UPDATE product_intake_proposals SET state='superseded' WHERE case_id=? AND state='pending'").bind(caseId),db.prepare('INSERT INTO product_intake_events(id,case_id,version_id,event_key,kind,actor_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(eventId,caseId,input.versionId,eventKey,'received',ctx.actorId,JSON.stringify({note:input.note.trim(),intent:input.intent,...(firstCounts?{confirmedInitialStock:true}:{}),issues:workspace.guidance.publication,...(categoryReviewPending?{categoryReviewPending:true}:{})}),ctx.now),receipt.insert(result)];
  if(submitForReview){
   const candidate=await prepareProductPublicationCandidate(db,ctx,{draftId:input.draftId,caseId,workspaceVersionId:input.versionId});
   statements.push(...candidate.statements);
@@ -194,6 +222,8 @@ async function submitIntakeVersion(db:D1Database,ctx:CommandContext,input:Produc
  const taskId=crypto.randomUUID();
  const taskType=firstComplete===null?'product_intake_help':'product_intake_review',startedAt=firstComplete??old?.firstRequestedAt??ctx.now;
  statements.push(db.prepare('INSERT OR IGNORE INTO review_tasks(id,source_type,source_id,source_revision,started_at,due_at,calendar_version,has_deadline,updated_at) VALUES(?,?,?,?,?,?,?,1,?)').bind(taskId,taskType,caseId,caseId,startedAt,firstComplete===null?triageDue:reviewDue,CONTINUOUS_CALENDAR_VERSION,ctx.now),...await operationalBusinessNotificationStatements(db,{kind:'product.intake',sourceId:caseId,eventId,status:state,actorId:ctx.actorId,now:ctx.now,detail:categoryReviewPending?'Your full product was received. Hastabazaar will review the category and submitted details before publication.':input.intent==='help'?'We received your question. Check the reply in this draft before you send it for review.':state==='details_needed'?'We need more details before review. Check the missing details in this draft.':'The exact product candidate was received for review. Your next private edits will not change the submitted version.'}));
+ if(helpAccess)statements.push(...helpAccess.guards());
+ statements.push(...weightGuards);
  try{await db.batch(statements);}catch(error){const retry=await commandReceipt(db,ctx,source,input);if(retry.replayed)return retry.result as typeof result;throw new CategoryContractError(/constraint|conflict|guard/i.test(String(error))?'The draft or assistance case changed. Compare the recorded result before sending again.':'Sending was not confirmed. Keep and retry this exact request.',/constraint|conflict|guard/i.test(String(error))?409:503);}
  await routeNewReviewTask(db,{taskId},ctx.now);
  return result;

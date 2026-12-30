@@ -21,6 +21,7 @@ import { SecurityStore, type SecuritySnapshot } from './store';
 interface SetupOptions {
   userId: string;
   sessionHash: string;
+  expectedStatus?: AccountSecurity['status'];
   now?: number;
   linkedStatements?: D1PreparedStatement[];
 }
@@ -33,6 +34,7 @@ interface ClaimOptions extends SetupOptions {
 }
 interface ActivateOptions extends SetupOptions {
   setupId: string;
+  beforeActivation?: () => Promise<void>;
   recoverySaved: boolean;
   passwordVerifiedAt: number;
   targetSessionHash?: string;
@@ -191,7 +193,7 @@ export class MfaService {
   ): Promise<{ setupId: string; secret: string; expiresAt: number }> {
     const now = this.now(options.now);
     this.session(options.sessionHash);
-    const account = await this.account(options.userId);
+    const account = await this.account(options.userId, options.expectedStatus);
     const currentProof =
       account.value.status === 'active'
         ? await this.freshProof(account.value, options.sessionHash, now)
@@ -229,7 +231,7 @@ export class MfaService {
     options: SetupOptions & { setupId: string; code: string },
   ): Promise<{ setupId: string; codes: string[] }> {
     const now = this.now(options.now);
-    const account = await this.account(options.userId);
+    const account = await this.account(options.userId, options.expectedStatus);
     const setup = this.pending(
       account.value,
       options.sessionHash,
@@ -274,7 +276,7 @@ export class MfaService {
       throw new SecurityStateError(
         'Save your recovery codes before activating MFA.',
       );
-    const account = await this.account(options.userId);
+    const account = await this.account(options.userId, options.expectedStatus);
     const setup = this.pending(
       account.value,
       options.sessionHash,
@@ -314,6 +316,8 @@ export class MfaService {
       },
       setup: null,
     };
+    // An invalid or stale confirmation must not mark the installation ready.
+    await options.beforeActivation?.();
     return this.claim(account, next, options, now, continuation);
   }
 
@@ -464,10 +468,12 @@ export class MfaService {
     return proof;
   }
 
-  private async account(userId: string) {
+  private async account(userId: string, expectedStatus?: AccountSecurity['status']) {
     const account = await this.store.readAccount(userId);
     if (!account)
       throw new SecurityStateError('Security setup has not been initialized.');
+    if (expectedStatus && account.value.status !== expectedStatus)
+      throw new SecurityStateError('Your security settings changed. Reload and check them again.');
     return account;
   }
   private async activeAccount(userId: string) {

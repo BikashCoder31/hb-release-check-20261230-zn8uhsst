@@ -1,4 +1,5 @@
 import { returnHoldSql, unpaidDebtSql, reservedReturnSql } from '../../payments/registered-earnings';
+import { requireIndependentDecision } from '../../admin/pending-decision';
 import { independentLedgerSql, independentOrderItemSql } from '../../payments/company-owned';
 import {ledgerFonepayReadySql} from '../../payments/fonepay-settlement-sql';
 import { formAnswerSourceSql, formAnswerSnapshotMatches } from '../../forms/answer-proof';
@@ -1138,6 +1139,9 @@ export async function preparePayoutOperationStatements(
   const stateGuardId=crypto.randomUUID();
   const payoutModelGuardId=crypto.randomUUID();
   const advancesSettlement=['approved','processing','paid'].includes(toStatus);
+  // The verified bank execution packet has its own funding and actor checks.
+  // The approval desk and bulk payout run both use this pending decision.
+  if (!execution) requireIndependentDecision(options.actorId, current.preparedBy, PayoutConflictError);
   const statements:D1PreparedStatement[] = [
     database
       .prepare(

@@ -166,6 +166,8 @@ void test('settings find real destinations and save, cancel and end a Nepal-time
       await page.goto(origin + '/');
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       const search = page.getByRole('searchbox');
+      await search.fill('packing');
+      assert.equal(await page.getByRole('link', { name: /Control Centre/ }).getAttribute('href'), '/admin/control-centre');
       await search.fill('email');
       await page.getByText(/No settings match/).waitFor();
       await search.fill('AI help');

@@ -4,7 +4,9 @@ import { AdminPageTitle } from '@/components/admin/page-help';
 import { DeliveryRateSettings } from '@/components/admin/delivery-rate-settings';
 import { taskTime } from '@/lib/admin/task-time';
 import { requireStaffPage } from '@/lib/auth/staff';
-import { ncmWeightTariff } from '@/lib/delivery/ncm-weight-price';
+import { readNcmWeights } from '@/lib/delivery/ncm-weight-control';
+import { readDeliveryFunding } from '@/lib/checkout/delivery-funding';
+import { readControl } from '@/lib/control-centre/access';
 import { ncmRateCheckout } from '@/lib/delivery/ncm-checkout';
 import { deliveryChargeForStores } from '@/lib/checkout/delivery-rates';
 import { requireDatabase } from '@/lib/db/d1';
@@ -13,14 +15,12 @@ import { formatPaisaExact } from '@/lib/marketplace/money-display';
 
 export const dynamic = 'force-dynamic';
 
-function ParcelPricing() {
-  let tariff;
-  try {
-    tariff = ncmWeightTariff(env);
-  } catch {
-    return <p role="alert">We can’t price delivery. Ask the site manager to check HB_NCM_WEIGHT_TARIFF in cPanel.</p>;
-  }
-  if (!tariff) return <p>Checkout uses the route price alone. Ask the site manager to set up packed weights in cPanel.</p>;
+async function ParcelPricing({ db }: { db: D1Database }) {
+  const pricing = await readNcmWeights(db, env).catch(() => null);
+  if (!pricing) return <p role="alert">We can’t price delivery. Check weight charges in the Control Centre.</p>;
+  if (pricing.paused) return <p role="alert">NCM quotes and bookings are paused. Check the weight charges in the Control Centre.</p>;
+  const { tariff } = pricing;
+  if (!tariff) return <p>Checkout uses the route price alone. Set up weight charges in the Control Centre.</p>;
   return <>
     <p>Each shop sends one parcel. The route price covers the first {tariff.includedGrams / 1000} kg.
       Each extra kg adds {tariff.extraBpsPerKg / 100}% of that price. A half kg adds half as much.</p>
@@ -39,6 +39,8 @@ export default async function DeliveryRatesPage() {
     'SELECT id,reason,created_at AS createdAt FROM delivery_rate_versions ORDER BY created_at DESC LIMIT 20',
   ).all<{id: string; reason: string; createdAt: number}>();
   const valley = rates.zones.valley;
+  const [funding, subsidy] = await Promise.all([readDeliveryFunding(db).catch(() => null), readControl(db, 'deliverySubsidy')]);
+  const budget = (subsidy.setting.rule.deliveryBudgetRs ?? 0) * 100;
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -50,7 +52,7 @@ export default async function DeliveryRatesPage() {
       {ncmRateCheckout(env) ? <>
         <h2 className="font-heading text-xl">Nepal Can Move sets the delivery fees</h2>
         <p>Checkout checks the price from each shop to the buyer. If a price is missing, checkout waits.</p>
-        <ParcelPricing />
+        <ParcelPricing db={db} />
         <p>The rates below apply only to manual delivery. Changing them will not change Nepal Can Move prices.</p>
       </> : <>
       <h2 className="font-heading text-xl">How much will the buyer pay?</h2>
@@ -63,6 +65,17 @@ export default async function DeliveryRatesPage() {
           Each additional distinct store adds 50% of the same rate.</p>
       </details>
       </>}
+    </section>
+    <section className="space-y-2 rounded-2xl border bg-card p-5">
+      <h2 className="font-heading text-xl">Delivery discounts</h2>
+      <p>Hastabazaar pays part of the delivery fee for each eligible order. Courier prices stay the same.</p>
+      {funding ? <>
+        <p>Used {formatPaisaExact(funding.spentPaisa)} across {funding.orders} orders, including cancelled orders.</p>
+        {['on', 'selected'].includes(subsidy.setting.rule.mode)
+          ? <p>{formatPaisaExact(Math.max(0, budget - funding.spentPaisa))} left from {formatPaisaExact(budget)}. Each new offer needs room for the full limit of {formatPaisaExact(subsidy.setting.rule.deliveryCapRs! * 100)}.</p>
+          : <p>New delivery discounts are off.</p>}
+      </> : <p role="alert">Ask site support to check the delivery discount records.</p>}
+      <Link className="inline-flex min-h-11 items-center underline" href="/admin/control-centre?update=11">Manage discounts and NCM weight charges</Link>
     </section>
     <DeliveryRateSettings key={rates.version} rates={rates} />
     <section className="rounded-2xl border bg-card" aria-label="Rate history">

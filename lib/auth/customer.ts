@@ -16,6 +16,7 @@ export interface CustomerUser {
   displayName: string;
   locale: 'en-NP' | 'ne-NP';
   isSuperAdmin: 0 | 1;
+  isAdmin?: 0 | 1;
 }
 
 export class CustomerAuthorizationError extends Error {
@@ -44,7 +45,11 @@ async function findCustomerBySubject(
       EXISTS (
         SELECT 1 FROM user_roles AS staff_roles
         WHERE staff_roles.user_id = users.id AND staff_roles.role = 'super_admin'
-      ) AS isSuperAdmin
+      ) AS isSuperAdmin,
+      EXISTS (
+        SELECT 1 FROM user_roles AS staff_roles
+        WHERE staff_roles.user_id = users.id AND staff_roles.role = 'admin'
+      ) AS isAdmin
      FROM users
      INNER JOIN user_roles ON user_roles.user_id = users.id AND user_roles.role = 'customer'
      WHERE users.auth_subject = ? AND users.status = 'active' LIMIT 1`,

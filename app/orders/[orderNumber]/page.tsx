@@ -1,3 +1,9 @@
+import { DeliveryChange } from '@/components/commerce/delivery-change';
+import { readDeliveryChange } from '@/lib/orders/delivery-change';
+import { OrderAdjustment } from '@/components/commerce/order-adjustment';
+import { externalAdjustmentCourier, readOrderAdjustments } from '@/lib/orders/order-adjustment';
+import { PackingChange } from '@/components/commerce/packing-change';
+import { readPackingChanges } from '@/lib/orders/packing-change';
 import { ProductPromiseSummary } from '@/components/catalog/product-promises';
 import {OrderOfferDetails} from '@/components/commerce/order-offer-details';
 import { customerCodSchemaAvailable, getFirstCodReview } from '@/lib/orders/first-cod-review';
@@ -47,6 +53,7 @@ import { listReturnsForCustomerReceipt } from '@/lib/db/repositories/returns';
 import { listComplaintsForCustomerReceipt } from '@/lib/db/repositories/complaints';
 import { getCustomerUser } from '@/lib/auth/customer';
 import { MANUAL_BANK_TRANSFER_WINDOW_MS, MANUAL_PAYMENT_REVIEW_WITHOUT_DEADLINE } from '@/lib/payments/manual-payment-deadline';
+import { bankAccountReviewNotice, issuedBankAccountSql } from '@/lib/payments/issued-bank-account';
 import { BANK_TRANSFER_CONFIRMATION_NOTICE, BANK_TRANSFER_REPORT_REQUIREMENTS, COD_CONFIRMATION_NOTICE, ONE_HOUR_BANK_TRANSFER_NOTICE, orderPresentation } from '@/lib/commerce/order-presentation';
 
 export const dynamic = 'force-dynamic';
@@ -100,10 +107,12 @@ export default async function OrderReceiptPage({
   }
   const receiptOrder = await database
     .prepare(`SELECT id,customer_id AS customerId,
+      (SELECT MAX(e.created_at) FROM order_response_events e WHERE e.order_id=orders.id
+        AND e.case_state='delivery_corrected' AND e.source_key LIKE 'delivery-change:%') AS correctedAt,
       EXISTS(SELECT 1 FROM payments p WHERE p.order_id=orders.id AND p.provider='fonepay') AS fonepay
       FROM orders WHERE order_number=?`)
     .bind(orderNumber)
-    .first<{ id: string; customerId: string | null; fonepay: number }>();
+    .first<{ id: string; customerId: string | null; fonepay: number; correctedAt:number|null }>();
   const isFonepay = Boolean(receiptOrder?.fonepay);
   const isBankTransfer = receipt.paymentMode === 'prepaid' && !isFonepay;
   const codReview = receiptOrder
@@ -150,7 +159,7 @@ export default async function OrderReceiptPage({
       </div>
     );
   }
-  const [returnCases, complaints, parcels, questions, aftercare, bank, shippingHistory] = await Promise.all([
+  const [returnCases, complaints, parcels, questions, aftercare, bank, shippingHistory, packingChanges, deliveryChange, adjustments] = await Promise.all([
     listReturnsForCustomerReceipt(database, orderNumber, receiptTokenHash, customer?.userId ?? null),
     listComplaintsForCustomerReceipt(database, orderNumber, receiptTokenHash, customer?.userId ?? null),
     parcelsPromise,
@@ -159,6 +168,7 @@ export default async function OrderReceiptPage({
     isBankTransfer && ownedOrder ? database.prepare(`SELECT o.status,o.payment_mode AS paymentMode,w.paid_at AS paymentVerified,w.released_at AS paymentReleased,
         w.issued_at AS paymentIssued,w.deadline_at AS paymentDeadline,w.cutoff_at AS paymentCutoff,w.closed_at AS paymentClosed,
         c.current_state AS claimStatus,${checkoutCommitClock(database)} AS now,
+        CASE WHEN ${issuedBankAccountSql('w.order_id')} THEN 0 ELSE 1 END AS accountReview,
         CASE WHEN b.payable_paisa>b.received_paisa THEN b.payable_paisa-b.received_paisa ELSE NULL END AS remainingPaisa,
         CASE WHEN EXISTS(SELECT 1 FROM manual_payment_exceptions x WHERE x.order_id=w.order_id
           AND x.kind IN('receipt_reversal','cancelled_money','expired_money') AND x.state<>'resolved') THEN 1 ELSE 0 END AS paymentException
@@ -170,7 +180,25 @@ export default async function OrderReceiptPage({
       FROM parcel_operation_events e JOIN shipping_jobs j ON j.id=e.shipping_job_id
       WHERE j.order_id=? AND j.direction='outbound' AND e.action IN('fail','retry','return_to_origin','receive_return')
       ORDER BY e.created_at DESC,e.id DESC LIMIT 40`).bind(receiptOrder.id).all<ShippingEvent>() : null,
+    ownedOrder || (!customer && receiptTokenHash && receiptOrder?.customerId===null)
+      ? readPackingChanges(database,orderNumber,{role:'customer',customer:customer?{id:customer.userId,authSubject:customer.authSubject}:null,receiptTokenHash})
+      : null,
+    customer && ownedOrder && receipt.paymentMode==='cod' && receipt.status==='confirmed' && !codReview
+      ? readDeliveryChange(database,orderNumber,customer).catch(()=>null)
+      : null,
+    customer && ownedOrder ? readOrderAdjustments(database,orderNumber,{
+      role:'customer',customer:{id:customer.userId,authSubject:customer.authSubject},receiptTokenHash:null,
+    },externalAdjustmentCourier(env)).catch(()=>null) : null,
   ]);
+  const customShops = new Set<string>();
+  if(customer && ownedOrder) {
+    const rows=await database.prepare(`SELECT DISTINCT i.seller_id AS seller FROM order_items i
+      JOIN orders o ON o.id=i.order_id JOIN order_fulfillment_holds h ON h.order_item_id=i.id
+      WHERE i.order_id=? AND o.customer_id=? AND i.fulfillment_status='confirmed'
+        AND h.source_type='custom_production' AND h.ended_at IS NULL`)
+      .bind(ownedOrder.id,customer.userId).all<{seller:string}>();
+    for(const row of rows.results) customShops.add(row.seller);
+  }
   const historyKind = query?.historyKind ?? 'checkout';
   if (!['checkout', 'return', 'complaint'].includes(historyKind)) notFound();
   const historyAt = query?.historyAt ? Number(query.historyAt) : NaN;
@@ -282,9 +310,10 @@ export default async function OrderReceiptPage({
               {isBankTransfer && receipt.paymentStatus === 'unpaid' && receipt.status === 'placed'
                 ? <p className="mt-3 rounded-xl bg-[#F1E4C5] px-3 py-2.5 text-sm leading-relaxed text-[#344766]">{bankDue && bank?.claimStatus === 'needs_information'
                     ? `We need more details to check your transfer. ${BANK_TRANSFER_REPORT_REQUIREMENTS} You don’t need to pay again.`
+                    : bank?.accountReview ? bankAccountReviewNotice
                     : bank?.paymentCutoff === MANUAL_PAYMENT_REVIEW_WITHOUT_DEADLINE
                       ? 'Your order stays open while Hastabazaar verifies your transfer.'
-                      : bank && bank.paymentDeadline != null && bank.paymentDeadline - bank.paymentIssued === MANUAL_BANK_TRANSFER_WINDOW_MS
+                      : bankDue && bank && bank.paymentDeadline != null && bank.paymentDeadline - bank.paymentIssued === MANUAL_BANK_TRANSFER_WINDOW_MS
                         ? ONE_HOUR_BANK_TRANSFER_NOTICE : BANK_TRANSFER_CONFIRMATION_NOTICE}</p>
                 : null}
               {bankDue && bankHref ? <Link href={bankHref} className={`${solidLink} mt-3`}>{bank?.claimStatus === 'needs_information' ? 'Update payment' : 'How to pay'}</Link> : null}
@@ -297,7 +326,10 @@ export default async function OrderReceiptPage({
             }) : null}
             {parcels.map((parcel, index) => {
               const question = questions.find(row => row.sellerId === parcel.sellerId && !row.answered);
-              const parcelState = customerParcelState({ status: parcel.status, companyHandled: parcel.companyHandled, proposedDate: Boolean(question), bankDue, bankReview, codPending });
+              const adjustment = adjustments?.find(view => view.sellerId === parcel.sellerId);
+              const packing = packingChanges?.get(parcel.sellerId);
+              const answerPacking = packing?.previous?.action==='offer' && !packing.cancelled;
+              const parcelState = customerParcelState({ status: parcel.status, companyHandled: parcel.companyHandled, combinedShipping: parcel.combinedShipping, proposedDate: Boolean(question) || answerPacking, bankDue, bankReview, codPending });
               const description = question ? 'The seller asked for a new ready date. See the question above.'
                 : parcel.status === 'dispatched' ? 'This parcel has been handed to the courier.'
                 : parcel.status === 'delivered' ? 'This parcel has arrived.'
@@ -331,6 +363,13 @@ export default async function OrderReceiptPage({
                       );
                     })}
                   </ul>
+                  {customer && adjustment ? <OrderAdjustment audience="customer" actorId={customer.userId} orderNumber={receipt.orderNumber} view={adjustment}/> : null}
+                  {customer && deliveryChange?.sellerId===parcel.sellerId ? <DeliveryChange actorId={customer.userId} orderNumber={receipt.orderNumber} view={deliveryChange}/> : null}
+                  {customShops.has(parcel.sellerId) && <p className="mt-2 rounded-xl bg-[#f8f4ec] p-3 text-sm">
+                    Your shop is checking custom work before packing.{' '}
+                    <Link href="/account#product-questions" className="inline-flex min-h-11 items-center font-semibold underline">See the design in Product questions</Link>
+                  </p>}
+                  {packing ? <PackingChange audience="customer" actorId={customer?.userId??null} orderNumber={receipt.orderNumber} view={packing}/> : null}
                   {canReviewCancellation && ['placed', 'confirmed', 'packing', 'ready_for_pickup', 'pickup_requested', 'label_pending', 'label_ready', 'pickup_scheduled'].includes(parcel.status) ? (
                     <Link href={`${base}?cancel=1&parcel=${encodeURIComponent(parcel.sellerId)}`} className={textLink}>Cancel this parcel</Link>
                   ) : null}
@@ -448,7 +487,7 @@ export default async function OrderReceiptPage({
 
           </div>
           <aside className="min-w-0 space-y-4">
-            <DeliveryAddress receipt={receipt} />
+            <DeliveryAddress receipt={receipt} correctedAt={receiptOrder?.correctedAt} />
             <Payment receipt={receipt} paymentLabel={paymentLabel} bankHref={bankHref} />
             <section className={panel}>
               <h2 className="text-lg font-bold">Documents</h2>
@@ -489,7 +528,7 @@ export default async function OrderReceiptPage({
   );
 }
 
-function DeliveryAddress({ receipt }: { receipt: OrderReceipt }) {
+function DeliveryAddress({ receipt, correctedAt }: { receipt: OrderReceipt; correctedAt?: number | null }) {
   const address = receipt.address;
   return (
     <section className={panel}>
@@ -499,7 +538,9 @@ function DeliveryAddress({ receipt }: { receipt: OrderReceipt }) {
         {receipt.recipientEmail ? <p>{receipt.recipientEmail} (delivery messages only)</p> : null}
         <p>{address.ward ? `Ward ${address.ward}, ` : ''}{address.locality}, {address.municipality}, {address.district}, {address.province}</p>
         {address.landmark ? <p className="text-[#655848]">Near {address.landmark}</p> : null}
+        {address.postalCode ? <p>Postal code {address.postalCode}</p> : null}
       </address>
+      {correctedAt ? <p className="text-xs text-[#655848]">Delivery details updated on {customerDateTime(correctedAt)} Nepal time. Your saved addresses stayed the same.</p> : null}
     </section>
   );
 }
@@ -524,6 +565,7 @@ function Payment({ receipt, paymentLabel, bankHref }: { receipt: OrderReceipt; p
           <dt>{receipt.paymentMode === 'prepaid' ? 'Order total' : 'Cash on delivery total'}</dt><dd>{formatPaisaExact(receipt.grandTotalPaisa)}</dd>
         </div>
       </dl>
+      {receipt.deliverySavingPaisa ? <p className="text-sm text-[#205d42]">Hastabazaar paid {formatPaisaExact(receipt.deliverySavingPaisa)} towards delivery. Your total already includes this saving.</p> : null}
       {receipt.refundedPromoDiscountPaisa > 0 ? <p className="text-xs text-[#655848]">Promo savings removed by refunds: {formatPaisaExact(receipt.refundedPromoDiscountPaisa)}</p> : null}
       {hasCustomerServiceFee(receipt.customerServiceFee) ? (
         <CustomerServiceFeeBreakdown {...receipt.customerServiceFee} campaignName={receipt.customerServiceFee.campaign?.name ?? null}

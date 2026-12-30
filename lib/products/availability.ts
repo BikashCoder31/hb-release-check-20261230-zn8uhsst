@@ -7,7 +7,7 @@ import {offerAuthority,offerGuard,offerReason,OfferError,confirmProductRead,prod
 import {publicationHead} from './publication-candidates';
 import {publicProductVisibility,publicProductEligibility,publicationSellerEligibility} from './eligibility';
 import {productAvailabilityState,availabilityStateGuard,type ProductAvailabilityState} from './availability-state';
-import {getSellerReadiness} from '../sellers/readiness';
+import {getStudioReadiness} from '../sellers/studio-readiness';
 import {sellerOrderReadinessGuards} from '../sellers/order-readiness-guards';
 import {initialStockPlan,type OfferDraft,type OfferMatrix} from './offer-contracts';
 export type ProductAvailabilityAction='owner_pause'|'owner_resume'|'owner_stop'|'owner_restore'|'staff_withdraw'|'staff_restore';
@@ -55,7 +55,7 @@ async function stockOptions(db:D1Database,productId:string){
 }
 export async function getProductAvailability(db:D1Database,actorId:string,productId:string,now:number=Date.now(),staffView=false){
  const product=await productSource(db,productId),owner=!staffView&&product.ownerId===actorId,readGuards=await authority(db,actorId,productId,!owner);
- const [state,head,offers,readiness,visibility,allocations]=await Promise.all([productAvailabilityState(db,productId),publicationHead(db,productId),stockOptions(db,productId),getSellerReadiness(db,product.sellerId,now),readVisibility(db,productId,now),getProductStockAllocations(db,productId)]);
+ const [state,head,offers,readiness,visibility,allocations]=await Promise.all([productAvailabilityState(db,productId),publicationHead(db,productId),stockOptions(db,productId),getStudioReadiness(db,product.sellerId,now),readVisibility(db,productId,now),getProductStockAllocations(db,productId)]);
  // Give the owner a way to correct a first count while the new listing is in review.
  // Private candidates must never supply names or availability for a published version.
  const review=owner&&!head?.currentVersionId&&head?.pendingVersionId

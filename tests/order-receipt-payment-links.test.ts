@@ -4,6 +4,13 @@ import test from 'node:test';
 import { renderToReadableStream } from 'react-dom/server';
 import { commerceOrderFixture } from './helpers/commerce-order-fixture';
 import { readCustomerOrderList } from '../lib/orders/customer-order-list';
+import { readAccountYourTurn } from '../app/account/account-overview-data';
+import { getCompanyPaymentInstruction, retireCompanyAccount } from '../lib/payments/company-accounts';
+import { processManualPaymentWindows } from '../lib/payments/payment-maintenance';
+import { addBusinessEmailDetails } from '../lib/email/business-message-details';
+import { businessEmailLayout } from '../lib/email/business-message';
+import { bankTransferSubjects } from '../lib/operations/message-event-catalog';
+import { deliverBusinessEmails } from '../lib/operations/business-notifications';
 import { checkFonepayPayment, requestFonepayQr } from '../lib/payments/fonepay-checkout-orders';
 import { checkoutFonepay, paymentClient } from '../lib/payments/fonepay-service';
 import { localInvoiceDatabase } from '../lib/staging/local-invoice-database';
@@ -81,6 +88,52 @@ for (const method of ['fonepay', 'bank', 'cod'] as const) {
       if (method === 'bank') {
         assert.ok(html.includes('href="/account/payments/' + encodeURIComponent(f.orderId) + '"'));
         assert.match(html, /View bank instructions and payment/);
+        assert.match(html, /How to pay/);
+        const dashboard = () => readAccountYourTurn(f.database, {
+          userId: buyerId, authSubject: buyerId, displayName: 'Test buyer', locale: 'en-NP',
+          email: 'buyer@local.hastabazaar.test', phone: null, isSuperAdmin: 0,
+        });
+        const instruction = () => getCompanyPaymentInstruction(f.database, f.orderId, buyerId);
+        const email = async () => {
+          const row = {userId: buyerId, authSubject: buyerId, email: 'buyer@local.hastabazaar.test', audience: 'customer',
+            relatedType: 'order_payment', relatedId: f.orderId, subject: bankTransferSubjects.issued, body: '',
+            template: 'business.payment.order', requestId: 'pending-bank-message'};
+          await addBusinessEmailDetails(f.database, row, Date.now());
+          return businessEmailLayout(row, new URL('https://shop.test/account/payments/' + f.orderId));
+        };
+        assert.equal((await dashboard()).banks.length, 1);
+        assert.match((await email()).headline, /Pay|transfer/);
+        const original = await instruction();
+        assert.equal(original.requiresAccountReview, false);
+        const revision = f.sqlite.prepare('SELECT revision FROM company_payment_account_versions WHERE id=?').get(original.accountVersionId)!.revision;
+        const job = f.sqlite.prepare(`SELECT id FROM notification_messages WHERE related_id=? AND channel='email'
+          AND audience_role='customer' AND subject_en=?`).get(f.orderId, bankTransferSubjects.issued);
+        assert.ok(job);
+        const delivery = await deliverBusinessEmails(f.database, {
+          transport: 'capture',
+          // Retire the account after composition and before the final delivery check.
+          async reserveQueuedSend() {
+            await retireCompanyAccount(f.database, {
+              actorId: 'owner', requestId: 'stop-old-payment-prompts', expectedRevision: String(revision), now: Date.now(),
+            }, {versionId: original.accountVersionId, reason: 'Check the original order after this test account closes.'});
+            return null;
+          },
+          async send() { assert.fail('Old payment prompt reached handoff'); },
+        }, 'http://localhost:3018', { jobId: String(job.id) });
+        assert.equal(delivery.cancelled, 1);
+        const [held] = await readCustomerOrderList(f.database, { id: buyerId, authSubject: buyerId });
+        assert.equal(held.bankAction, false);
+        assert.equal(held.bankReview, true);
+        assert.equal((await dashboard()).banks.length, 0);
+        const changed = await open();
+        assert.match(changed, /Check with support before sending money/);
+        assert.doesNotMatch(changed, /How to pay|Pay and report your bank transfer/);
+        assert.match((await email()).paragraph, /Check with support before sending money/);
+        assert.deepEqual(await instruction(), {...original, requiresAccountReview: true});
+        const nearDeadline = original.deadlineAt - 10 * 60_000;
+        f.sqlite.function('strftime', {varargs: true}, format => format === '%s'
+          ? String(Math.floor(nearDeadline / 1000)) : (nearDeadline % 60000 / 1000).toFixed(3).padStart(6, '0'));
+        assert.equal((await processManualPaymentWindows(f.database, 1, f.orderId)).reminded, 0);
       } else if (method === 'cod') {
         assert.doesNotMatch(html, manualOnly);
       }

@@ -39,6 +39,8 @@ void test('Overview uses the guard current permission snapshot instead of older 
   const {default:Overview}=await import('../app/admin/page');const html=renderToStaticMarkup(await Overview());
   assert.doesNotMatch(html,/href="\/admin\/(?:analytics|payouts|payments)(?:[/?"])/);
   assert.doesNotMatch(html,/Check seller payments|Check refunds|Check bank transfers/);
+  assert.match(html,/Refunds or Payouts job/);
+  assert.match(html,/another reviewer/);
   assert.equal(privateCountReads,0);
  }finally{fixture.db=null;fixture.role='super_admin';fixture.permissions=undefined;f.dispose();}
 });

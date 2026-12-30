@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { requireStaffApi, StaffAuthorizationError } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
+import { bulkBookingAccess } from '@/lib/delivery/bulk-booking';
+import { ParcelConflictError } from '@/lib/checkout/parcel-cash-allocation';
 import { staffMutationGuard } from '@/lib/db/repositories/staff-mutation-guard';
 import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
 import { BodyTooLargeError } from '@/lib/http/bounded-body';
@@ -37,11 +39,16 @@ export async function POST(request: Request) {
       !parcels.every(validSelection) || new Set(parcels.map(parcel => JSON.stringify([parcel.orderId, parcel.sellerId]))).size !== parcels.length)
       return reject('Select the parcels in Dispatch and try again.', 400);
     const db = requireDatabase(env as unknown as { DB?: D1Database });
+    const batch = parcels.length > 1 ? await bulkBookingAccess(db, staff.id, parcels[0], parcels) : undefined;
     const details = await readCourierBookingDetails(db, parcels);
-    if (mode === 'details') return Response.json({ parcels: details }, { headers });
+    if (mode === 'details') {
+      if (batch) await db.batch(batch.guards());
+      return Response.json({ parcels: details }, { headers });
+    }
     const authority = await staffMutationGuard(db, staff.id, 'order.manage', ExportPermissionError, staff.role);
     await db.batch([
       ...authority.statements,
+      ...(batch?.guards() ?? []),
       db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,next_json,created_at)
         VALUES(?,?,'dispatch.courier_sheet.downloaded','dispatch',?,'Downloaded selected parcels for an external courier booking.',?,?)`)
         .bind(crypto.randomUUID(), staff.id, parcels[0].orderId,
@@ -55,7 +62,7 @@ export async function POST(request: Request) {
     } });
   } catch (error) {
     if (error instanceof StaffAuthorizationError) return reject(error.message, error.status);
-    if (error instanceof CourierSelectionChanged) return reject(error.message, 409);
+    if (error instanceof CourierSelectionChanged || error instanceof ParcelConflictError) return reject(error.message, 409);
     if (error instanceof BodyTooLargeError) return reject(error.message, 413);
     if (error instanceof SyntaxError) return reject(error.message, 400);
     return reject('Could not load the courier details. Try again.', 500);

@@ -1,3 +1,5 @@
+import {proofRecoverySetup,putSellerProof,sellerProofId,type SellerProofBindings} from '../sellers/proof-storage';
+import {photosForPacking} from './packing-photos';
 import { validateProductImage, validateProductImageContent } from '../products/submission';
 
 // Only an explicitly supplied local fixture binding enables either capability.
@@ -48,8 +50,9 @@ async function discardUpload(bucket: R2Bucket, key: string) {
   await Promise.allSettled([bucket.delete(key)]);
 }
 
-export async function saveSellerDispatchPhoto(db: D1Database, bucket: R2Bucket, seller: Seller, target: Target, file: File) {
-  if (!sellerDispatchPhotoUploadEnabled(db)) throw new DispatchEvidenceError('Dispatch evidence is unavailable.', 404);
+export async function saveSellerDispatchPhoto(db: D1Database, bucket: R2Bucket, seller: Seller, target: Target, file: File, bindings?:SellerProofBindings) {
+  const protectedUpload=bindings&&proofRecoverySetup(bindings).ready;
+  if (!protectedUpload&&!sellerDispatchPhotoUploadEnabled(db)) throw new DispatchEvidenceError('Dispatch evidence is unavailable.', 404);
   const { orderId, orderItemId, requestId, now } = target;
   if (!validDispatchEvidenceId(orderId) || !validDispatchEvidenceId(orderItemId) || !validDispatchEvidenceId(requestId) ||
       requestId.length < 8 || requestId.length > 150) {
@@ -77,12 +80,16 @@ export async function saveSellerDispatchPhoto(db: D1Database, bucket: R2Bucket, 
     return { id: existing.id, replayed: true };
   }
 
-  const id = crypto.randomUUID();
+  const policy=protectedUpload?await photosForPacking(db,orderId,seller.sellerId,seller.userId):null;
+  if(protectedUpload&&!policy?.needs.some(row=>row.id===orderItemId&&!row.saved))
+    throw new DispatchEvidenceError('This item does not need a new photo. Refresh your order.',409);
+  const id = protectedUpload?'pack-'+sellerProofId(bindings,crypto.randomUUID()):crypto.randomUUID();
   const key = `private/seller-dispatch-evidence/${id}`;
   try {
-    await bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+    if(protectedUpload)await putSellerProof(bindings,bucket,key,file,{httpMetadata:{contentType:file.type}},true);
+    else await bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
   } catch {
-    await discardUpload(bucket, key);
+    if(!protectedUpload)await discardUpload(bucket, key);
     throw new DispatchEvidenceError('The photo could not be stored. Retry the same upload.', 503);
   }
 
@@ -91,12 +98,14 @@ export async function saveSellerDispatchPhoto(db: D1Database, bucket: R2Bucket, 
       db.prepare('UPDATE orders SET updated_at=updated_at WHERE id=?').bind(orderId),
       db.prepare("UPDATE shipping_jobs SET updated_at=updated_at WHERE order_id=? AND seller_id=? AND direction='outbound'")
         .bind(orderId, seller.sellerId),
+      ...(policy?.guards()??[]),
       db.prepare(`INSERT INTO seller_dispatch_evidence(id,order_id,order_item_id,seller_id,actor_id,request_id,object_key,mime_type,size_bytes,sha256,created_at)
         SELECT ?,i.order_id,i.id,i.seller_id,u.id,?,?,?,?,?,? ${ownedItem} ${preHandoff}`)
         .bind(id, requestId, key, file.type, file.size, sha256, now, ...scope),
       db.prepare('INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM seller_dispatch_evidence WHERE id=?) THEN 1 ELSE 0 END')
         .bind(id, id),
       db.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(id),
+      ...(policy?.after()??[]),
     ]);
   } catch {
     let recorded: SavedUpload | null;
@@ -117,13 +126,34 @@ export async function saveSellerDispatchPhoto(db: D1Database, bucket: R2Bucket, 
   return { id, replayed: false };
 }
 
+const linkedPhoto=`FROM seller_dispatch_evidence p JOIN order_items i ON i.id=p.order_item_id AND i.order_id=p.order_id AND i.seller_id=p.seller_id
+ JOIN return_requests r ON r.order_item_id=i.id JOIN orders o ON o.id=i.order_id JOIN seller_profiles s ON s.id=i.seller_id
+ WHERE r.id=? AND HEX(r.id)=HEX(?) AND (o.customer_id IS NULL OR HEX(o.customer_id)<>HEX(?)) AND HEX(s.user_id)<>HEX(?) AND HEX(p.actor_id)<>HEX(?)`;
+const caseScope=(caseId:string,staffId:string)=>[caseId,caseId,staffId,staffId,staffId];
+
+export async function packingPhotoLinks(db:D1Database,caseId:string,staffId:string){
+ const result=await db.prepare(`SELECT p.id ${linkedPhoto} AND p.id LIKE 'pack-%-hbproof1' ORDER BY p.created_at,p.id`)
+  .bind(...caseScope(caseId,staffId)).all<{id:string}>();
+ return result.results;
+}
+
 /** The caller first proves current staff evidence-read permission. */
 export async function getSellerDispatchPhotoForCase(db: D1Database, caseId: string, photoId: string, staffId: string) {
-  if (!sellerDispatchPhotoReadEnabled(db) || !validDispatchEvidenceId(caseId) || !validDispatchEvidenceId(photoId)) return null;
-  return db.prepare(`SELECT p.object_key AS objectKey,p.mime_type AS mimeType
-    FROM seller_dispatch_evidence p JOIN order_items i ON i.id=p.order_item_id AND i.order_id=p.order_id AND i.seller_id=p.seller_id
-    JOIN return_requests r ON r.order_item_id=i.id JOIN orders o ON o.id=i.order_id JOIN seller_profiles s ON s.id=i.seller_id
-    WHERE r.id=? AND HEX(r.id)=HEX(?) AND p.id=? AND HEX(p.id)=HEX(?)
-      AND (o.customer_id IS NULL OR HEX(o.customer_id)<>HEX(?)) AND HEX(s.user_id)<>HEX(?) AND HEX(p.actor_id)<>HEX(?)`)
-    .bind(caseId, caseId, photoId, photoId, staffId, staffId, staffId).first<{ objectKey: string; mimeType: string }>();
+  if ((!sellerDispatchPhotoReadEnabled(db)&&!/^pack-[A-Za-z0-9_-]{22}-hbproof1$/.test(photoId)) || !validDispatchEvidenceId(caseId) || !validDispatchEvidenceId(photoId)) return null;
+  return db.prepare(`SELECT p.object_key AS objectKey,p.mime_type AS mimeType,p.sha256,p.size_bytes AS bytes
+   ${linkedPhoto} AND p.id=? AND HEX(p.id)=HEX(?)`)
+   .bind(...caseScope(caseId,staffId),photoId,photoId).first<{objectKey:string;mimeType:string;sha256:string;bytes:number}>();
+}
+
+// Check the case again after storage I/O. Record a view against the case,
+// without copying the key, name or image into the log.
+export async function recordPackingPhotoAccess(db:D1Database,caseId:string,photoId:string,staff:{id:string;authSubject:string}){
+ const {staffMutationGuard}=await import('../db/repositories/staff-mutation-guard');
+ const {offerGuard}=await import('../products/offer-support');
+ const permission=await staffMutationGuard(db,staff.id,'case.manage',Error);
+ await db.batch([...permission.statements,...offerGuard(db,
+  `EXISTS(SELECT 1 ${linkedPhoto} AND HEX(p.id)=HEX(?)) AND EXISTS(SELECT 1 FROM users WHERE id=? AND HEX(auth_subject)=HEX(?))`,
+  [...caseScope(caseId,staff.id),photoId,staff.id,staff.authSubject]),
+  db.prepare("INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,request_id,created_at) VALUES(?,?,'return.packing_photo.view','return_request',?,'Checked private packing evidence for a return.',?,?)")
+    .bind(crypto.randomUUID(),staff.id,caseId,crypto.randomUUID(),Date.now())]);
 }

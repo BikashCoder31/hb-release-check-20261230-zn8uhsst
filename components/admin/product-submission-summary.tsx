@@ -1,5 +1,6 @@
 'use client';
 
+import { chartPhoto, isSizeChart } from '@/lib/products/size-chart';
 import Image from 'next/image';
 import { useState, type ReactNode } from 'react';
 import { taskDuration, taskTime } from '@/lib/admin/task-time';
@@ -48,7 +49,8 @@ export function SubmissionSummary({
     offers: { axes, offers },
   } = snapshot;
   const included = offers.filter((row) => row.included);
-  const photos = mediaIds.filter((id) =>
+  const chart = chartPhoto(mediaIds);
+  const photos = mediaIds.filter((id) => !isSizeChart(id) &&
     view.uploads.some(
       (upload) => upload.id === id && upload.mimeType.startsWith('image/'),
     ),
@@ -223,6 +225,10 @@ export function SubmissionSummary({
               })}
             </div>
           )}
+          {chart && <a href={image(chart)} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 text-sm font-semibold underline">
+            <Image src={image(chart)} data-media-mode="contain" alt="" unoptimized width={80} height={64} className="h-16 w-20 object-contain"/>
+            Open size chart in a new tab
+          </a>}
           {photo && view.canReview && photoReview && <details className="text-sm">
             <summary className="min-h-11 cursor-pointer py-3 font-semibold">Does photo {photoNumber} show a different product?</summary>
             <p>{correction}</p>

@@ -11,6 +11,8 @@ import type { ProductCatalogue } from '../components/seller/product-catalogue';
 import { getProductWorkspace, saveProductWorkspace } from '../lib/products/intake-workspace';
 import { getProductPublicationReview, reviewProductPublication } from '../lib/products/publication';
 import { VARIANT_PRICING_CAPABILITY } from '../lib/products/variant-pricing';
+import { readControl } from '../lib/control-centre/access';
+import { saveControl } from '../lib/control-centre/management';
 import { stubFixtureImage, stubFixtureLink } from './helpers/browser-fixture-link';
 import { productPublicationFixture, publicationSnapshot } from './helpers/product-publication-fixture';
 
@@ -238,6 +240,19 @@ for (const fixed of [true, false])
         assert.ok(await send.isEnabled());
         assert.ok(await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth));
         await capture('change-' + width);
+        if (fixed && width === 820) {
+          const prices = {
+            key: 'prices', currentStart: null, starts: null,
+            reason: 'Check a change while the seller is editing.',
+          };
+          await saveControl(f.db, 'reviewer', { ...prices, revision: null, rule: { mode: 'paused', shops: [], checks: [] } });
+          await send.click();
+          await page.getByText(/Price-only requests are off/).waitFor();
+          assert.equal(await send.count(), 0);
+          assert.equal(writes.length, 0);
+          const { setting } = await readControl(f.db, 'prices');
+          await saveControl(f.db, 'reviewer', { ...prices, revision: setting.revision, rule: { mode: 'on', shops: [], checks: [] } });
+        }
         if (fixed && width === 390) {
           await saveProductWorkspace(
             f.db,

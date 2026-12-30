@@ -8,7 +8,7 @@ type TestRoute = { request(): { url(): string; postData(): string | null };
 type TestLocator = { count(): Promise<number>; first(): TestLocator;
   locator(selector: string): TestLocator; getByLabel(label: string): TestLocator;
   getByRole(role: string, options?: { name: string | RegExp; exact?:boolean }): TestLocator;
-  fill(value: string): Promise<void>; click(): Promise<void>; isVisible(): Promise<boolean>;
+  selectOption(value: string): Promise<string[]>; fill(value: string): Promise<void>; click(): Promise<void>; isVisible(): Promise<boolean>;
   waitFor(options: { state: 'visible' | 'hidden' }): Promise<void> };
 type TestPage = { route(pattern: string, handler: (route: TestRoute) => Promise<void>): Promise<void>;
   goto(url: string): Promise<unknown>; reload(): Promise<unknown>;
@@ -102,8 +102,10 @@ void test('all five managed decisions preserve opaque attempts across lost repli
         } else if (action === 'add_adjustment') {
           await form.locator('[name="amountNpr"]').fill('10');
           await form.locator('[name="reason"]').fill('SIMULATED adjustment reason');
-        } else if (action === 'review_transition')
+        } else if (action === 'review_transition') {
+          await form.locator('[name="decision"]').selectOption('approve');
           await form.getByLabel('Review reason').fill('SIMULATED transition reason');
+        }
         await form.getByRole('button', { name: action === 'decide_supply' ? 'Record supply decision'
           : action === 'add_adjustment' ? 'Record adjustment'
             : action === 'prepare_payment' ? 'Create approved simulated payment'
@@ -127,8 +129,10 @@ void test('all five managed decisions preserve opaque attempts across lost repli
         } else if (action === 'add_adjustment') {
           await form.locator('[name="amountNpr"]').fill('10');
           await form.locator('[name="reason"]').fill('SIMULATED adjustment reason');
-        } else if (action === 'review_transition')
+        } else if (action === 'review_transition') {
+          await form.locator('[name="decision"]').selectOption('approve');
           await form.getByLabel('Review reason').fill('SIMULATED transition reason');
+        }
         response = 'conflict';
         await form.getByRole('button', { name: action === 'decide_supply' ? 'Record supply decision'
           : action === 'add_adjustment' ? 'Record adjustment'

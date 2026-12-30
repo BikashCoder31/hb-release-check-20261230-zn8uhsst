@@ -10,7 +10,7 @@ const context={db:null as D1Database|null,key:Buffer.from(randomBytes(32)).toStr
 (globalThis as typeof globalThis & {securityRouteContext:typeof context}).securityRouteContext=context;
 registerHooks({resolve(specifier,parent,next){if(specifier==='cloudflare:workers')return {url:'data:text/javascript,'+encodeURIComponent('export const env={get DB(){return globalThis.securityRouteContext.db},get HASTABAZAAR_SECURITY_KEY(){return globalThis.securityRouteContext.key},SECURITY_POLICY:{async read(){return globalThis.securityRouteContext.initialized},async mark(){globalThis.securityRouteContext.initialized=true}},HASTABAZAAR_RUNTIME_ENV:"local_staging",APP_ORIGIN:"http://localhost:3018"}'),shortCircuit:true};return next(specifier,parent);}});
 void test('local owner can establish a first password, confirm their authenticator and activate without changing roles',async()=>{
- const f=securityDatabase();context.db=f.db;let cookies='hastabazaar_local_test_role=super_admin';
+ const f=securityDatabase({accountHistory:true});context.db=f.db;let cookies='hastabazaar_local_test_role=super_admin';
  const request=(path:string,body:unknown,origin='http://localhost:3018')=>new Request('http://localhost:3018'+path,{method:'POST',headers:{origin,host:'localhost:3018','content-type':'application/json',cookie:cookies},body:JSON.stringify(body)});
  const accept=(response:Response)=>{const additions=response.headers.getSetCookie().map(v=>v.split(';')[0]);for(const cookie of additions){const key=cookie.split('=')[0];cookies=cookies.split(';').map(x=>x.trim()).filter(x=>!x.startsWith(key+'=')).concat(cookie).join('; ');}};
  try{
@@ -29,6 +29,8 @@ void test('local owner can establish a first password, confirm their authenticat
  const complete=await handleSecurityAction(request('/api/security/bootstrap',{action:'complete',code:capture.code,password,confirmation:password}),'bootstrap');assert.equal(complete.status,200);accept(complete);
  const setup=await handleSecurityAction(request('/api/security/setup',{password}),'setup');assert.equal(setup.status,200);accept(setup);
  const detail=await setup.json() as {setupId:string;manualKey:string};
+ const early=await handleSecurityAction(request('/api/security/confirm',{password,setupId:detail.setupId,acknowledge:true}),'confirm');
+ assert.equal(early.status,409);assert.equal(context.initialized,false,'Confirm the app before marking the security policy ready');
  const confirmed=await handleSecurityAction(request('/api/security/confirm',{password,setupId:detail.setupId,code:totpAtCounter(detail.manualKey,Math.floor(Date.now()/30000))}),'confirm');assert.equal(confirmed.status,200);
  const codes=await confirmed.json() as {recoveryCodes:string[]};assert.equal(codes.recoveryCodes.length,10);
  const active=await handleSecurityAction(request('/api/security/confirm',{password,setupId:detail.setupId,acknowledge:true}),'confirm');assert.equal(active.status,200);accept(active);

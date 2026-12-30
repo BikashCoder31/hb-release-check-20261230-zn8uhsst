@@ -1,3 +1,5 @@
+import type {UpgradeQuote} from './upgrade-contract';
+import {paidSql} from './upgrade-receipt';
 export interface ManagedProgramProduct {
   id: string;
   name: string;
@@ -25,6 +27,7 @@ export interface ManagedSupplySummary {
 }
 
 export interface RouteTransitionSummary {
+  version?:number; paid?:number;
   id: string;
   status: string;
   legalName: string;
@@ -32,7 +35,7 @@ export interface RouteTransitionSummary {
   effectiveAt: number | null;
   reviewReason: string | null;
   createdAt: number;
-  acceptedTerms?: {commissionBps:number;agreementVersion:string;language:string;acceptedAt:number;document:string;evidence:readonly {id:string;kind:string}[];payoutAccountReference?:string;settlementTermsReference?:string}|null;
+  acceptedTerms?: {quote?:UpgradeQuote;commissionBps:number;agreementVersion:string;language:string;acceptedAt:number;document:string;evidence:readonly {id:string;kind:string}[];payoutAccountReference?:string;settlementTermsReference?:string}|null;
 }
 
 export interface ManagedProgramWorkspace {
@@ -82,7 +85,7 @@ export async function getManagedProgramWorkspace(
       FROM managed_supply_records supply JOIN products ON products.id=supply.product_id
       LEFT JOIN managed_supplier_obligations obligation ON obligation.id=supply.id
       WHERE supply.seller_id=? ORDER BY supply.created_at DESC,supply.id`).bind(sellerId).all<ManagedSupplySummary>(),
-    database.prepare(`SELECT id,status,legal_name AS legalName,tax_mode AS taxMode,registered_terms_snapshot_json AS snapshotJson,
+    database.prepare(`SELECT id,status,version,${paidSql} AS paid,legal_name AS legalName,tax_mode AS taxMode,registered_terms_snapshot_json AS snapshotJson,
       effective_at AS effectiveAt,review_reason AS reviewReason,created_at AS createdAt
       FROM seller_route_transition_applications WHERE seller_id=?
       ORDER BY created_at DESC,id`).bind(sellerId).all<RouteTransitionSummary & {snapshotJson:string|null}>(),
@@ -97,7 +100,7 @@ export async function getManagedProgramWorkspace(
       try {
         const terms=JSON.parse(snapshotJson??'null') as NonNullable<RouteTransitionSummary['acceptedTerms']>|null;
         if(!terms||!Number.isSafeInteger(terms.commissionBps)||typeof terms.document!=='string'||!Array.isArray(terms.evidence))return {...row,acceptedTerms:null};
-        return {...row,acceptedTerms:{commissionBps:terms.commissionBps,agreementVersion:terms.agreementVersion,language:terms.language,acceptedAt:terms.acceptedAt,
+        return {...row,acceptedTerms:{quote:terms.quote,commissionBps:terms.commissionBps,agreementVersion:terms.agreementVersion,language:terms.language,acceptedAt:terms.acceptedAt,
             document:terms.document,evidence:terms.evidence.map(item=>({id:item.id,kind:item.kind})),payoutAccountReference:terms.payoutAccountReference,settlementTermsReference:terms.settlementTermsReference}};
       }catch{return {...row,acceptedTerms:null};}
     }),

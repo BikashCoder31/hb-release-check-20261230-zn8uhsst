@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CartOfferSavings } from '../components/commerce/cart-offer-savings';
 import {
   productPublicationFixture,
   publicationSnapshot,
@@ -225,6 +228,32 @@ void test('a verified original can be included at first publication and the sell
     const first = await f.priceNow();
     assert.equal(first.pricePaisa, 31500);
     assert.equal(first.compareAtPricePaisa, 50000);
+    const currentChoice = {
+      versionId: first.versionId,
+      publicVersionId: (await f.owner()).publication!.currentVersionId!,
+      pricePaisa: first.pricePaisa,
+      orderable: true,
+    };
+    const line = {
+      offerId: first.id,
+      offerVersionId: first.versionId,
+      publicVersionId: currentChoice.publicVersionId,
+      selectedOffer: first,
+      currentChoice,
+      quantity: 2,
+      pricePaisa: first.pricePaisa,
+      inventoryQuantity: 5,
+      productStatus: 'published',
+    };
+    const savings = (item = line) =>
+      renderToStaticMarkup(createElement(CartOfferSavings, { item })).replace(/<[^>]+>/g, ' ');
+    assert.match(savings(), /NPR 1,000\s+37% off\s+Save NPR 370/);
+    assert.equal(savings({ ...line, productStatus: 'paused' }), '');
+    assert.equal(savings({ ...line, inventoryQuantity: 1 }), '');
+    assert.equal(savings({ ...line, offerId: 'other' }), '');
+    assert.equal(savings({ ...line, publicVersionId: 'previous' }), '');
+    assert.equal(savings({ ...line, offerVersionId: 'previous' }), '');
+    assert.equal(savings({ ...line, pricePaisa: 30000 }), '');
     await assert.rejects(
       f.propose('300.00', '500.00'),
       /actual selling or comparison price change/,
@@ -269,6 +298,23 @@ void test('updating one variant never revives omitted comparisons or overwrites 
         ['blue', '325', ''],
       ],
     );
+  } finally {
+    f.dispose();
+  }
+});
+
+void test('turning off price requests preserves the approved offer and blocks a new proposal', async () => {
+  const f = await keyring('');
+  try {
+    await f.publish();
+    const previous = await f.priceNow();
+    const { saveControl } = await import('../lib/control-centre/management');
+    await saveControl(f.db, 'reviewer', {
+      key: 'prices', revision: null, currentStart: null, starts: null,
+      reason: 'Use complete edits for this pilot', rule: { mode: 'off', shops: [], checks: [] },
+    });
+    await assert.rejects(f.propose('275'), /Price-only requests are off/);
+    assert.deepEqual(await f.priceNow(), previous);
   } finally {
     f.dispose();
   }

@@ -1,3 +1,5 @@
+import { readControl, showControl } from '../control-centre/access';
+import { continuingListingHelp, listingHelpPaused } from './listing-help';
 import { routeNewReviewTask } from '../workflows/review-tasks';
 import {intakeFormContextInput} from './intake-form-context';
 import {staffMutationGuard} from '../db/repositories/staff-mutation-guard';
@@ -10,6 +12,7 @@ import {listActiveOccasions} from '../db/repositories/products';
 import {productGiftOccasionIds} from './gift-occasion-policy';
 import {unavailableSellerOccasion} from './seller-gift-occasions';
 import {correctedOffers,correctionIssue,includesUnchangedDetails,withCover,type Correction} from './requested-corrections';
+import {isSizeChart} from './size-chart';
 import {initialStockPlan,retainOfferMatrix,isOfferLabel,validOfferId,type OfferMatrix} from './offer-contracts';
 import {firstReviewStockStatements} from './offer-inventory';
 import {offerGuard,productReadGuardConflict} from './offer-support';
@@ -124,8 +127,9 @@ export async function getProductIntakeReview(db:D1Database,actorId:string,caseId
  const {snapshot:unused,...facts}=row;void unused;
  const {removedMediaIds:privateRemovedUploads,...submittedSnapshot}=snapshot;void privateRemovedUploads;
  const target=authority.superAdmin?await correctionSource(db,row):null;
- const occasions=target?.allowed?(await listActiveOccasions(db)).map(({id,nameEn})=>({id,nameEn})):[];
- const result={...facts,canCorrectForSeller:!!target?.allowed,correctionShop:target?.latest?.shop,
+ const helpPaused=Boolean(target?.allowed&&!continuingListingHelp(row,categoryReviewPending)&&!await showControl(db,'listingHelp',row.sellerId));
+ const occasions=target?.allowed&&!helpPaused?(await listActiveOccasions(db)).map(({id,nameEn})=>({id,nameEn})):[];
+ const result={...facts,...(helpPaused?{helpPaused:true}:{}),canCorrectForSeller:!!target?.allowed&&!helpPaused,correctionShop:target?.latest?.shop,
   followUpCaseId:target?.latest&&target.latest.id!==row.id?target.latest.id:null,occasions,actorId,categoryModel,categoryReviewPending,snapshot:{...submittedSnapshot,privateReview:authority.productReview?snapshot.privateReview:{}},uploads,canReviewProducts:authority.productReview,
   proposals:proposals.map(proposal=>({...proposal,patch:JSON.parse(proposal.patch) as ProposalPatch})),events:events.map(event=>({...event,detail:JSON.parse(event.detail) as Record<string,unknown>}))};
  try{await db.batch([...authority.statements,...offerGuard(db,'EXISTS(SELECT 1 FROM product_intake_cases WHERE id=? AND draft_id=? AND version_id=? AND revision=?)',[row.id,row.draftId,row.versionId,row.revision])]);}
@@ -181,6 +185,12 @@ export async function proposeProductIntakeChanges(db:D1Database,ctx:CommandConte
  const frozen=JSON.parse(row.snapshot) as IntakeSnapshot;
  const guards:D1PreparedStatement[]=[];
  if(correction){
+  const categoryReviewPending=Boolean(row.firstCompleteAt===null&&!closed&&await readCategoryReviewSubmission(db,row.id,row.versionId,row.ownerId));
+  if(!continuingListingHelp(row,categoryReviewPending)){
+   const control=await readControl(db,'listingHelp',row.sellerId);
+   if(!control.enabled)throw new CategoryContractError(listingHelpPaused);
+   guards.push(...control.guards());
+  }
   const {allowed,latest}=await correctionSource(db,row);
   if(!allowed||!latest||input.versionId!==row.versionId||ctx.expectedRevision!==String(row.revision)||input.replaceProposalId)
    throw new CategoryContractError('Open the latest product. Check for a newer request or a reply from the seller.');
@@ -198,6 +208,8 @@ export async function proposeProductIntakeChanges(db:D1Database,ctx:CommandConte
   guards.push(...offerGuard(db,"EXISTS(SELECT 1 FROM users u JOIN seller_profiles s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND u.status='active')",[row.ownerId,row.sellerId]));
  }
  if(!closed||!correction)guards.push(...currentCase(db,row,ctx,input.versionId));
+ if(isSizeChart(patch.coverId)||patch.offers?.offers.some(offer=>isSizeChart(offer.mediaId)))
+  throw new CategoryContractError('Use a product photo for the cover and options. The size chart stays separate.',400);
  const changed=Object.entries(patch.answers??{}).some(([key,value])=>JSON.stringify(value)!==JSON.stringify(frozen.answers[key as keyof typeof frozen.answers]))||('categoryId' in patch&&patch.categoryId!==frozen.categoryId)||patch.offers!==undefined&&JSON.stringify(patch.offers)!==JSON.stringify(frozen.offers)||patch.mediaIds!==undefined&&JSON.stringify(patch.mediaIds)!==JSON.stringify(frozen.mediaIds)
   ||patch.offerEdits?.some(edit=>{const old=frozen.offers.offers.find(row=>row.id===edit.id);return edit.price!==undefined&&old?.price!==edit.price||edit.sku!==undefined&&old?.sku!==edit.sku;})
   ||patch.coverId&&patch.coverId!==frozen.mediaIds[0];

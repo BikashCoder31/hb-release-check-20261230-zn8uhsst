@@ -1,6 +1,6 @@
 import { hashOpaqueToken } from '../cart/session';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
-import { ncmWeightTariff } from '../delivery/ncm-weight-price';
+import { readNcmWeights } from '../delivery/ncm-weight-control';
 import { isPackedWeightGrams, packedWeightMaxGrams, packedWeightMinGrams } from '../shipping/packed-weight';
 import { packedWeightSchemaAvailable } from '../shipping/packed-weight-storage';
 import { confirmProductRead, offerGuard, OfferError, productStaffPartyGuards } from './offer-support';
@@ -78,7 +78,7 @@ export async function readAdminPackedWeight(db: D1Database, actorId: string, pro
   return row.weight;
 }
 
-function validated(input: Record<string, unknown>, runtime: unknown) {
+function validated(input: Record<string, unknown>) {
   const {grams,expectedGrams,expectedUpdatedAt,reason,requestId,offerId,versionId} = input;
   if (Object.keys(input).some(key => !['grams','expectedGrams','expectedUpdatedAt','reason','requestId','offerId','versionId'].includes(key)) ||
       typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,150}$/.test(requestId) ||
@@ -90,13 +90,8 @@ function validated(input: Record<string, unknown>, runtime: unknown) {
     if (!validOfferId(offerId) || !validOfferId(versionId)) throw new OfferError('Choose a current option.',400);
     target = { offerId, versionId };
   }
-  let max: number;
-  try {
-    max = Math.min(ncmWeightTariff(runtime)?.maxGrams ?? packedWeightMaxGrams, packedWeightMaxGrams);
-  } catch {
-    throw new OfferError('Ask the site team to check the delivery weight limit, then reload this page.', 503);
-  }
-  if (!isPackedWeightGrams(grams) || grams > max)
+  const max = packedWeightMaxGrams;
+  if (!isPackedWeightGrams(grams))
     throw new OfferError(`Enter the packed weight from ${packedWeightMinGrams} to ${max} grams.`, 400);
   if (typeof reason !== 'string' || reason.trim().length < 10 || reason.length > 500)
     throw new OfferError('Explain why the weight changed. Use 10 to 500 characters.', 400);
@@ -116,7 +111,7 @@ export async function correctAdminPackedWeight(
   db: D1Database, actorId: string, productId: string, input: Record<string,unknown>, runtime: unknown,
 ): Promise<PackedWeight> {
   const guards = await authority(db,actorId,productId);
-  const {grams,expectedGrams,expectedUpdatedAt,reason,requestId,target} = validated(input,runtime);
+  const {grams,expectedGrams,expectedUpdatedAt,reason,requestId,target} = validated(input);
   const row = await current(db,productId);
   if (!row) throw new OfferError('Open a published product with weight tracking enabled.',404);
   if (row.pending) throw new OfferError(pending,409);
@@ -140,6 +135,11 @@ export async function correctAdminPackedWeight(
   }
   const prior = await replay();
   if (prior) return prior;
+  const pricing = await readNcmWeights(db, runtime).catch(() => {
+    throw new OfferError('Ask the site team to check the delivery weight limit, then reload this page.', 503);
+  });
+  const max = pricing.tariff?.maxGrams ?? packedWeightMaxGrams;
+  if (grams > max) throw new OfferError(`Enter the packed weight from ${packedWeightMinGrams} to ${max} grams.`, 400);
   const before = row.weight;
   if (before.updatedAt !== expectedUpdatedAt || selectedGrams(before,target) !== expectedGrams) throw new OfferError(stale,409);
   const updatedAt = Math.max(Date.now(),before.updatedAt+1);
@@ -173,6 +173,7 @@ export async function correctAdminPackedWeight(
         request_id,created_at,command_key,command_digest,command_result_json)
         VALUES(?,?,?,'product',?,?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),actorId,action,productId,reason,
         audit(before),audit(result),requestId,updatedAt,key,digest,JSON.stringify(result)),
+      ...pricing.guards(),
     ]);
   } catch (error) {
     await authority(db,actorId,productId);

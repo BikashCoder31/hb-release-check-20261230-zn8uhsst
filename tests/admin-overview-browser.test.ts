@@ -165,7 +165,13 @@ void test('Today shows its tasks and owners across widths, and preserves authori
     }
    }
    const sections=adminSections('super_admin');
-   assert.equal(sections.flatMap(section=>section.tabs).length,58);
+   const tabs=sections.flatMap(section=>section.tabs);
+   const staffTabs=adminSections('admin',['business_settings.manage','order.manage','product.review']).flatMap(section=>section.tabs);
+   assert.equal(tabs.length,65);
+   for (const href of ['/admin/orders/inventory', '/admin/orders/combined-shipping', '/admin/proof-maintenance', '/admin/orders/custody','/admin/products/brands','/admin/control-centre','/admin/upgrade-fees']) {
+    assert.equal(tabs.filter(tab=>tab.href===href).length,1,href);
+    assert.ok(!staffTabs.some(tab=>tab.href===href),href);
+   }
    for(const section of sections){
     await page.locator('.admin-rail a[data-section="'+section.id+'"]').click();
     const nav=page.getByRole('navigation',{name:section.title+' pages',exact:true});

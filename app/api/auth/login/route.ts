@@ -1,6 +1,6 @@
 import { formText } from '@/lib/http/bounded-body';
 import { readIdentityFormBody } from '@/lib/auth/identity-form-body';
-import { safeSignInReturnPath } from '@/lib/auth/sign-in-destination';
+import { needsSecurityContinuation, safeSignInReturnPath } from '@/lib/auth/sign-in-destination';
 import { env } from 'cloudflare:workers';
 import {
   readSecurityInitialization,
@@ -122,23 +122,17 @@ export async function POST(request: Request): Promise<Response> {
     now,
   });
   let token: string;
-  let staffSignIn = false;
+  let checkSecurity = false;
   try {
     const security = env as unknown as SecurityPolicyBindings;
-    const staff = await database
-      .prepare(
-        "SELECT 1 FROM user_roles WHERE user_id=? AND role IN ('admin','super_admin','seller') LIMIT 1",
-      )
-      .bind(credential.accountId)
-      .first();
-    staffSignIn = Boolean(staff);
+    checkSecurity = await needsSecurityContinuation(database, credential.accountId);
     token = await createHostedSessionForUser(
       database,
       credential.accountId,
       now,
       {
         passwordHash: credential.passwordHash,
-        ...(staff
+        ...(checkSecurity
           ? {
               securityKey: security.HASTABAZAAR_SECURITY_KEY,
               initialized: await readSecurityInitialization(security),
@@ -177,9 +171,9 @@ export async function POST(request: Request): Promise<Response> {
   return new Response(null, {
     status: 303,
     headers: {
-      // Public destinations cannot enforce a pending staff or seller MFA ceremony.
+      // Public destinations cannot enforce a pending second step.
       Location:
-        staffSignIn && returnTo !== '/auth/continue'
+        checkSecurity && returnTo !== '/auth/continue'
           ? `/auth/continue?return_to=${encodeURIComponent(returnTo)}`
           : returnTo,
       'Set-Cookie': hostedSessionCookie(token),

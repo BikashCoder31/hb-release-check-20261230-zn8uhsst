@@ -19,7 +19,13 @@ export async function currentResponseNotice(db:D1Database,eventId:string){
  if(['delay','followup','customer_update'].includes(event.kind)&&event.caseId){const current=await db.prepare('SELECT last_event_id AS eventId,state FROM order_response_cases WHERE id=?').bind(event.caseId).first<{eventId:string;state:string}>();const source=event.kind==='customer_update'?await db.prepare('SELECT case_state AS state FROM order_response_events WHERE id=?').bind(event.sourceKey.slice('customer:'.length)).first<{state:string|null}>():{state:event.caseState};return Boolean(current&&(source?.state?source.state===current.state:current.state!=='resolved')&&current.eventId===(event.kind==='customer_update'?event.sourceKey.slice('customer:'.length):eventId));}
  if(event.kind==='customer_update'){
   if(!await db.prepare('SELECT 1 FROM order_response_customer_state WHERE current_event_id=?').bind(eventId).first())return false;
-  const ids=JSON.parse(event.scopeJson) as string[];for(const id of ids){if(await db.prepare("SELECT 1 FROM order_items i JOIN order_response_items r ON r.order_item_id=i.id WHERE i.id=? AND i.fulfillment_status='confirmed' AND r.progress_at IS NULL AND r.exception_case_id IS NULL").bind(id).first())return true;}return false;
+  const ids=JSON.parse(event.scopeJson) as string[];
+  const portions=await db.prepare('SELECT p.id FROM order_response_portions p JOIN order_response_events e ON e.order_id=p.order_id WHERE e.id=?').bind(eventId).all<{id:string}>();
+  for(const row of portions.results){
+    const current=await readOrderResponsePortion(db,row.id);
+    if(current?.items.some(i=>ids.includes(i.id)&&i.clock.escalationDue))return true;
+  }
+  return false;
  }if(!event.portionId)return false;const portion=await readOrderResponsePortion(db,event.portionId);if(!portion)return false;const ids=JSON.parse(event.scopeJson) as string[],items=portion.items.filter(i=>!ids.length||ids.includes(i.id));
- return items.some(i=>event.kind==='released'?!i.clock.responded&&!i.clock.paused&&i.clock.elapsedMs<6*3600000:event.kind==='reminder'?i.clock.reminderDue:event.kind==='escalation'?i.clock.escalationDue:event.kind==='checkpoint'?i.clock.checkpointDue:false);
+ return items.some(i=>event.kind==='released'?!i.clock.responded&&!i.clock.paused&&i.clock.remindAt!==null&&portion.now<i.clock.remindAt:event.kind==='reminder'?i.clock.reminderDue:event.kind==='escalation'?i.clock.escalationDue:event.kind==='checkpoint'?i.clock.checkpointDue:false);
 }

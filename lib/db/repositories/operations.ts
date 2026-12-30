@@ -1,6 +1,10 @@
 import { validateSellerFormSubmission } from '../../forms/submission';
+import { requireIndependentDecision } from '../../admin/pending-decision';
 import { currentFormVersionCondition } from '../../forms/native-version';
 import { formAnswerSourceSql } from '../../forms/answer-proof';
+import { checkoutCommitClock } from '../../checkout/commit-policy-guards';
+import { releasedSellerOrder } from '../../orders/packing-slip';
+import { offerGuard } from '../../products/offer-support';
 import { assertFirstCodFulfillmentAllowed } from '../../orders/first-cod-review';
 import { prepareOutboundDeliveryUnitMappings } from '../../operations/parcels';
 import {CURRENT_CUSTOMER_ROLE_SQL,assertCurrentCustomerScope} from '@/lib/auth/customer-scope';
@@ -647,6 +651,27 @@ export async function operateShippingJob(
   const note = options.note.trim();
   if (note.length < 8)
     throw new OperationsConflictError('Add an operational note.');
+  // Manual collection must respect the same ready items and holds as Dispatch.
+  // Older orders have no release records. A return has its own workflow.
+  const collecting = current.direction === 'outbound' && options.action === 'picked_up';
+  const clock = checkoutCommitClock(database);
+  const pickupChecks = collecting ? offerGuard(database, `EXISTS(
+    SELECT 1 FROM shipping_jobs j WHERE j.id=? AND j.order_id=? AND j.seller_id=?
+      AND j.direction='outbound' AND j.status='picked_up'
+      AND NOT EXISTS(SELECT 1 FROM shipping_parcels sp WHERE sp.shipping_job_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM order_items i JOIN order_fulfillment_holds h ON h.order_item_id=i.id
+        WHERE i.order_id=j.order_id AND i.seller_id=j.seller_id AND i.fulfillment_status<>'cancelled'
+          AND h.ended_at IS NULL AND h.prevents_handoff=1)
+      AND (NOT EXISTS(SELECT 1 FROM order_response_portions p WHERE p.order_id=j.order_id AND p.seller_id=j.seller_id)
+        OR EXISTS(SELECT 1 FROM order_response_portions p JOIN orders o ON o.id=p.order_id
+          JOIN seller_profiles s ON s.id=p.seller_id JOIN users u ON u.id=s.user_id
+          WHERE p.order_id=j.order_id AND p.seller_id=j.seller_id AND p.operator_mode='seller'
+            AND ${releasedSellerOrder(clock)} ${options.actorRole === 'seller' ? 'AND HEX(u.id)=HEX(?)' : ''}
+            AND EXISTS(SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.seller_id=s.id AND i.fulfillment_status='ready_for_pickup')
+            AND NOT EXISTS(SELECT 1 FROM order_items i LEFT JOIN order_response_items r ON r.order_item_id=i.id
+              WHERE i.order_id=o.id AND i.seller_id=s.id AND i.fulfillment_status<>'cancelled'
+                AND (i.fulfillment_status<>'ready_for_pickup' OR r.portion_id IS NULL OR r.portion_id<>p.id OR r.released_at>${clock})))))`,
+    [options.jobId, current.orderId, current.sellerId, ...(options.actorRole === 'seller' ? [options.actorId] : [])]) : [];
   const eventId = crypto.randomUUID();
   let results;
   try {
@@ -728,6 +753,7 @@ export async function operateShippingJob(
             }),
           ]
         : []),
+      ...pickupChecks,
     ]);
   } catch (error) {
     if (options.form) {
@@ -758,6 +784,8 @@ export async function operateShippingJob(
         return;
       }
     }
+    if (collecting && /operation_transaction_guards|CHECK constraint failed: valid/i.test(String(error)))
+      throw new OperationsConflictError('Open Orders. Mark every item ready and clear any pickup hold first.');
     throw error;
   }
   if (
@@ -1878,6 +1906,7 @@ export async function performGovernanceAction(
       throw new OperationsConflictError(
         'Only a pending promotion can be decided.',
       );
+    requireIndependentDecision(options.actorId, target.createdBy, OperationsConflictError);
     const status =
       options.action === 'promotion.approve' ? 'active' : 'rejected';
     statements.push(

@@ -139,7 +139,7 @@ export interface PromoAdminReport {
 }
 export interface LoyaltyActivityRow {
   id: string;
-  kind: 'daily_claim' | 'redemption';
+  kind: 'daily_claim' | 'redemption' | 'review_reward';
   customerId: string;
   customerName: string;
   customerEmail: string;

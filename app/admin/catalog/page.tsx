@@ -5,6 +5,8 @@ import { env } from 'cloudflare:workers';
 import { CatalogManager } from '@/components/admin/catalog-manager';
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
+import { readSeasonSettings } from '@/lib/catalog/gift-seasons';
+import { readDiscoveryReport } from '@/lib/catalog/discovery-report';
 import { listManagedTaxonomy } from '@/lib/db/repositories/catalog-admin';
 import { CategoryPolicyManager } from '@/components/admin/category-policy-manager';
 import {
@@ -83,6 +85,10 @@ export default async function AdminCatalogPage({
         .then(({ results }) => results.map((row) => row.id))
         .catch(() => undefined)
     : undefined;
+  const [settings, report] = superAdmin ? await Promise.all([
+    readSeasonSettings(db).catch(() => null),
+    readDiscoveryReport(db, staff.id).catch(() => undefined),
+  ]) : [null, null];
   return (
     <div>
       <AdminPageTitle>
@@ -90,6 +96,7 @@ export default async function AdminCatalogPage({
       </AdminPageTitle>
       <CatalogManager
         {...taxonomy}
+        giftTools={superAdmin ? { actorId: staff.id, settings, report } : undefined}
         reviewedCategoryIds={reviewedCategoryIds}
         basicChecksEnabled={basicChecksEnabled}
         initialTab={params?.view === 'occasions' ? 'occasions' : 'categories'}

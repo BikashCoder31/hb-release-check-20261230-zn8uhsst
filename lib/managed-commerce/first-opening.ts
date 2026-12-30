@@ -1,3 +1,4 @@
+import { readControl } from '@/lib/control-centre/access';
 import { paymentGuard } from '../payments/manual-receipts';
 import {
   managedLiveAuthority,
@@ -166,6 +167,7 @@ export async function firstOpeningPreview(
   sellerId: string,
   now: number,
 ): Promise<FirstOpeningPreview | null> {
+  if (!(await readControl(db, 'opening', sellerId)).enabled) return null;
   const offer = await openingOffer(db, actorId, sellerId, now);
   if (!offer) return null;
   await db.batch(offer.guards);
@@ -179,6 +181,8 @@ export async function prepareFirstOpeningConsent(
   now: number,
   consent: unknown,
 ) {
+  const control = await readControl(db, 'opening', sellerId);
+  if (!control.enabled) throw new ManagedLiveError('Automatic opening is off for this shop. Choose manual opening.');
   const record = parseFirstOpeningConsent(consent);
   const offer = await openingOffer(db, actorId, sellerId, now);
   if (
@@ -190,6 +194,7 @@ export async function prepareFirstOpeningConsent(
       'The shop or company approval changed. Refresh and check the current details.',
     );
   const { guards, scope } = offer;
+  guards.push(...control.guards());
   // The application update increments the participation version before these
   // guards run. They are committed together with the private seller decision.
   guards.push(
@@ -273,7 +278,7 @@ export async function firstOpeningHint(
     throw error;
   }
   const saved = decision.details && JSON.parse(decision.details).firstOpening;
-  if (!saved) return 'manual';
+  if (!saved || !(await readControl(db, 'opening', sellerId)).enabled) return 'manual';
   const record = parseFirstOpeningConsent(saved);
   const scope =
     current?.scope ?? (await getManagedClearanceScope(db, sellerId, now));

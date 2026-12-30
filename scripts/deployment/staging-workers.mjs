@@ -6,7 +6,8 @@ import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
 const application = '/home2/hastabaz/hastabazaar-staging-app';
-// Linux x64 syscall ABI; pin the process before validating /proc, never kill a numeric PID.
+// Linux x86-64 and arm64 share pidfd_open (434) and pidfd_send_signal (424).
+// Only the signal-zero self probe is portable here. Worker control stays x64.
 const pidfdProgram = String.raw`
 use strict;
 use warnings;
@@ -14,7 +15,9 @@ use Config;
 use Errno qw(ESRCH);
 use JSON::PP qw(decode_json);
 use POSIX ();
-die "Unsupported pidfd architecture\n" unless $Config{archname} =~ /^x86_64-/;
+die "Unsupported pidfd architecture\n" unless $Config{ptrsize} == 8 &&
+  (($ARGV[1] eq 'x64' && $Config{archname} =~ /^x86_64-/) ||
+   ($ARGV[0] eq 'probe' && $ARGV[1] eq 'arm64' && $Config{archname} =~ /^aarch64-/));
 sub pin {
   my ($pid) = @_;
   my $fd = syscall(434, $pid, 0);
@@ -68,8 +71,9 @@ print "signaled\n";
 
 async function runPidfd(argument, signal) {
   assert.equal(process.platform, 'linux');
-  assert.equal(process.arch, 'x64');
-  const { stdout } = await execute('/usr/bin/perl', ['-e', pidfdProgram, '--', argument], { timeout: 5_000, signal });
+  assert.ok(process.arch === 'x64' || (process.arch === 'arm64' && argument === 'probe'),
+    'Unsupported pidfd architecture');
+  const { stdout } = await execute('/usr/bin/perl', ['-e', pidfdProgram, '--', argument, process.arch], { timeout: 5_000, signal });
   return stdout.trim();
 }
 
@@ -101,6 +105,7 @@ async function inspectWorker(pid) {
 }
 
 export async function captureStagingWorkers(signal) {
+  assert.equal(process.arch, 'x64', 'Staging worker control requires Linux x64');
   await probeStagingPidfds(signal);
   const { stdout } = await execute('/bin/ps', ['-u', String(process.getuid()), '-o', 'pid='], { timeout: 5_000, signal });
   const records = [];

@@ -28,6 +28,7 @@ const filters = [
   { name: 'Needs staff help', key: 'staff' },
   { name: 'Overdue', key: 'overdue' },
   { name: 'Returns', key: 'returns' },
+  { name: 'Refunds needing approval', key: 'approvals' },
   { name: 'Complaints', key: 'complaints' },
   { name: 'Waiting for customer', key: 'waiting' },
   { name: 'Closed', key: 'closed' },

@@ -4,6 +4,7 @@ export type ReviewTaskAssignment = {
   expectedRevision: string;
   requestId: string;
   reason: string;
+  nextStep?: string;
 };
 
 export async function postReviewTaskAssignment(actorId: string, command: ReviewTaskAssignment) {

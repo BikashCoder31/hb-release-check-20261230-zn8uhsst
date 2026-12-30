@@ -120,7 +120,7 @@ export async function sendAccountSecurityNotice(
   bindings: AccountSecurityEmailBindings,
   message: {
     email: string;
-    event: 'password_reset' | 'mfa_recovery' | 'mfa_disabled';
+    event: 'password_reset' | 'mfa_recovery' | 'mfa_disabled' | 'mfa_enabled' | 'mfa_replaced';
   },
 ): Promise<void> {
   const descriptions = {
@@ -130,6 +130,10 @@ export async function sendAccountSecurityNotice(
       'Your previous authenticator and recovery codes were invalidated. Previous sessions were signed out. Sign in with your password and enroll a replacement authenticator before continuing.',
     mfa_disabled:
       'Two-step verification was disabled after your password and existing second factor were verified. Previous sessions were signed out.',
+    mfa_enabled:
+      'Two-step sign-in is on. Use your password and a code from your app to sign in. We signed out your other devices.',
+    mfa_replaced:
+      'You changed the app you use to sign in. Your old app and backup codes no longer work. We signed out your other devices.',
   };
   await delivery(bindings, message.email).send({
     to: message.email,

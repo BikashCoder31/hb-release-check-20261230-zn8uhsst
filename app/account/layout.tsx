@@ -48,10 +48,12 @@ export default async function AccountLayout({
     isRiderPortalEnabled() ? riderProfile(database, customer.userId) : null,
   ]);
   const sellerLink = sellerWorkspaceLink(seller);
-  const switches = customer.isSuperAdmin === 1 || sellerLink ? (
+  const staffLabel = customer.isSuperAdmin === 1 ? 'Back to Super Admin'
+    : customer.isAdmin === 1 ? 'Admin dashboard' : null;
+  const switches = staffLabel || sellerLink ? (
     <div className="grid gap-2">
       {sellerLink ? <AccountSwitchLink {...sellerLink} detail={seller?.sellerId ? seller.tradingName : undefined} icon={Store} /> : null}
-      {customer.isSuperAdmin === 1 ? <AccountSwitchLink href="/admin" label="Back to Super Admin" icon={ShieldCheck} /> : null}
+      {staffLabel ? <AccountSwitchLink href="/admin" label={staffLabel} icon={ShieldCheck} /> : null}
     </div>
   ) : null;
   const riderLink = isRiderPortalEnabled() && (!seller?.approvedSeller || rider) ? (

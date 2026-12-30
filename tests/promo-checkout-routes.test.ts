@@ -19,6 +19,7 @@ import {
 import { hashOpaqueToken, CART_COOKIE } from '../lib/cart/session';
 import { buyNowCartHash, checkoutPath } from '../lib/cart/checkout-scope';
 import { startBuyNow } from '../lib/cart/buy-now';
+import { addCartItem, removeCartItem } from '../lib/db/repositories/cart';
 import {
   FORM_REGISTRY,
   IMPLEMENTED_FORM_ADAPTERS,
@@ -236,6 +237,28 @@ void test('actual quote derives live cart/customer/time, records no financial st
     const buyQuote = await separate.json() as typeof q;
     assert.equal(buyQuote.subtotalPaisa, 20000);
     assert.notEqual(buyQuote.quoteIntent, q.quoteIntent);
+    // Omitting a line must also omit it from the discount threshold and
+    // signed intent. A missing choice cannot silently include the entire cart.
+    await f.db.prepare(`INSERT INTO products(id,seller_id,category_id,slug,sku,name_en,description_en,price_paisa,
+      inventory_quantity,producer,country_of_origin,materials,return_eligible,status,created_at,updated_at)
+      SELECT 'later',seller_id,category_id,'later','FIX-LATER','Later',description_en,20000,
+        inventory_quantity,producer,country_of_origin,materials,return_eligible,status,created_at,updated_at
+      FROM products WHERE id='product'`).run();
+    const hash = await hashOpaqueToken('route-cart');
+    const cart = await addCartItem(f.db, hash, 'later', 1, Date.now());
+    const later = cart.items.find(item => item.productId === 'later')!;
+    assert.equal(cart.itemSubtotalPaisa, 30000);
+    const selectedQuote = (ids: string) => route.POST(new Request(checkoutPath(req(base).url, undefined, ids), {
+      method: 'POST', headers: req(base).headers, body: JSON.stringify(base),
+    }));
+    const original = await (await selectedQuote('item')).json() as typeof q;
+    assert.equal(original.subtotalPaisa, q.subtotalPaisa);
+    assert.equal(original.quoteIntent, q.quoteIntent);
+    const alternative = await (await selectedQuote(later.id)).json() as typeof q;
+    assert.equal(alternative.subtotalPaisa, 20000);
+    assert.notEqual(alternative.quoteIntent, q.quoteIntent);
+    assert.equal((await selectedQuote('item,missing')).status, 409);
+    await removeCartItem(f.db, hash, later.id);
     assert.equal(
       (await route.GET(new Request('http://localhost:3000/api/checkout/promo')))
         .status,

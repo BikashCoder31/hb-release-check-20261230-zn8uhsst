@@ -4,7 +4,8 @@ import {getManagedMakerApplicationTerms} from '../db/repositories/managed-maker-
 import {MANAGED_SUPPLIER_AGREEMENT_VERSION,managedSellingTermsHref} from './managed-identity';
 import { getSellerOnboardingChecklist, newSellerOnboardingChecklist, type SellerOnboardingChecklistModel } from './onboarding-checklist';
 import { readSellerPayoutFixes, type SellerPayoutFix } from './payout-fixes';
-import { getSellerReadiness, type SellerReadiness } from './readiness';
+import type { SellerReadiness } from './readiness';
+import { getStudioReadiness } from './studio-readiness';
 import {
   checklistDate, checklistDocumentLabels, checklistRequestTemplate, documentExpiryTemplate,
   readChecklistDocuments, type ChecklistDocument, type ChecklistNotice,
@@ -133,7 +134,7 @@ async function readMessages(db: D1Database, sellerId: string, ownerId: string, n
 export async function getSellerChecklist(db: D1Database, sellerId: string, context: Context): Promise<SellerChecklist> {
   const { ownerId, now } = context;
   const [readiness, profile, documents, fixes, notices] = await Promise.all([
-    context.readiness === undefined ? getSellerReadiness(db, sellerId, now).catch(() => null) : context.readiness,
+    context.readiness === undefined ? getStudioReadiness(db, sellerId, now).catch(() => null) : context.readiness,
     readProfile(db, sellerId, ownerId),
     readChecklistDocuments(db, sellerId, now),
     context.fixes ?? readSellerPayoutFixes(db, sellerId),
@@ -231,7 +232,13 @@ function assembleChecklist({ registrationAccepted=false,sellerId, now, readiness
     detail: stockCheck.detail,
     sellerAction: stockCheck.action?.href ? { label: stockCheck.action.label ?? 'Check stock', href: stockCheck.action.href } : null,
   }));
-  if (approved && readiness?.route === 'managed_maker' && !readiness.newOrders) sell.push(box({
+  const pause = checks.get('holiday') ?? checks.get('ordersPaused');
+  if (pause) sell.push(box({
+    id: pause.id, label: pause.label, status: 'waiting', turn: pause.id === 'holiday' ? 'seller' : 'staff', detail: pause.detail,
+    sellerAction: pause.id === 'holiday' ? { label: 'Manage your break', href: pause.ownerHref } : null,
+    staffAction: pause.id === 'ordersPaused' ? { label: 'Open Control Centre', href: pause.staffHref } : null,
+  }));
+  if (!pause && approved && readiness?.route === 'managed_maker' && !readiness.newOrders) sell.push(box({
     id: 'activation', label: 'Taking orders', status: 'waiting', turn: 'staff', detail: orders?.action?.actor !== 'seller' && orders?.detail || 'Hastabazaar will check your shop before opening it for orders.',
     staffAction: { label: 'Open live order checks', href: checks.get('activation')?.staffHref ?? '#seller-readiness' },
   }));

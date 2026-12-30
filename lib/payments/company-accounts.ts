@@ -1,4 +1,5 @@
 import { LEGACY_MANUAL_BANK_TRANSFER_WINDOW_MS, MANUAL_BANK_TRANSFER_WINDOW_MS } from './manual-payment-deadline';
+import { issuedBankAccountSql } from './issued-bank-account';
 import {companyDetails} from '../content/company-details';
 import {staffMutationGuard} from '../db/repositories/staff-mutation-guard';
 import {payableOrderTotalSql} from '../db/repositories/platform-service-fee';
@@ -142,7 +143,7 @@ export async function issueCompanyPaymentInstructions(db:D1Database,context:Comm
 }
 export async function getCompanyPaymentInstruction(db:D1Database,orderId:string,actorId:string){
  await requireInstructionOwner(db,orderId,actorId);const snapshot=await savedInstruction(db,orderId);
- const state=await db.prepare('SELECT v.status,a.latest_version_id AS latest FROM company_payment_account_versions v JOIN company_payment_accounts a ON a.id=v.account_id WHERE v.id=?').bind(snapshot.accountVersionId).first<{status:string;latest:string}>();
+ const usable=await db.prepare('SELECT 1 WHERE '+issuedBankAccountSql('?')).bind(orderId,snapshot.accountVersionId).first();
  await requireInstructionOwner(db,orderId,actorId);
- return {...snapshot,requiresAccountReview:!state||state.status!=='verified'||state.latest!==snapshot.accountVersionId};
+ return {...snapshot,requiresAccountReview:!usable};
 }

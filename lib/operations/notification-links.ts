@@ -12,6 +12,9 @@ export function notificationDestination(workspace:NotificationAudience,audience:
  }
  if(workspace!==audience||!id||!/^[a-zA-Z0-9_-]{1,160}$/.test(id))return null;
  if(type==='email_service_health')return workspace==='staff'?'/admin/system-health/incidents?incident='+encodeURIComponent(id):null;
+ if(type==='review_points')return workspace==='customer'?'/account/rewards':null;
+ if(type==='saved_collection')return workspace==='customer'?'/account/wishlist':null;
+ if(type==='shop_follow')return workspace==='customer'?'/account/following':null;
  if(type==='wallet')return workspace==='customer'?'/account/wallet':null;
  if(type==='team_governance_event'||type==='service_incident_event'||type==='review_task_assignment')return workspace==='staff'?'/admin/operational-notices/'+type+'/'+encodeURIComponent(id):null;
  if(type==='operational_reminder')return '/'+(workspace==='staff'?'admin':workspace==='customer'?'account':'seller')+'/reminders/'+encodeURIComponent(id);

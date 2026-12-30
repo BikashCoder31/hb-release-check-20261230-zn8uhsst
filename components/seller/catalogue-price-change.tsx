@@ -240,6 +240,13 @@ function PublishedPrice({ productId, ownerId, draftId, pricing }: Source) {
       </div>
     );
 
+  if (work.pricePaused)
+    return (
+      <div className="space-y-2">
+        <output className="block">Price-only requests are off for this shop. You can still edit the full product.</output>
+        {edit}
+      </div>
+    );
   const values = entry ?? offer;
   const price = values.price.trim(),
     compareAt = values.compareAt.trim();
@@ -263,6 +270,10 @@ function PublishedPrice({ productId, ownerId, draftId, pricing }: Source) {
       if (!current()) return;
       if (!fresh) {
         deny?.();
+        return;
+      }
+      if (fresh.workspace.pricePaused) {
+        setData(fresh);
         return;
       }
       if (priceSource(fresh) !== priceSource(data)) {
@@ -299,6 +310,7 @@ function PublishedPrice({ productId, ownerId, draftId, pricing }: Source) {
   };
   return (
     <form
+      data-form-id="seller.price-request"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();

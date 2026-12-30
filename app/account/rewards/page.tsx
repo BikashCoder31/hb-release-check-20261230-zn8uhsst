@@ -9,6 +9,8 @@ import {
 import { requireDatabase } from '@/lib/db/d1';
 import { getRewards } from '@/lib/db/repositories/loyalty';
 import { CustomerWallet } from '@/components/account/account-sections';
+import { ReviewRewardInbox } from '@/components/account/review-reward-inbox';
+import { reviewRewardInbox } from '@/lib/incentives/review-rewards';
 import { RewardsPanel } from '@/components/account/rewards-panel';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +28,9 @@ function readRewards(database: D1Database, customer: CustomerUser) {
   );
 }
 
-export default async function RewardsPage() {
+export default async function RewardsPage({
+  searchParams,
+}: { searchParams?: Promise<{ reviewPage?: string }> } = {}) {
   await requireAuthenticatedUser('/account/rewards');
   let customer;
   try {
@@ -36,16 +40,23 @@ export default async function RewardsPage() {
       redirect('/account-access-denied');
     throw error;
   }
-  const rewards = await readRewards(
-    requireDatabase(env as unknown as { DB?: D1Database }),
-    customer,
+  const database = requireDatabase(env as unknown as { DB?: D1Database });
+  const rewards = await readRewards(database, customer);
+  const offers = await reviewRewardInbox(
+    database,
+    customer.userId,
+    undefined,
+    Number((await searchParams)?.reviewPage),
   );
   return (
-    <CustomerWallet active="rewards"><RewardsPanel
-      inWallet
-      key={customer.authSubject}
-      subjectId={customer.authSubject}
-      initialRewards={rewards}
-    /></CustomerWallet>
+    <CustomerWallet active="rewards">
+      <ReviewRewardInbox offers={offers} />
+      <RewardsPanel
+        inWallet
+        key={customer.authSubject}
+        subjectId={customer.authSubject}
+        initialRewards={rewards}
+      />
+    </CustomerWallet>
   );
 }

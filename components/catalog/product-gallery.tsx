@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useState } from 'react';
 import {useProductOfferSelection} from './product-offer-selection';
+import { ZoomPhoto } from './zoom-photo';
 import { ImageIcon } from 'lucide-react';
 import { detailOption } from '@/lib/products/guided-product-details';
 
@@ -18,10 +19,12 @@ export function ProductGallery({
   media: allMedia,
   productName,
   phonePreview=false,
+  zoom=false,
 }: {
   media: readonly GalleryItem[];
   productName: string;
   phonePreview?: boolean;
+  zoom?: boolean;
 }) {
   const media = allMedia.filter((item) => item.mimeType !== 'video/mp4');
   const videos = allMedia.filter((item) => item.mimeType === 'video/mp4');
@@ -48,7 +51,7 @@ export function ProductGallery({
     <ScopedProductPhotos
       key={JSON.stringify([selection?.set?.productId ?? productName, chosen?.valueId, selection?.selected?.id, selectedMedia, media.map(row => row.id)])}
       media={media} productName={productName} selectedMedia={selectedMedia} phonePreview={phonePreview}
-      selectedColour={chosen?.value} colours={colours}
+      zoom={zoom} selectedColour={chosen?.value} colours={colours}
     />
     {videos.map((video) => (
         <figure key={video.id} className="mt-5">
@@ -76,7 +79,8 @@ export function ProductGallery({
       ))}
 </div>;
 }
-function ScopedProductPhotos({ media, productName, selectedMedia, phonePreview, selectedColour, colours }: {
+function ScopedProductPhotos({ media, productName, selectedMedia, phonePreview, selectedColour, colours, zoom }: {
+  zoom: boolean;
   media: readonly GalleryItem[];
   productName: string;
   selectedMedia?: string | null;
@@ -112,6 +116,7 @@ function ScopedProductPhotos({ media, productName, selectedMedia, phonePreview, 
             style={{ objectFit: 'contain' }}
             className={mediaObjectClass('contain')}
           />
+          {zoom && !active.src && <ZoomPhoto key={active.id} src={'/api/product-media/' + encodeURIComponent(active.id)} alt={active.altEn || productName} caption={caption}/>}
           {caption && <output className="absolute inset-x-2 top-2 rounded-lg bg-[#fff5db] px-3 py-2 text-sm font-medium wrap-anywhere text-[#624014]">{caption}</output>}
           <span
             className="absolute bottom-4 right-4 rounded-full border bg-background/95 px-3 py-1.5 text-xs font-semibold"

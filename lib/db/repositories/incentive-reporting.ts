@@ -1,3 +1,4 @@
+import {reviewLedgerPresent} from '../../incentives/review-reward-funding';
 import {staffMutationGuard} from './staff-mutation-guard';
 import { IncentiveError } from '../../incentives/types';
 import {getLoyaltyState} from './loyalty';
@@ -416,10 +417,13 @@ export async function getLoyaltyAdminReport(
   await requireSuperAdmin(db, actor);
   const window = reportWindow(filters),
     today = nepalRewardDay(now).localDate;
+  const reviews=await reviewLedgerPresent(db);
   const activityUnion = `SELECT id,user_id,'daily_claim' AS kind,awarded_points AS points,0 AS credit_paisa,revision,created_at,
     cycle_day,cycle_number,grace_used,grace_applied,cycle_reset_reason,local_date AS claim_date FROM loyalty_daily_claims
     UNION ALL SELECT id,user_id,'redemption' AS kind,-points AS points,credit_paisa,revision,created_at,
-    NULL,NULL,NULL,NULL,NULL,NULL FROM loyalty_redemptions`;
+    NULL,NULL,NULL,NULL,NULL,NULL FROM loyalty_redemptions
+    ${reviews?`UNION ALL SELECT id,user_id,'review_reward',awarded_points,0,revision,created_at,
+      NULL,NULL,NULL,NULL,NULL,NULL FROM review_points_awards`:''}`;
   const activityFrom = `FROM (${activityUnion}) a JOIN users u ON u.id=a.user_id`;
   const activityWhere = `WHERE a.created_at>=? AND a.created_at<? AND ${searchCustomers}`;
   const bindings = [
@@ -478,7 +482,7 @@ export async function getLoyaltyAdminReport(
       COALESCE(w.balance_paisa,0) AS walletBalancePaisa,
       (SELECT COUNT(*) FROM loyalty_daily_claims d WHERE d.user_id=u.id) AS claims,
       COALESCE((SELECT SUM(d.points) FROM loyalty_redemptions d WHERE d.user_id=u.id),0) AS redeemedPoints,
-      (SELECT MAX(e.created_at) FROM loyalty_points_entries e WHERE e.user_id=u.id) AS lastActivityAt,
+      (SELECT MAX(e.created_at) FROM ${reviews?'(SELECT user_id,created_at FROM loyalty_points_entries UNION ALL SELECT user_id,created_at FROM review_points_awards)':'loyalty_points_entries'} e WHERE e.user_id=u.id) AS lastActivityAt,
       latest.cycle_day AS cycleDay,latest.cycle_number AS cycleNumber,latest.grace_used AS graceUsed,
       latest.grace_applied AS graceApplied,latest.cycle_reset_reason AS cycleResetReason,latest.local_date AS claimDate
       ${customerFrom} ${latestClaimJoin} WHERE ${searchCustomers} ORDER BY LOWER(u.display_name),u.id LIMIT ? OFFSET ?`)

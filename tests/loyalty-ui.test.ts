@@ -777,6 +777,7 @@ void test('actual rewards server page authenticates existing customers and reads
     mode: 'customer',
     events: [] as { kind: string; values: unknown[] }[],
     customer: { userId: 'database-owner-a', authSubject: 'subject-owner-a' },
+    offers: { rows: [], page: 1, more: false },
     view: initial,
   };
   const sources: Record<string, string> = {
@@ -788,6 +789,8 @@ void test('actual rewards server page authenticates existing customers and reads
     '@/lib/auth/customer':
       'export class CustomerAuthorizationError extends Error {constructor(message,status){super(message);this.status=status}};export async function requireExistingCustomerApi(){const f=globalThis.__rewardsPageFixture;f.events.push({kind:"existing-customer",values:[]});if(f.mode==="denied")throw new CustomerAuthorizationError("denied",403);return f.customer}',
     '@/lib/db/d1': 'export function requireDatabase(env){return env.DB}',
+    '@/lib/incentives/review-rewards':
+      'export async function reviewRewardInbox(...values){const f=globalThis.__rewardsPageFixture;f.events.push({kind:"offers-read",values});return f.offers}',
     '@/lib/db/repositories/loyalty':
       'export async function getRewards(...values){const f=globalThis.__rewardsPageFixture;f.events.push({kind:"rewards-read",values});return f.view}',
     '@/components/account/rewards-panel':
@@ -821,7 +824,13 @@ void test('actual rewards server page authenticates existing customers and reads
   const pageModule = {
     exports: {} as {
       default?: () => Promise<{
-        props: { active: string; children: { props: { subjectId: string; initialRewards: RewardsView } } };
+        props: {
+          active: string;
+          children: [
+            { props: { offers: typeof fixture.offers } },
+            { props: { subjectId: string; initialRewards: RewardsView } },
+          ];
+        };
       }>;
     },
   };
@@ -835,15 +844,18 @@ void test('actual rewards server page authenticates existing customers and reads
     const result = await pageModule.exports.default!();
     assert.deepEqual(
       fixture.events.map((entry) => entry.kind),
-      ['authenticate', 'existing-customer', 'rewards-read'],
+      ['authenticate', 'existing-customer', 'rewards-read', 'offers-read'],
     );
     const read = fixture.events[2].values;
     assert.equal(read[1], 'database-owner-a');
     assert.equal(typeof read[2], 'number');
     assert.equal(read[5], 'subject-owner-a');
     assert.equal(result.props.active, 'rewards');
-    assert.equal(result.props.children.props.subjectId, 'subject-owner-a');
-    assert.deepEqual(result.props.children.props.initialRewards, initial);
+    const [inbox, panel] = result.props.children;
+    assert.equal(fixture.events[3].values[1], 'database-owner-a');
+    assert.equal(inbox.props.offers, fixture.offers);
+    assert.equal(panel.props.subjectId, 'subject-owner-a');
+    assert.deepEqual(panel.props.initialRewards, initial);
     fixture.events.length = 0;
     fixture.mode = 'guest';
     await assert.rejects(

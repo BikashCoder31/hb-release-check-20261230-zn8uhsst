@@ -7,7 +7,7 @@ import { getCheckoutPolicyContext } from '../checkout/policy-context';
 import { ReviewedCheckoutChangedError } from '../checkout/reviewed-quote';
 import { NcmQuoteError, type NcmRateCheckout } from '../delivery/ncm-checkout';
 import { getDeliveryEstimate, parseCheckoutInput } from '../checkout/validation';
-import { getCart } from '../db/repositories/cart';
+import { getCartForReplacement } from '../db/repositories/cart';
 import { quoteCustomerServiceFee } from '../db/repositories/customer-service-fees';
 import { getDeliveryRates } from '../db/repositories/delivery-rates';
 import { CheckoutConflictError, placeBankReplacementCheckout } from '../db/repositories/orders';
@@ -143,7 +143,7 @@ export async function placeManualPaymentReplacement(
     }
     await db.batch(cartStatements);
     const [cart, rates, fee, policyContext] = await Promise.all([
-      getCart(db,cartHash), getDeliveryRates(db), quoteCustomerServiceFee(db,now), getCheckoutPolicyContext(),
+      getCartForReplacement(db,cartHash), getDeliveryRates(db), quoteCustomerServiceFee(db,now), getCheckoutPolicyContext(),
     ]);
     if (cart.hasUnavailableItems || cart.items.length !== items.length) throw support('The original items are no longer available.');
     const delivery = getDeliveryEstimate(draft.address.district, cart.items.map(line => line.preparationDays), rates,

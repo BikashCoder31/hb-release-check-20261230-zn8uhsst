@@ -69,7 +69,11 @@ export function invoiceQrText(details: {
 // Draw contiguous runs as vector paths so the printed code stays sharp.
 // Leave four clear modules on every side of the symbol.
 export function buildInvoiceQr(details: Parameters<typeof invoiceQrText>[0]) {
-  const { modules } = QRCode.create(invoiceQrText(details), { errorCorrectionLevel: 'M' });
+  return buildQrSymbol(invoiceQrText(details));
+}
+
+export function buildQrSymbol(payload: string) {
+  const { modules } = QRCode.create(payload, { errorCorrectionLevel: 'M' });
   const runs: string[] = [];
   for (let y = 0; y < modules.size; y++) {
     let x = 0;

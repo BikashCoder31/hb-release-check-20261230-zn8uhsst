@@ -1,4 +1,6 @@
 import Image from 'next/image';
+import { hashOpaqueToken } from '@/lib/cart/session';
+import { SplitReceipt } from './split-checkout';
 import Link from 'next/link';
 import { Check, House, Landmark, Package, ReceiptText, Store, TriangleAlert, Truck, Undo2, Upload } from 'lucide-react';
 import { SiteHeader } from '@/components/layout/site-header';
@@ -119,6 +121,7 @@ export async function CustomerOrderPlaced({ database, receipt, orderId, customer
               ? ONE_HOUR_BANK_TRANSFER_NOTICE : BANK_TRANSFER_CONFIRMATION_NOTICE}</p>
           </section>
         ) : null}
+        {customerId && <SplitReceipt userId={customerId} receiptRef={await hashOpaqueToken(receipt.orderNumber)} />}
         {awaitingCodConfirmation ? (
           <p className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-[#e3d6c3] bg-[#f1e4c5] p-4 text-sm"><CustomerActingChip actor="hastabazaar" />{COD_CONFIRMATION_NOTICE}</p>
         ) : null}

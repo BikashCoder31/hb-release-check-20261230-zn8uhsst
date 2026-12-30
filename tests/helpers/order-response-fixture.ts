@@ -1,6 +1,6 @@
 import {manualOrderFixture} from './manual-payment-fixture';
 import {allocateBankReceipt,recordBankReceipt} from '../../lib/payments/manual-receipts';
-export async function actionableOrderFixture(options:{secondOffer?:boolean;beforeRelease?:(fixture:Awaited<ReturnType<typeof manualOrderFixture>>)=>void|Promise<void>}={}){
+export async function actionableOrderFixture(options:{madeToOrder?:boolean;secondOffer?:boolean;beforeRelease?:(fixture:Awaited<ReturnType<typeof manualOrderFixture>>)=>void|Promise<void>}={}){
  const f=await manualOrderFixture(options);try{
   await options.beforeRelease?.(f);
   const ctx={actorId:'reviewer',requestId:'actionable-credit',expectedRevision:null,now:Date.now()},credit=await recordBankReceipt(f.db,ctx,{accountVersionId:f.accountVersionId,transactionIdentity:'FICTIONAL-ACTIONABLE-CREDIT',bankAt:f.now,amountMinor:f.order.grandTotalPaisa,currency:'NPR',payerReference:'Fictional exact customer',payerUserId:'customer',evidenceReference:'FICTIONAL-COMPLETED-ACTIONABLE-CREDIT',completedCreditConfirmed:true,conflictUserIds:[],reason:'Independently verify fictional company receipt before actual release.'});

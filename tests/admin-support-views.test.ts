@@ -28,7 +28,7 @@ void test('staff, customer, return and complaint queues reflect real follow-up s
       INSERT INTO audit_logs VALUES('c','complaint','complaint.customer.replied',30);`);
     const views: Record<CareView,string[]> = {
       open: ['c','w','s','r'], closed: ['x'], waiting: ['w'], overdue: ['r'],
-      staff: ['c','r'], returns: ['r'], complaints: ['c','w','s'],
+      staff: ['c','r'], returns: ['r'], approvals: [], complaints: ['c','w','s'],
     };
     for (const view of Object.keys(views) as CareView[]) {
       const queue = await readCareQueue(db, view, false, 9, 50);
@@ -41,6 +41,10 @@ void test('staff, customer, return and complaint queues reflect real follow-up s
     assert.equal(staff.rows[0].reply, 1);
     assert.deepEqual(staff.rows.map(row => row.dueAt), [55,10]);
     assert.equal(staff.counts.overdueCount, 2);
+    sqlite.exec("UPDATE return_requests SET status='pending_high_value_approval' WHERE id='r'");
+    const due = await readCareQueue(db, 'approvals', true, 1, 55);
+    assert.equal(due.counts.approvalsCount,1);
+    assert.deepEqual(due.rows.map(row => row.id), ['r']);
   } finally { dispose(); }
 });
 
@@ -86,19 +90,22 @@ void test('moderation finds new replies beyond the old first 100 reviews and nev
     sqlite.exec(`
       CREATE TABLE product_reviews(id,rating,title,body,status,created_at,customer_id,product_id,order_item_id);
       CREATE TABLE products(id,name_en,slug);
-      CREATE TABLE orders(id,order_number);
-      CREATE TABLE order_items(id,order_id);
+      CREATE TABLE orders(id,order_number,customer_id);
+      CREATE TABLE order_items(id,order_id,product_id,fulfillment_status);
       CREATE TABLE review_replies(review_id,status,version);
       INSERT INTO users VALUES('customer','customer','review@local.hastabazaar.test','Reviewer','active',1);
       INSERT INTO products VALUES('product','Cup','cup');
-      INSERT INTO orders VALUES(1,'Order');
-      INSERT INTO order_items VALUES(1,1);
+      INSERT INTO orders VALUES(1,'Order','customer');
+      INSERT INTO order_items VALUES(1,1,'product','delivered');
       INSERT INTO review_replies VALUES(1,'pending',1),(2,'pending',1),(2,'published',2),(3,'pending',1);
     `);
     const add = sqlite.prepare("INSERT INTO product_reviews VALUES(?,5,'Cup','Excellent',?,?,'customer','product',1)");
     for (let i = 1; i <= 112; i++) add.run(i, i === 3 ? 'hidden' : i === 4 ? 'pending' : 'published', i);
     const replies = await listReviewsForModeration(db, 41, 'replies');
     assert.deepEqual(replies.map(row => row.id), [1]);
+    assert.equal(replies[0].verified, 1);
+    sqlite.exec("UPDATE order_items SET fulfillment_status='dispatched'");
+    assert.equal((await listReviewsForModeration(db, 41, 'replies'))[0].verified, 0);
     const all = await listReviewsForModeration(db, 100);
     assert.equal(all.length, 100);
     assert.equal(all[0].status, 'pending');

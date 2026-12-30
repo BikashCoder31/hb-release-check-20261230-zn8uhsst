@@ -5,7 +5,7 @@ import { SecurityStore } from '../security/store';
 import { passwordChallengeStatements } from '../security/password-challenge';
 import {
   staffSessionIsVerified,
-  sellerSessionIsVerified,
+  optionalSessionIsVerified,
   passwordOnlyProofStatements,
 } from '../security/session';
 
@@ -60,9 +60,12 @@ export function mailboxSessionHash(headers: Headers) {
   return token?.startsWith('mail.') ? tokenHash(token) : null;
 }
 
-function derivePassword(password: string, salt: string): Promise<Buffer> {
+// Fixed scrypt profiles only. Keep the existing memory cost and raise the work
+// factor for new passwords. A stored value can never choose arbitrary costs.
+const passwordProfile = 'scrypt$16384$8$5$';
+function derivePassword(password: string, salt: string, p: 1 | 5): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    scrypt(password, salt, 64, { N: 16_384, r: 8, p: 1 }, (error, value) => {
+    scrypt(password, salt, 64, { N: 16_384, r: 8, p }, (error, value) => {
       if (error) reject(error);
       else resolve(value);
     });
@@ -74,9 +77,7 @@ export async function passwordRecord(password: string): Promise<{
   salt: string;
 }> {
   const salt = Buffer.from(randomBytes(16)).toString('base64url');
-  const hash = Buffer.from(await derivePassword(password, salt)).toString(
-    'base64',
-  );
+  const hash = passwordProfile + Buffer.from(await derivePassword(password, salt, 5)).toString('base64');
   return { hash, salt };
 }
 
@@ -85,9 +86,14 @@ export async function verifyPassword(
   hash: string,
   salt: string,
 ): Promise<boolean> {
-  const expected = Buffer.from(hash, 'base64');
-  const actual = await derivePassword(password, salt);
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
+  // Untagged records predate the new profile. Verification never rewrites one.
+  const current = hash.startsWith(passwordProfile);
+  const encoded = current ? hash.slice(passwordProfile.length) : hash;
+  if (encoded.length !== 88) return false;
+  const expected = Buffer.from(encoded, 'base64');
+  if (expected.length !== 64 || expected.toString('base64') !== encoded) return false;
+  const actual = await derivePassword(password, salt, current ? 5 : 1);
+  return timingSafeEqual(expected, actual);
 }
 
 export async function findCredentialByEmail(
@@ -197,7 +203,6 @@ export async function createHostedSessionForUser(
       WHERE token_hash=? AND user_id=? AND created_at=?`).bind(crypto.randomUUID(),now,tokenHash(token),user.id,now));
   }
   if (
-    (user.isStaff || user.isSeller) &&
     proof.passwordHash &&
     proof.securityKey
   ) {
@@ -330,8 +335,7 @@ export async function getHostedIdentity(
     return null;
   if (
     !row.isStaff &&
-    row.isSeller &&
-    !(await sellerSessionIsVerified(
+    !(await optionalSessionIsVerified(
       database,
       row,
       hostedSessionHash(requestHeaders)!,

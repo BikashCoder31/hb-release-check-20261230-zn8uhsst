@@ -1,11 +1,14 @@
 import { env } from 'cloudflare:workers';
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, ImageIcon, MapPin, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, ImageIcon, MapPin, ShieldCheck } from 'lucide-react';
 import { notFound } from 'next/navigation';
 
 import { SiteFooter } from '@/components/layout/site-footer';
 import { SiteHeader } from '@/components/layout/site-header';
+import { ZoomPhoto } from '@/components/catalog/zoom-photo';
+import { ShopReport } from '@/components/catalog/shop-report';
+import { ShopActions } from '@/components/catalog/shop-actions';
 import { MakerWorkshopVideo } from '@/components/catalog/maker-workshop-video';
 import { requireDatabase } from '@/lib/db/d1';
 import {
@@ -13,7 +16,10 @@ import {
   listPublishedProductsByMaker,
   type MakerProductRow,
 } from '@/lib/db/repositories/customers';
-import { formatPaisaExact } from '@/lib/marketplace/money-display';
+import { StorefrontPrice } from '@/components/catalog/storefront-price';
+import { showControl } from '@/lib/control-centre/access';
+import { listingOrderBlock } from '@/lib/catalog/order-availability';
+import { holidayMessage, readShopHolidays } from '@/lib/sellers/holiday-mode';
 import { mediaFrameClass, mediaObjectClass, mediaSizes } from '@/lib/media/responsive-media';
 import { managedMakerDisplayName, type CraftExperienceBand } from '@/lib/sellers/participation';
 import { getReviewedPublicProfileExtras } from '@/lib/sellers/public-profile-media';
@@ -36,8 +42,8 @@ function profileMediaHref(id: string) {
   return '/api/profile-media/' + encodeURIComponent(id);
 }
 
-function WorkshopPhoto({ photo, makerName, lead = false }: {
-  photo: ProfileMedia; makerName: string; lead?: boolean;
+function WorkshopPhoto({ photo, makerName, zoom, lead = false }: {
+  photo: ProfileMedia; makerName: string; zoom: boolean; lead?: boolean;
 }) {
   return (
     <figure className="min-w-0">
@@ -45,23 +51,24 @@ function WorkshopPhoto({ photo, makerName, lead = false }: {
         <Image src={profileMediaHref(photo.id)} alt={photo.caption ? '' : `Workshop photo from ${makerName}`} fill
           unoptimized priority={lead} data-media-mode="cover"
           sizes="(min-width: 1360px) 610px, (min-width: 1024px) 50vw, 100vw" className="object-cover" />
+        {zoom && <ZoomPhoto src={profileMediaHref(photo.id)} alt={photo.caption || `Workshop photo from ${makerName}`} />}
       </div>
       {photo.caption ? <figcaption className="mt-2 text-sm text-[#465573]">{photo.caption}</figcaption> : null}
     </figure>
   );
 }
 
-function WorkshopGallery({ photos, videos, cover, makerName }: {
-  photos: readonly ProfileMedia[]; videos: readonly ProfileMedia[]; cover?: ProfileMedia; makerName: string;
+function WorkshopGallery({ photos, videos, cover, makerName, zoom }: {
+  photos: readonly ProfileMedia[]; videos: readonly ProfileMedia[]; cover?: ProfileMedia; makerName: string; zoom: boolean;
 }) {
   return (
     <section aria-labelledby="maker-workshop" className="bg-white py-12 md:py-[72px]">
       <div className={shell}>
-        <h2 id="maker-workshop" className={sectionHeading}>Inside the <em className="text-[#A8232E]">workshop</em></h2>
+        <h2 id="maker-workshop" className={sectionHeading + ' scroll-mt-44'}>Inside the <em className="text-[#A8232E]">workshop</em></h2>
         <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {photos.map((photo, index) => (
             <div key={photo.id} className={index === 0 ? 'md:col-span-2' : ''}>
-              <WorkshopPhoto photo={photo} makerName={makerName} />
+              <WorkshopPhoto photo={photo} makerName={makerName} zoom={zoom} />
             </div>
           ))}
           {videos.map(video => (
@@ -75,8 +82,8 @@ function WorkshopGallery({ photos, videos, cover, makerName }: {
   );
 }
 
-function MakerProductCard({ product }: { product: MakerProductRow }) {
-  const dispatch = product.purchasable
+function MakerProductCard({ product, blocked }: { product: MakerProductRow; blocked: string | null }) {
+  const dispatch = !blocked
     ? Number(product.madeToOrder) === 1 ? 'Made to order'
       : product.preparationDays === 0 && product.inventoryQuantity > 0 ? 'Ready to dispatch' : null
     : null;
@@ -92,16 +99,22 @@ function MakerProductCard({ product }: { product: MakerProductRow }) {
       <h3 className="mt-3 text-sm font-bold leading-snug sm:text-base">{product.nameEn}</h3>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-1.5">
         <p className="text-sm font-bold sm:text-base">
-          {product.pricePaisa === null ? 'Price unavailable' : `${product.priceFrom ? 'From ' : ''}${formatPaisaExact(product.pricePaisa).replace(/\.00$/, '')}`}
+          {product.pricePaisa === null ? 'Price unavailable' : (
+            <StorefrontPrice pricePaisa={product.pricePaisa}
+              originalPaisa={product.offerSet?.display.compareAtPricePaisa} from={product.priceFrom} />
+          )}
         </p>
         {dispatch ? <p className={`rounded-full px-2.5 py-1 text-xs font-semibold ${dispatch === 'Ready to dispatch' ? 'bg-[#E1EEE5] text-[#1F4D35]' : 'bg-[#EDE4D3] text-[#14213D]'}`}>{dispatch}</p> : null}
       </div>
-      {product.purchasable === false ? <p className="mt-1.5 text-sm text-[#465573]">Not available to order yet</p> : null}
+      {blocked ? <p className="mt-1.5 text-sm text-[#465573]">{blocked}</p> : null}
     </Link>
   );
 }
 
-export default async function MakerPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function MakerPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { id } = await params;
   const database = requireDatabase(env as unknown as { DB?: D1Database });
   const [maker, products] = await Promise.all([
@@ -109,13 +122,31 @@ export default async function MakerPage({ params }: { params: Promise<{ id: stri
     listPublishedProductsByMaker(database, id),
   ]);
   if (!maker) notFound();
-  const extras = await getReviewedPublicProfileExtras(database, id);
+  const [reviewed, search, filters, holiday, follow, share, ordersOpen, stories, zoom, reports] = await Promise.all([
+    getReviewedPublicProfileExtras(database, id), showControl(database, 'shopSearch', id), searchParams, readShopHolidays(database,[id]),
+    showControl(database,'shopFollowing',id),showControl(database,'shopSharing',id),showControl(database,'orders'),
+    showControl(database,'shopStories',id),showControl(database,'mediaZoom',id),showControl(database,'shopReports',id),
+  ]);
+  const extras = stories ? reviewed : null;
+  const query = search && typeof filters?.find === 'string' ? filters.find.trim().slice(0, 100) : '';
+  const available = search && filters?.available === '1';
+  const words = query.normalize('NFC').toLowerCase().split(/\s+/);
+  const matches = products.map(product => ({
+    product, blocked: holiday.paused ? 'Shop on a break' : listingOrderBlock(product, ordersOpen),
+  })).filter(({ product, blocked }) => {
+    if (available && blocked) return false;
+    const text = [product.nameEn, product.nameNe, product.categoryName, product.categoryNameNe].join(' ').normalize('NFC').toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+  const path = '/makers/' + encodeURIComponent(id) + '#maker-products';
   const managed = maker.participationRoute === 'managed_maker';
   const displayName = managed ? managedMakerDisplayName(maker.tradingName) : maker.tradingName;
   const [leadPhoto, ...workshopPhotos] = extras?.media.filter(file => file.kind === 'profile_image') ?? [];
   const videos = extras?.media.filter(file => file.kind !== 'profile_image') ?? [];
-  const galleryPhotos = !workshopPhotos.length && videos.length && leadPhoto ? [leadPhoto] : workshopPhotos;
+  const galleryPhotos = workshopPhotos;
   const socialLinks = Object.entries(extras?.socialLinks ?? {}).filter(([, url]) => url && /^https:\/\//i.test(url));
+  const hasStory = stories && Boolean(maker.businessDescription || leadPhoto || videos.length ||
+    extras?.craftExperience.length || extras?.specialties || socialLinks.length);
   const commonCategory = products[0]?.categorySlug && products.every(product => product.categorySlug === products[0].categorySlug)
     ? products[0] : null;
 
@@ -123,12 +154,7 @@ export default async function MakerPage({ params }: { params: Promise<{ id: stri
     <>
       <SiteHeader />
       <main tabIndex={-1} id="main-content" className="bg-[#F3EEE3] text-[#14213D]">
-        <section aria-labelledby="maker-name" className={`${shell} grid items-center gap-7 py-8 md:py-10 lg:gap-12 lg:pb-14 ${leadPhoto ? 'lg:grid-cols-2' : ''}`}>
-          {leadPhoto ? (
-            <div className="lg:order-2">
-              <WorkshopPhoto photo={leadPhoto} makerName={maker.tradingName} lead />
-            </div>
-          ) : null}
+        <header className={shell + ' pt-3 md:pt-5'}>
           <div className="min-w-0">
             <nav className="flex flex-wrap items-center gap-x-2 text-sm text-[#465573]" aria-label="Breadcrumb">
               <Link href="/" className="inline-flex min-h-11 items-center hover:underline">Home</Link>
@@ -137,8 +163,10 @@ export default async function MakerPage({ params }: { params: Promise<{ id: stri
               <span aria-hidden="true">/</span>
               <span aria-current="page">{maker.tradingName}</span>
             </nav>
-            <h1 id="maker-name" className="mt-1 font-heading text-[clamp(2.5rem,5vw,4rem)] font-medium leading-[1.03] tracking-tight">{displayName}</h1>
-            <div className="mt-4 flex flex-wrap gap-2 text-sm font-semibold">
+            <h1 id="maker-name" className="mt-1 wrap-anywhere font-heading text-[clamp(2rem,4vw,3rem)] font-medium leading-[1.03] tracking-tight">{displayName}</h1>
+            {holiday.paused ? <output className="block mt-4 rounded-xl border border-[#D7C7AD] bg-white p-4 font-semibold">{holidayMessage}</output> : null}
+            {!ordersOpen && <p className="mt-4 font-semibold">New orders are paused. You can still browse this shop.</p>}
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm font-semibold">
               <p className="inline-flex items-center gap-1.5 rounded-full bg-[#E1EEE5] px-3 py-1 text-[#1F4D35]">
                 <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
                 {managed ? 'Approved Managed Maker' : 'Approved seller'}
@@ -148,7 +176,55 @@ export default async function MakerPage({ params }: { params: Promise<{ id: stri
                   <MapPin className="size-4 shrink-0" aria-hidden="true" />{maker.publicCity}
                 </p>
               ) : null}
+              {hasStory && <Link href="#maker-story" className="inline-flex min-h-11 items-center px-2 underline underline-offset-4">Meet the maker</Link>}
             </div>
+            <ShopActions shopId={id} follow={follow} share={share}/>
+          </div>
+        </header>
+
+        <section id="maker-products" aria-labelledby="maker-collection" className={`${shell} scroll-mt-44 pt-5 pb-8 md:pt-7`}>
+          <div className="flex flex-wrap items-end justify-between gap-x-5">
+            <div className="min-w-0">
+              <h2 id="maker-collection" className={sectionHeading}>Shop products</h2>
+              <p className="mt-1 text-[15px] text-[#465573]">{products.length} {products.length === 1 ? 'piece' : 'pieces'} from {maker.tradingName}</p>
+            </div>
+            <Link href={commonCategory ? `/shop?category=${encodeURIComponent(commonCategory.categorySlug)}` : '/shop'}
+              className="inline-flex min-h-11 min-w-0 items-center text-sm font-semibold text-[#A8232E] underline underline-offset-4 focus-visible:outline-[#14213D]">
+              {commonCategory ? `Shop all ${commonCategory.categoryName.toLowerCase()}` : 'Shop all products'}
+            </Link>
+          </div>
+          {search && products.length > 0 ? (
+            <search aria-label="Search this shop"><form data-form-id="catalog.shop-search" method="get" action={path}
+              className="mt-5 flex flex-wrap items-end gap-x-4 gap-y-2 rounded-2xl border bg-white p-4 text-sm">
+              <label className="min-w-0 flex-[1_1_16rem] font-semibold">Search this shop
+                <input type="search" name="find" key={query} defaultValue={query} maxLength={100}
+                  placeholder="Try a name or category" className="mt-1 block min-h-11 w-full rounded-lg border px-3 font-normal" />
+              </label>
+              <label className="inline-flex min-h-11 items-center gap-2">
+                <input type="checkbox" className="size-5" name="available" value="1" key={String(available)} defaultChecked={available}/>
+                Available to order
+              </label>
+              <button type="submit" className={action + ' bg-[#14213D] text-white'}>Find items</button>
+              {query || available ? <Link href={path} className={action + ' underline'}>Clear search</Link> : null}
+            </form></search>
+          ) : null}
+          {query || available ? <output className="mt-4 block text-sm">{matches.length
+            ? matches.length + (matches.length === 1 ? ' matching item' : ' matching items')
+            : 'No matches in this shop. Try another word or clear your search.'}</output> : null}
+          {matches.length ? (
+            <div className="mt-5 grid grid-cols-2 gap-4 md:mt-10 md:grid-cols-3 md:gap-6 xl:grid-cols-4">
+              {matches.map(({ product, blocked }) => <MakerProductCard key={product.id} product={product} blocked={blocked} />)}
+            </div>
+          ) : !products.length ? <p className="mt-6 text-[#465573]">There are no pieces from this maker in the shop yet.</p> : null}
+          <p className="mt-8 flex items-start gap-3 rounded-[13px] bg-[#ECE3D2] p-4 text-sm leading-relaxed text-[#344361]">
+            <ShieldCheck className="mt-0.5 size-[18px] shrink-0" aria-hidden="true" />
+            <span>Hastabazaar reviews every seller before they can list. Something wrong with a piece? Open your order and choose <Link href="/account/orders" className="inline-flex min-h-11 items-center font-semibold text-[#A8232E] underline underline-offset-4 focus-visible:outline-[#14213D]">Get help</Link>.</span>
+          </p>
+          {reports && <ShopReport shopId={id}/>}
+        </section>
+        {hasStory && <section id="maker-story" aria-labelledby="maker-about" className={`${shell} scroll-mt-44 grid items-center gap-7 py-10 md:py-14 ${leadPhoto ? 'lg:grid-cols-2' : ''}`}>
+          <div className="min-w-0">
+            <h2 id="maker-about" className={sectionHeading}>Meet the maker</h2>
             {maker.businessDescription ? <p className="mt-4 max-w-3xl whitespace-pre-line text-[17px] leading-relaxed text-[#3C4B65]">{maker.businessDescription}</p> : null}
             {extras && (extras.craftExperience.length > 0 || extras.specialties) ? (
               <dl className="mt-4 grid items-stretch gap-3 sm:grid-cols-2">
@@ -171,11 +247,6 @@ export default async function MakerPage({ params }: { params: Promise<{ id: stri
               </dl>
             ) : null}
             <div className="mt-4 flex flex-wrap gap-2.5">
-              {products.length ? (
-                <Link href="#maker-products" className={`${action} bg-[#A8232E] text-white hover:bg-[#8F1E27]`}>
-                  See their work <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
-                </Link>
-              ) : null}
               {socialLinks.map(([network, url]) => (
                 <a key={network} href={url} target="_blank" rel="noopener noreferrer" className={`${action} border border-[#D7C7AD] bg-white capitalize`}>
                   {network} <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span>
@@ -183,37 +254,16 @@ export default async function MakerPage({ params }: { params: Promise<{ id: stri
               ))}
             </div>
           </div>
-        </section>
-
+          {leadPhoto && <WorkshopPhoto photo={leadPhoto} makerName={displayName} zoom={zoom} lead />}
+        </section>}
         {galleryPhotos.length || videos.length ? (
-          <WorkshopGallery photos={galleryPhotos} videos={videos} cover={leadPhoto} makerName={maker.tradingName} />
+          <WorkshopGallery photos={galleryPhotos} videos={videos} cover={leadPhoto} makerName={displayName} zoom={zoom} />
         ) : null}
 
-        <section id="maker-products" aria-labelledby="maker-collection" className={`${shell} scroll-mt-44 py-12 md:py-[72px]`}>
-          <div className="flex flex-wrap items-end justify-between gap-x-5">
-            <div className="min-w-0">
-              <h2 id="maker-collection" className={sectionHeading}>From this maker</h2>
-              <p className="mt-1 text-[15px] text-[#465573]">{products.length} {products.length === 1 ? 'piece' : 'pieces'} from {maker.tradingName}</p>
-            </div>
-            <Link href={commonCategory ? `/shop?category=${encodeURIComponent(commonCategory.categorySlug)}` : '/shop'}
-              className="inline-flex min-h-11 min-w-0 items-center text-sm font-semibold text-[#A8232E] underline underline-offset-4 focus-visible:outline-[#14213D]">
-              {commonCategory ? `Shop all ${commonCategory.categoryName.toLowerCase()}` : 'Shop all products'}
-            </Link>
-          </div>
-          {products.length ? (
-            <div className="mt-5 grid grid-cols-2 gap-4 md:mt-10 md:grid-cols-3 md:gap-6 xl:grid-cols-4">
-              {products.map(product => <MakerProductCard key={product.id} product={product} />)}
-            </div>
-          ) : <p className="mt-6 text-[#465573]">There are no pieces from this maker in the shop yet.</p>}
-          <p className="mt-12 flex items-start gap-3 rounded-[13px] bg-[#ECE3D2] p-4 text-sm leading-relaxed text-[#344361] md:mt-[88px]">
-            <ShieldCheck className="mt-0.5 size-[18px] shrink-0" aria-hidden="true" />
-            <span>Hastabazaar reviews every seller before they can list. Something wrong with a piece? Open your order and choose <Link href="/account/orders" className="inline-flex min-h-11 items-center font-semibold text-[#A8232E] underline underline-offset-4 focus-visible:outline-[#14213D]">Get help</Link>.</span>
-          </p>
-        </section>
       </main>
       <SiteFooter />
     </>
   );
 }
 
-export const metadata = { title: 'Meet the maker' };
+export const metadata = { title: 'Shop products and meet the maker' };

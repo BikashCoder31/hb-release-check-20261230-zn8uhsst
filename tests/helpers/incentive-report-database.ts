@@ -2,7 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 /** Historical migrations and triggers, with plain D1-shaped result rows. */
-export async function incentiveReportDatabase(beforeMigration?: (name: string, sqlite: DatabaseSync) => Promise<void>) {
+export async function incentiveReportDatabase(beforeMigration?: (name: string, sqlite: DatabaseSync) => Promise<void>, schema?: (name: string, sql: string) => string) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   try {
@@ -14,12 +14,11 @@ export async function incentiveReportDatabase(beforeMigration?: (name: string, s
       .sort();
     for (const name of migrations) {
       await beforeMigration?.(name, sqlite);
-      sqlite.exec(
-        await readFile(
-          new URL(`../../drizzle/${name}`, import.meta.url),
-          'utf8',
-        ),
+      const sql = await readFile(
+        new URL(`../../drizzle/${name}`, import.meta.url),
+        'utf8',
       );
+      sqlite.exec(schema ? schema(name, sql) : sql);
     }
     const db = {
       prepare(sql: string) {

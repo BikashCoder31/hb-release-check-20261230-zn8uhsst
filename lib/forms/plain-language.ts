@@ -24,7 +24,7 @@ const guides: Readonly<Record<string, readonly [string, string, string]>> = {
   'public.contact': ['Contact us', 'Send a question to our support team.', 'Tell us what you need help with. Include your order number if your question is about an order.'],
   'public.feedback': ['Share feedback', 'Tell us what worked well or what we could improve.', 'Choose a topic, enter your email address, and describe your experience. Your phone number is optional.'],
   'public.footer-feedback': ['Send quick website feedback', 'Send a suggestion or tell us about a website problem.', 'Write a short message explaining what you would like us to improve.'],
-  'account.review': ['Review a product you bought', 'Share your experience to help other customers.', 'Choose a rating and describe the product. Add photos only if you want to.'],
+  'account.review': ['Review a product you bought', 'Share your experience to help other customers.', 'Choose 1 to 5 stars. You can add words or photos if you want to.'],
   'account.privacy-request': ['Request help with your personal information', 'Ask to view, correct, or delete your personal information.', 'Choose what you need and explain your request. Do not include passwords.'],
   'seller.review-reply': ['Reply to a customer review', 'Respond to the customer’s review of your product.', 'Read the review first. Keep your reply helpful and respectful.'],
   'seller.case-return-response': ['Respond to a return request', 'Share your response to the customer’s return request.', 'Read the request and evidence. Explain your recommendation and any next steps.'],

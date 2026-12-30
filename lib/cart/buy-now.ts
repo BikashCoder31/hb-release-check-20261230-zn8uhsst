@@ -1,3 +1,6 @@
+import { readCartLimits, checkCartQuantity } from './limits';
+import { readControl } from '@/lib/control-centre/access';
+import { holidayMessage, readShopHolidays } from '../sellers/holiday-mode';
 import { getCart, prepareProductCartGuards, type CartItemRow } from '../db/repositories/cart';
 import { prepareReplacementOfferCartLine, type OfferCartChoice } from './offer-cart';
 import { CART_LIFETIME_MS, cartGuard, CartConflictError, findCart, isBuyNowCartHash } from './storage';
@@ -22,6 +25,14 @@ export async function startBuyNow(
   const changed = 'This choice changed. Check the price and quantity on the product page, then try again.';
   if (!isBuyNowCartHash(hash) || !Number.isSafeInteger(pricePaisa) || pricePaisa < 1) throw new CartConflictError(changed);
   if (!await findCart(db, hash)) {
+    const { limits, guards } = await readCartLimits(db);
+    checkCartQuantity(limits.itemQuantity, quantity);
+    const orderControl = await readControl(db,'orders');
+    if (!orderControl.enabled) throw new CartConflictError('New orders are paused. You can still add items to your cart.');
+    const product = await db.prepare('SELECT seller_id AS sellerId FROM products WHERE id=?').bind(productId).first<{sellerId:string}>();
+    if (!product) throw new CartConflictError(changed);
+    const holidays = await readShopHolidays(db, [product.sellerId]);
+    if (holidays.paused) throw new CartConflictError(holidayMessage);
     const id = crypto.randomUUID();
     const line = 'offerId' in input
       ? await prepareReplacementOfferCartLine(db, id, input, now, buyerId)
@@ -36,13 +47,19 @@ export async function startBuyNow(
         db.prepare(`INSERT INTO carts(id,user_id,anonymous_token_hash,currency,expires_at,created_at,updated_at)
           VALUES(?,NULL,?,'NPR',?,?,?)`).bind(id, hash, now + CART_LIFETIME_MS, now, now),
         ...line,
+        ...cartGuard(db, 'EXISTS(SELECT 1 FROM products WHERE id=? AND seller_id=?)', [productId, product.sellerId]),
+        ...holidays.guards(),
+        ...orderControl.guards(),
+        ...guards(),
       ]);
     } catch (cause) {
       if (!await findCart(db, hash)) throw new CartConflictError(changed, { cause });
     }
   }
   const cart = await getCart(db, hash, buyerId);
+  if (cart.limits) checkCartQuantity(cart.limits.itemQuantity, quantity);
   const item = cart.items[0];
+  if (item?.productStatus === 'paused') throw new CartConflictError(holidayMessage);
   if (cart.items.length !== 1 || cart.hasUnavailableItems || item.productId !== productId ||
       item.pricePaisa !== pricePaisa || item.quantity !== quantity ||
       ('offerId' in input ? item.offerId !== input.offerId || item.offerVersionId !== input.versionId ||

@@ -4,6 +4,8 @@ import {runEmailAutomation} from '@/lib/email/automation';
 import {authorizedEmailJob} from '@/lib/email/job-auth';
 import type {DeliveryMailService} from '@/lib/email/delivery-attempts';
 import {requireDatabase} from '@/lib/db/d1';
+import {conversionStorage,conversionRuntime} from '@/lib/managed-commerce/upgrade-environment';
+import {applyDueConversions} from '@/lib/managed-commerce/conversion';
 import {applyDueRouteTransitions} from '@/lib/managed-commerce/route-transition';
 import {resolveRuntimeEnvironment} from '@/lib/staging/environment';
 import {readEmailHealthRuntimeConfig} from '@/lib/operations/email-delivery-overview';
@@ -39,6 +41,9 @@ export async function POST(request:Request){
     if(runtime.simulationAllowed){
      const due=await db.prepare("SELECT id FROM seller_route_transition_applications WHERE status='scheduled' AND effective_at<=? ORDER BY effective_at,id LIMIT 10").bind(options.now).all<{id:string}>();
      for(const row of due.results){if(Date.now()>=options.deadlineMs)break;await applyDueRouteTransitions(db,options.now,runtime,row.id);}
+    }else if(conversionRuntime(runtime)){
+      try{await applyDueConversions(db,runtime,options.now,Math.min(options.deadlineMs,Date.now()+5000),conversionStorage());}
+      catch{console.error('A registered shop review could not run. Scheduled requests remain available to retry.');}
     }
     return processReminderDispatch(db,{...options,limit:50});
    },

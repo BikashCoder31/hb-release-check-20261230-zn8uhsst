@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { Archive, ImageIcon } from 'lucide-react';
 import { ConfirmOperation } from '@/components/admin/confirm-operation';
 import { ArchiveProductButton } from '@/components/seller/archive-product-button';
+import { UseListingTemplate } from './use-listing-template';
 import { InventoryEditor } from '@/components/seller/inventory-editor';
 import { Button } from '@/components/ui/button';
 import { WhoseTurn, type WhoseTurnStatus } from '@/components/ui/whose-turn';
@@ -66,7 +67,7 @@ function productState(product: CatalogueRow): { status: string; tone: string; tu
   }
 }
 
-export function ProductCatalogue({ rows, ownerId, pricing }: { rows: readonly CatalogueRow[]; ownerId: string; pricing: PricingMode | null }) {
+export function ProductCatalogue({ rows, ownerId, pricing, templates }: { rows: readonly CatalogueRow[]; ownerId: string; pricing: PricingMode | null; templates?: boolean }) {
   const router = useRouter();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
@@ -152,6 +153,7 @@ export function ProductCatalogue({ rows, ownerId, pricing }: { rows: readonly Ca
                 <summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-[#46536F]">Product actions</summary>
                 <div className="space-y-1">
                   <Link className="section-link inline-flex min-h-11 items-center" href={base + '/answers'}>Answer history</Link>
+                  {templates && product.status === 'published' && <UseListingTemplate actorId={ownerId} source={{ productId: product.id }} />}
                   {product.status === 'published' && !product.hiddenBy && product.visible !== false ? <Link className="section-link inline-flex min-h-11 items-center" href={'/products/' + product.slug}>View product</Link> : null}
                   {product.status === 'archived' ? <ArchiveProductButton blocked={product.blockers.length > 0} productId={product.id} productName={product.nameEn} deleting /> : null}
                   {product.blockers.length ? <p className="break-words text-xs text-[#665B4C]">{product.blockers.join(' ')}</p> : null}

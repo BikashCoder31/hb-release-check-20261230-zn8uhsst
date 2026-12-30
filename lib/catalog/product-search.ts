@@ -133,7 +133,8 @@ export function searchPhotoSql(db: D1Database, colour = false) {
     ${match} ORDER BY ${currentProductMediaOrder()},product_media.id LIMIT 1)`;
 }
 
-export function productSearchHref(slug: string, colourId?: string | null) {
+export function productSearchHref(slug: string, colourId?: string | null, sizeOffer?: string) {
   const path = '/products/' + encodeURIComponent(slug);
+  if (sizeOffer) return path + '?' + new URLSearchParams({ offer:sizeOffer });
   return colourId ? path + '?' + new URLSearchParams({ colour: colourId }) : path;
 }

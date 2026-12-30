@@ -1,4 +1,5 @@
 'use client';
+import { isSizeChart } from '@/lib/products/size-chart';
 import { ProductIntakePhotoPreview } from './product-intake-photo-preview';
 import { sellerMoney } from '@/lib/seller/presentation';
 import {ProposedVariantPricing} from '@/components/products/product-publication-facts';
@@ -6,7 +7,7 @@ import {detailText,productDetailGroups} from '@/lib/products/category-fields';
 import {offerMoney,type OfferDraft} from '@/lib/products/offer-contracts';
 import type {IntakeSnapshot} from '@/lib/products/intake-workspace';
 export function ProductIntakePreview({snapshot,offer,uploads,photoFiles,caseId,showProposedPricing=false,variantPricing=null,compact=false,tradingName,customerPrice,customerStatus}:{snapshot:IntakeSnapshot;offer?:OfferDraft;uploads:readonly {id:string;mimeType:string}[];photoFiles?:ReadonlyMap<string,File>;caseId?:string;showProposedPricing?:boolean;variantPricing?:import('../../lib/products/price-additions').PricingMode|null;compact?:boolean;tradingName?:string|null;customerPrice?:number|null;customerStatus?:string}){
- const name=detailText(snapshot.answers,'nameEn'),description=detailText(snapshot.answers,'descriptionEn'),imageId=offer?.mediaId&&snapshot.mediaIds.includes(offer.mediaId)&&uploads.some(file=>file.id===offer.mediaId&&file.mimeType.startsWith('image/'))?offer.mediaId:snapshot.mediaIds.find(id=>uploads.some(file=>file.id===id&&file.mimeType.startsWith('image/'))),price=offer?offerMoney(offer.price):null;
+ const name=detailText(snapshot.answers,'nameEn'),description=detailText(snapshot.answers,'descriptionEn'),imageId=offer?.mediaId&&!isSizeChart(offer.mediaId)&&snapshot.mediaIds.includes(offer.mediaId)&&uploads.some(file=>file.id===offer.mediaId&&file.mimeType.startsWith('image/'))?offer.mediaId:snapshot.mediaIds.find(id=>!isSizeChart(id)&&uploads.some(file=>file.id===id&&file.mimeType.startsWith('image/'))),price=offer?offerMoney(offer.price):null;
  const selection=offer?snapshot.offers.axes.map(axis=>axis.values.find(value=>value.id===offer.selection[axis.id])?.label).filter(Boolean).join(' · '):'';
  if(compact)return <article aria-label="Customer preview" className="min-w-0 space-y-2 rounded-xl border border-[#E4DACA] bg-[#F5EFE3] p-3">
   <div className="grid aspect-[4/3] place-items-center overflow-hidden rounded-md border border-[#EEE5D5] bg-white">

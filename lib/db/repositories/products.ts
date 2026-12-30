@@ -1,7 +1,12 @@
+import { checkedMaterialsSql, discoveryCounts, verifiedOriginSql } from '../../catalog/discovery-counts';
+import { materialChoices } from '../../products/checked-facts';
 import { openAfterPublication } from '../../managed-commerce/open-after-publication';
 import { productReviewTaskInsert, routeNewReviewTask } from '../../workflows/review-tasks';
 import { independentProductStaffSql } from '../../products/party-scope';
 import { maximumProductGiftOccasions } from '../../products/gift-occasion-policy';
+import { brandSelection, brandSql, currentBrandNames } from '../../products/brand-directory';
+import { brandKey, validBrandLabel, visibleBrand } from '../../products/brand-names';
+import { sizeChoices, sizeOptionsSql } from '../../catalog/size-filter';
 import { productSearch, searchPhotoSql } from '../../catalog/product-search';
 import { detailOption } from '../../products/guided-product-details';
 import { summarizePublicOffers } from '../../products/offer-price-display';
@@ -10,6 +15,8 @@ import { taxonomyPlaceholderSql } from '../../catalog/taxonomy-image-storage';
 import {formAnswerSourceSql} from '../../forms/answer-proof';
 import {publicCatalogueInventory, PublicCatalogueRequest, type publicCatalogueQuery} from '@/lib/products/public-catalogue-query';
 import {attachPublicOfferRows,publicOfferQueryColumns,type PublicOfferProductFields,type PublicOfferQueryFields} from '@/lib/products/public-offers';
+import { isSizeChart } from '../../products/size-chart';
+import { showControl as showProductControl } from '../../control-centre/access';
 import {currentProductMediaSql,currentProductMediaOrder} from '../../products/publication-media';
 import { publicProductDetails, publicProductName } from '@/lib/products/truthful-presentation';
 import {publicProfileFieldSql} from '@/lib/sellers/public-profile-sql';
@@ -909,26 +916,38 @@ export async function setProductInventory(
     sellerId: string;
     actorId: string;
     quantity: number;
+    expectedQuantity: number | null;
     reason: string;
     now: number;
     form?: SellerProductFormLink;
   },
 ): Promise<void> {
-  if(await database.prepare('SELECT 1 FROM product_publication_links WHERE product_id=? UNION ALL SELECT 1 FROM product_offer_heads WHERE product_id=? AND inventory_mapped=1').bind(options.productId,options.productId).first())throw new InventoryConflictError('Use the private workspace offer availability controls for this product.');
   const catalogDigest = options.form ? await digestFormRequest({ productId: options.productId,
     sellerId: options.sellerId, quantity: options.quantity, reason: options.reason,
+    // A receipt written by an older client can still be checked exactly.
+    ...(options.expectedQuantity == null ? {} : { expectedQuantity: options.expectedQuantity }),
     versionId: options.form.versionId, answers: options.form.answers }) : null;
   if (options.form && await formRequestReplay(database, { formId: 'seller.inventory',
     requestId: options.form.requestId, actorId: options.actorId, action: 'product.inventory.updated',
     digest: catalogDigest!, subjectId: options.productId })) return;
-  const current = await database
+  const owner = `EXISTS(SELECT 1 FROM seller_profiles s JOIN users u ON u.id=s.user_id
+    JOIN user_roles r ON r.user_id=u.id AND r.role='seller'
+    WHERE s.id=products.seller_id AND s.user_id=? AND s.status='approved' AND u.status='active')`;
+  const managed = `(EXISTS(SELECT 1 FROM product_publication_links WHERE product_id=products.id)
+    OR EXISTS(SELECT 1 FROM product_offer_heads WHERE product_id=products.id AND inventory_mapped=1))`;
+  const useOffers = 'Use Manage stock in the product workspace to update each option.';
+  const stock = () => database
     .prepare(
-      `SELECT inventory_quantity AS inventoryQuantity, status
-       FROM products WHERE id = ? AND seller_id = ? LIMIT 1`,
+      `SELECT inventory_quantity AS inventoryQuantity, status, ${managed} AS mapped
+       FROM products WHERE id = ? AND seller_id = ? AND ${owner} LIMIT 1`,
     )
-    .bind(options.productId, options.sellerId)
-    .first<{ inventoryQuantity: number; status: ProductStatus }>();
-  if (!current) throw new InventoryConflictError('Product not found.');
+    .bind(options.productId, options.sellerId, options.actorId)
+    .first<{ inventoryQuantity: number; status: ProductStatus; mapped: number }>();
+  const current = await stock();
+  if (!current) throw new InventoryConflictError('Product not found. Check your shop access.');
+  if (current.mapped) throw new InventoryConflictError(useOffers);
+  const changed = 'Stock or access changed. Refresh and check the count before trying again.';
+  if (options.expectedQuantity !== current.inventoryQuantity) throw new InventoryConflictError(changed);
   if (current.status === 'archived' || current.status === 'rejected') {
     throw new InventoryConflictError(
       'Inventory cannot be changed for this product status.',
@@ -941,7 +960,7 @@ export async function setProductInventory(
     database
       .prepare(
         `UPDATE products SET inventory_quantity = ?, updated_at = ?, review_request_id = ?
-         WHERE id = ? AND seller_id = ? AND inventory_quantity = ? AND NOT EXISTS(SELECT 1 FROM product_publication_links WHERE product_id=products.id) AND NOT EXISTS(SELECT 1 FROM product_offer_heads WHERE product_id=products.id AND inventory_mapped=1)`,
+         WHERE id = ? AND seller_id = ? AND inventory_quantity = ? AND status = ? AND ${owner} AND NOT ${managed}`,
       )
       .bind(
         options.quantity,
@@ -950,6 +969,8 @@ export async function setProductInventory(
         options.productId,
         options.sellerId,
         current.inventoryQuantity,
+        current.status,
+        options.actorId,
       ),
     ...(options.form ? [database.prepare(`SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM audit_logs WHERE request_id=?)
       THEN 1 ELSE json_extract('invalid', '$') END`).bind(options.form.requestId)] : []),
@@ -1009,6 +1030,11 @@ export async function setProductInventory(
     if (options.form && await formRequestReplay(database, { formId: 'seller.inventory',
       requestId: options.form.requestId, actorId: options.actorId, action: 'product.inventory.updated',
       digest: catalogDigest!, subjectId: options.productId })) return;
+    const latest = await stock();
+    if (latest?.mapped) throw new InventoryConflictError(useOffers);
+    if (!latest || current.status !== latest.status || current.inventoryQuantity !== latest.inventoryQuantity) {
+      throw new InventoryConflictError(changed);
+    }
     throw error;
   }
   if ((results[0].meta.changes ?? 0) !== 1) {
@@ -1484,6 +1510,8 @@ export async function reviewProduct(
 }
 
 export interface PublicProductRow extends Partial<PublicSellingIdentity>,PublicOfferProductFields {
+  sizeChartSrc?: string;
+  matchedSizeOffer?: string;
   hasDirectMatch?: number;
   matchedColour?: { id: string; label: string };
   purchasable: boolean;
@@ -1547,6 +1575,11 @@ function catalogueProductDetails<T extends PublicProductRow & { mayUsePublishedO
 
 export interface PublicCatalogueFilters {
   query?: string;
+  sizes?: readonly string[];
+  brands?: readonly string[];
+  materials?: readonly string[];
+  verifiedOrigin?: boolean;
+  collectionCategory?: string;
   productIds?: readonly string[];
   sellerId?: string;
   categorySlugs?: readonly string[];
@@ -1638,6 +1671,7 @@ function homepageProduct(
     imageAlt: publicProductName(row.name),
     tradingName: row.tradingName,
     purchasable: row.purchasable === undefined ? undefined : Number(row.purchasable) === 1,
+    ...(row.shopPaused ? { shopPaused: true } : {}),
     makerName: row.makerName, storeName: row.storeName, legalSellerName: row.legalSellerName, participationRoute: row.participationRoute,
     label,
   };
@@ -1745,7 +1779,9 @@ export async function listHomepageLatestProducts(
   request = new PublicCatalogueRequest(database),
 ): Promise<readonly HomepageProduct[]> {
   homepageLimit(limit);
-  const catalogue = await request.read(database);
+  const [catalogue, ordersOpen] = await Promise.all([
+    request.read(database), showProductControl(database, 'orders'),
+  ]);
   const result = await database
     .prepare(
       `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS name,
@@ -1777,7 +1813,8 @@ export async function listHomepageLatestProducts(
     )
     .bind(limit)
     .all<HomepageProductQueryRow>();
-  return (await attachPublicOfferRows(database,result.results,catalogue)).map(row=>homepageProduct(row,'New'));
+  return (await attachPublicOfferRows(database, result.results, catalogue))
+    .map(row => homepageProduct(ordersOpen ? row : { ...row, purchasable: false }, 'New'));
 }
 
 export async function listHomepageTopProducts(
@@ -2094,11 +2131,34 @@ const productSource = `FROM products
 
 /** Counts, pages, suggested alternatives and independent listings share the exact
  * same visibility, terms, price, stock and search criteria. */
-function publishedFilters(database: D1Database, filters: PublicCatalogueFilters, catalogue: PublicQuery) {
+async function publishedFilters(database: D1Database, filters: PublicCatalogueFilters, catalogue: PublicQuery, mode?: 'sizes' | 'discovery') {
+  const facets = mode === 'sizes';
+  const counts = mode === 'discovery';
+  const discovery = counts || Boolean((filters.verifiedOrigin || filters.materials?.length) && await showProductControl(database, 'discoveryFilters'));
+  const sizes = !facets && filters.sizes?.length && await showProductControl(database,'sizeFilters')
+    ? sizeChoices(filters.sizes) : [];
+  const scope=facets?'facet':sizes.length?'chosen':undefined;
   const search = productSearch(database, filters.query);
-  const price = catalogue.price('products', search.colours);
+  const price = catalogue.price('products', search.colours,scope);
   const conditions = ["products.status='published'", publicProductVisibility('products', catalogue.now), 'categories.is_active=1'];
   const bindings: Array<string | number> = [];
+  if (scope) {
+    const offers=catalogue.source('products',search.colours,scope);
+    conditions.push('EXISTS(SELECT 1 '+offers+')');
+    search.cte += (search.cte?', ':'') + sizeOptionsSql(database,!!sizes.length);
+    if (sizes.length) search.cteBindings.push(JSON.stringify(sizes));
+    if (facets) search.join += ' JOIN (SELECT DISTINCT product_id,size_label FROM size_options) size_facet ON size_facet.product_id=products.id';
+  }
+  if (filters.brands?.length && await showProductControl(database,'brandFilters')) {
+    if (filters.brands.length > 100 || filters.brands.some(name => !validBrandLabel(name))) {
+      throw new RangeError('Choose up to 100 brands from the list.');
+    }
+    const names=await brandSelection(database,filters.brands);
+    const maria=(database as D1Database & {dialect?:string}).dialect==='mariadb';
+    const selected=maria?"SELECT name FROM JSON_TABLE(?, '$[*]' COLUMNS(name TEXT PATH '$')) picked_brands":'SELECT value FROM json_each(?)';
+    conditions.push((maria?'BINARY ':'')+brandSql(database)+' IN ('+selected+')');
+    bindings.push(JSON.stringify(names));
+  }
   if (filters.productIds !== undefined) {
     const ids = [...new Set(filters.productIds)];
     if (ids.length > 24) throw new RangeError('A collection may contain up to 24 products.');
@@ -2112,9 +2172,18 @@ function publishedFilters(database: D1Database, filters: PublicCatalogueFilters,
     conditions.push(`${price} ${operator} ?`);
     bindings.push(value);
   }
-  if (filters.readyToDispatch) {
-    conditions.push(`(products.made_to_order = 0 AND products.preparation_days = 0
-      AND ${catalogue.stock('products', search.colours)} > 0 AND (${catalogue.purchasable('products', search.colours)}))`);
+  if (filters.collectionCategory) {
+    conditions.push('categories.slug=?');
+    bindings.push(filters.collectionCategory);
+  }
+  let ready = '1';
+  if (filters.readyToDispatch || counts) {
+    // Old gift links and facet counts must not offer immediate dispatch during an order pause.
+    ready = await showProductControl(database, 'orders')
+      ? `(products.made_to_order = 0 AND products.preparation_days = 0
+        AND ${catalogue.stock('products', search.colours,scope)} > 0 AND (${catalogue.purchasable('products', search.colours,scope)}))`
+      : '1 = 0';
+    if (!counts) conditions.push(ready);
   }
   if (filters.sellerId) {
     conditions.push('products.seller_id = ?');
@@ -2124,29 +2193,98 @@ function publishedFilters(database: D1Database, filters: PublicCatalogueFilters,
     conditions.push(search.predicate);
     bindings.push(...search.bindings);
   }
-  const categorySlugs = [...new Set(filters.categorySlugs ?? [])].slice(0, 10);
-  if (categorySlugs.length > 0) {
-    conditions.push(
-      `categories.slug IN (${categorySlugs.map(() => '?').join(', ')})`,
-    );
-    bindings.push(...categorySlugs);
-  }
-  const occasionSlugs = [...new Set(filters.occasionSlugs ?? [])].slice(0, 11);
-  if (occasionSlugs.length > 0) {
-    conditions.push(`EXISTS (
+  // Bind one JSON array for long lists so the final choices still count without
+  // exhausting the query's parameter budget. Keep short indexed lookups simple.
+  // The count query projects these tests before its WHERE clause.
+  const choiceValues: string[] = [];
+  const choices = (slugs: string[]) => {
+    if (slugs.length <= 10) {
+      choiceValues.push(...slugs);
+      return slugs.map(() => '?').join(', ');
+    }
+    choiceValues.push(JSON.stringify(slugs));
+    return (database as D1Database & { dialect?: string }).dialect === 'mariadb'
+      ? "SELECT selected_slug FROM JSON_TABLE(?, '$[*]' COLUMNS (selected_slug TEXT PATH '$')) selected_values"
+      : 'SELECT value FROM json_each(?)';
+  };
+  const categorySlugs = [...new Set(filters.categorySlugs ?? [])];
+  const category = categorySlugs.length ? `categories.slug IN (${choices(categorySlugs)})` : '1';
+  const occasionSlugs = [...new Set(filters.occasionSlugs ?? [])];
+  const occasion = occasionSlugs.length ? `EXISTS (
       SELECT 1 FROM product_occasions
       INNER JOIN occasions ON occasions.id = product_occasions.occasion_id
       WHERE product_occasions.product_id = products.id
         AND occasions.is_active = 1
-        AND occasions.slug IN (${occasionSlugs.map(() => '?').join(', ')})
-    )`);
-    bindings.push(...occasionSlugs);
+        AND occasions.slug IN (${choices(occasionSlugs)})
+    )` : '1';
+  const materials = discovery ? materialChoices(filters.materials) : [];
+  if (counts || materials.length) search.cte += (search.cte ? ', ' : '') + checkedMaterialsSql(database);
+  const binary = (database as D1Database & { dialect?: string }).dialect === 'mariadb' ? 'BINARY ' : '';
+  const material = materials.length ? `EXISTS(SELECT 1 FROM checked_materials c
+    WHERE c.product_id=products.id AND ${binary}c.material IN (${choices(materials)}))` : '1';
+  const origin = discovery && filters.verifiedOrigin ? verifiedOriginSql : '1';
+  let flags = '', applied = '';
+  if (counts) {
+    bindings.unshift(...choiceValues);
+    flags = `${category} AS category_ok, ${occasion} AS occasion_ok, ${material} AS material_ok,
+      ${verifiedOriginSql} AS verified_origin, ${ready} AS ready_now`;
+    applied = `${filters.verifiedOrigin ? 'verified_origin' : '1'} AS origin_ok,
+      ${filters.readyToDispatch ? 'ready_now' : '1'} AS ready_ok`;
+  } else {
+    bindings.push(...choiceValues);
+    conditions.push(...[category, occasion, material, origin].filter(sql => sql !== '1'));
   }
   return {
+    flags, applied,
     withClause: catalogue.withClause + (search.cte ? ', ' + search.cte : ''),
     source: `${productSource} ${search.join} WHERE ${conditions.join(' AND ')}`,
-    search, price, bindings,
+    search, price, bindings, sizes,
   };
+}
+
+export async function listDiscoveryCounts(
+  database: D1Database,
+  filters: PublicCatalogueFilters = {},
+  request = new PublicCatalogueRequest(database),
+) {
+  if (!await showProductControl(database, 'discoveryFilters')) return undefined;
+  return discoveryCounts(database, await publishedFilters(database, filters, await request.read(database), 'discovery'));
+}
+
+export async function listPublishedBrands(
+  database:D1Database,
+  filters: PublicCatalogueFilters = {},
+  request = new PublicCatalogueRequest(database),
+) {
+  if(!await showProductControl(database,'brandFilters'))return [];
+  const groups=await currentBrandNames(database);
+  if(!groups)return [];
+  const query=await publishedFilters(database,{...filters,brands:undefined},await request.read(database));
+  const raw=brandSql(database);
+  const rows=await database.prepare(query.withClause+' SELECT label,COUNT(DISTINCT id) AS total FROM (SELECT products.id,'+raw+' AS label '+
+    query.source+') matched_brands GROUP BY label').bind(...query.search.cteBindings,...query.bindings).all<{label:string|null;total:number}>();
+  const result=new Map<string,{label:string;total:number}>();
+  for(const row of rows.results){
+    const label=visibleBrand(row.label,groups);
+    if (!validBrandLabel(label)) continue;
+    const key=brandKey(label), prior=result.get(key);
+    if(prior)prior.total+=Number(row.total);
+    else result.set(key,{label,total:Number(row.total)});
+  }
+  return [...result.values()].sort((a,b)=>a.label.localeCompare(b.label));
+}
+
+export async function listPublishedSizes(
+  database: D1Database,
+  filters: PublicCatalogueFilters = {},
+  request = new PublicCatalogueRequest(database),
+) {
+  if (!await showProductControl(database,'sizeFilters')) return [];
+  const query = await publishedFilters(database, filters, await request.read(database), 'sizes');
+  const rows = await database.prepare(`${query.withClause} SELECT size_facet.size_label AS label,COUNT(DISTINCT products.id) AS total
+    ${query.source} GROUP BY size_facet.size_label ORDER BY size_facet.size_label`)
+    .bind(...query.search.cteBindings,...query.bindings).all<{label:string;total:number}>();
+  return rows.results;
 }
 
 export async function countPublishedProducts(
@@ -2154,7 +2292,7 @@ export async function countPublishedProducts(
   filters: Omit<PublicCatalogueFilters, 'limit' | 'page' | 'sort'> = {},
   request = new PublicCatalogueRequest(database),
 ): Promise<number> {
-  const query = publishedFilters(database, filters, await request.read(database));
+  const query = await publishedFilters(database, filters, await request.read(database));
   const row = await database.prepare(`${query.withClause} SELECT COUNT(*) AS count ${query.source}`)
     .bind(...query.search.cteBindings, ...query.bindings).first<{ count: number }>();
   return row?.count ?? 0;
@@ -2183,7 +2321,7 @@ async function publishedResults(
   withTotal: boolean,
 ): Promise<{ total: number; products: readonly PublicProductRow[] }> {
   const catalogue = await request.read(database);
-  const { withClause, source, search, price, bindings } = publishedFilters(database, filters, catalogue);
+  const { withClause, source, search, price, bindings, sizes } = await publishedFilters(database, filters, catalogue);
   const limit = filters.limit ?? 60;
   if (!Number.isInteger(limit) || limit < 1 || limit > 120) {
     throw new RangeError(
@@ -2269,23 +2407,27 @@ async function publishedResults(
   const cards: PublicProductRow[] = [];
   for (const { colourId, ...row } of products) {
     const product = catalogueProductDetails(row);
-    if (!colourId) {
+    if (!colourId && !sizes.length) {
       cards.push(product);
       continue;
     }
     const set = product.offerSet;
     const axis = set && detailOption(set.axes, 'colour');
     const choice = axis?.values.find(value => value.id === colourId);
-    if (!axis || !choice || !set) continue;
-    const offers = set.offers.filter(offer => offer.selection.some(item => item.axisId === axis.id && item.valueId === choice.id));
+    if (!set || (colourId && !choice)) continue;
+    const sizeAxes = sizes.length ? set.axes.filter(item=>detailOption([item],'size')).map(item=>item.id) : [];
+    const offers = set.offers.filter(offer =>
+      (!choice || offer.selection.some(item => item.axisId === axis?.id && item.valueId === choice.id)) &&
+      (!sizes.length || offer.selection.some(item=>sizeAxes.includes(item.axisId) && sizes.includes(item.value.trim()))));
     if (!offers.length) continue;
     const display = summarizePublicOffers(offers);
     const available = offers.filter(offer => offer.orderable);
     const picture = available.find(offer => offer.hasMatchedPhoto) ?? offers.find(offer => offer.hasMatchedPhoto);
     cards.push({
-      ...product, matchedColour: choice, primaryMediaId: picture?.mediaId ?? null,
+      ...product, matchedColour: choice, primaryMediaId: picture?.mediaId ?? (choice?null:product.primaryMediaId),
+      ...(sizes.length && offers.length===1 ? {matchedSizeOffer:offers[0].id}:{}),
       pricePaisa: display.pricePaisa, priceFrom: display.from, maximumPricePaisa: display.maximumPricePaisa,
-      compareAtPricePaisa: display.compareAtPricePaisa, purchasable: available.length > 0,
+      compareAtPricePaisa: display.compareAtPricePaisa, purchasable: !product.shopPaused && available.length > 0,
       inventoryQuantity: available.reduce((sum, offer) => sum + offer.available, 0),
     });
   }
@@ -2334,12 +2476,17 @@ export async function getPublishedProductBySlug(
     .prepare(
       `SELECT id, original_name AS originalName, mime_type AS mimeType,
         size_bytes AS sizeBytes, alt_en AS altEn, alt_ne AS altNe, ${currentProductMediaOrder()} AS sortOrder
-       FROM product_media WHERE product_id = ? AND ${currentProductMediaSql()} ORDER BY ${currentProductMediaOrder()} ASC`,
+       FROM product_media WHERE product_id = ? AND ${currentProductMediaSql('product_media',true)} ORDER BY ${currentProductMediaOrder()} ASC`,
     )
     .bind(product.id)
     .all<ProductMediaRow>();
   const [current]=await attachPublicOfferRows(database,[product],catalogue);
-  return current?{...catalogueProductDetails(current),media:media.results.map(item=>({id:item.id,mimeType:item.mimeType,altEn:publicProductName(item.altEn)}))}:null;
+  if (!current) return null;
+  const chart = media.results.find(row=>isSizeChart(row.id) && row.mimeType.startsWith('image/'));
+  const sizeChartSrc = chart && await showProductControl(database,'sizeChartImages',product.sellerId)
+    ? '/api/product-media/'+encodeURIComponent(chart.id) : undefined;
+  return {...catalogueProductDetails(current),...(sizeChartSrc?{sizeChartSrc}:{}),
+    media:media.results.filter(item=>!isSizeChart(item.id)).map(item=>({id:item.id,mimeType:item.mimeType,altEn:publicProductName(item.altEn)}))};
 }
 
 export async function getUnavailablePublishedProductBySlug(
@@ -2370,26 +2517,32 @@ export async function getProductMediaObject(
   productStatus: ProductStatus;
   sellerId: string;
 } | null> {
-  return (
-    (await database
+  const row = await database
       .prepare(
-        `SELECT product_media.object_key AS objectKey,
+        `SELECT product_media.id AS sourceId, product_media.object_key AS objectKey,
           product_media.original_name AS originalName,
           product_media.mime_type AS mimeType,
-          CASE WHEN ${publicProductVisibility()} AND ${currentProductMediaSql()} THEN 'published' ELSE 'archived' END AS productStatus, products.seller_id AS sellerId
+          CASE WHEN ${publicProductVisibility()} AND ${currentProductMediaSql('product_media',true)} THEN 'published' ELSE 'archived' END AS productStatus, products.seller_id AS sellerId
          FROM product_media
          INNER JOIN products ON products.id = product_media.product_id
          WHERE product_media.id = ? LIMIT 1`,
       )
       .bind(mediaId)
       .first<{
+        sourceId: string;
         objectKey: string;
         originalName: string;
         mimeType: string;
         productStatus: ProductStatus;
         sellerId: string;
-      }>()) ?? null
-  );
+      }>();
+  if (!row) return null;
+  const {sourceId, ...media} = row;
+  if (media.productStatus === 'published' && isSizeChart(sourceId) &&
+      !(await showProductControl(database, 'sizeChartImages', media.sellerId))) {
+    return {...media, productStatus:'archived'};
+  }
+  return media;
 }
 
 export class ProductArchiveConflictError extends Error {}

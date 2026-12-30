@@ -1,3 +1,11 @@
+import { putSellerProof, sellerProofId } from '@/lib/sellers/proof-storage';
+import { upgradeOptions } from '@/lib/managed-commerce/upgrade-assistance';
+import { conversionStorage,conversionRuntime } from '@/lib/managed-commerce/upgrade-environment';
+import { conversionPanel } from '@/lib/managed-commerce/conversion';
+import { getUpgradeReview } from '@/lib/managed-commerce/upgrade-review';
+import { UpgradeConflict } from '@/lib/managed-commerce/upgrade-fees';
+import { paidSql } from '@/lib/managed-commerce/upgrade-receipt';
+import { showControl } from '@/lib/control-centre/access';
 import { validateSellerDocumentContent } from '@/lib/documents/document-content';
 import { env } from 'cloudflare:workers';
 import { requireCustomerApi,CustomerAuthorizationError } from '@/lib/auth/customer';
@@ -29,10 +37,20 @@ export async function GET() {
     const [terms,documents,transitions]=await Promise.all([getRegisteredSellerTerms(db),
       db.prepare(`SELECT id,kind,original_name AS name,status FROM seller_documents WHERE seller_id=? AND kind IN ('business_registration','pan_certificate','vat_certificate','bank_verification')
         AND (kind<>'pan_certificate' OR instr(object_key,?)=1) ORDER BY uploaded_at DESC,id`).bind(profile.sellerId,`private/seller-documents/${profile.sellerId}/transition-`).all(),
-      db.prepare(`SELECT id,status,version,legal_name AS legalName,registration_authority AS registrationAuthority,registration_number AS registrationNumber,
-        tax_mode AS taxMode,tax_registration_number AS taxRegistrationNumber,json_extract(registered_terms_snapshot_json,'$.payoutAccountReference') AS payoutAccountReference,effective_at AS effectiveAt,review_reason AS reviewReason FROM seller_route_transition_applications WHERE seller_id=? ORDER BY created_at DESC,id LIMIT 50`).bind(profile.sellerId).all(),
+      db.prepare(`SELECT id,status,version,${paidSql} AS paid,json_extract(registered_terms_snapshot_json,'$.quote') AS feeJson,legal_name AS legalName,registration_authority AS registrationAuthority,registration_number AS registrationNumber,
+        tax_mode AS taxMode,tax_registration_number AS taxRegistrationNumber,json_extract(registered_terms_snapshot_json,'$.payoutAccountReference') AS payoutAccountReference,effective_at AS effectiveAt,review_reason AS reviewReason FROM seller_route_transition_applications WHERE seller_id=? AND requested_by=? ORDER BY created_at DESC,id LIMIT 50`).bind(profile.sellerId,user.userId).all<{feeJson:string|null;status:string}>(),
     ]);
-    return reply({...profile,terms,documents:documents.results,transitions:transitions.results});
+    const bindings=env as unknown as {HASTABAZAAR_RUNTIME_ENV?:string;APP_ORIGIN?:string};
+    const environment=resolveRuntimeEnvironment({runtimeEnvironment:bindings.HASTABAZAAR_RUNTIME_ENV,nodeEnvironment:process.env.NODE_ENV,appOrigin:bindings.APP_ORIGIN});
+    const {simulationAllowed}=environment;
+    const requestsOpen=simulationAllowed && await showControl(db,'makerRequests',profile.sellerId);
+    const options=simulationAllowed&&profile.route==='managed_maker'&&profile.stage==='active'&&
+     !transitions.results.some(t=>['submitted','under_review','scheduled','changes_requested'].includes(t.status))
+     ?(await upgradeOptions(db,{sellerId:profile.sellerId,actorId:user.userId,now:Date.now(),environment},requestsOpen)).options:null;
+    const review=profile.route==='managed_maker'&&profile.stage==='active'
+      ?await getUpgradeReview(db,{sellerId:profile.sellerId,actorId:user.userId,now:Date.now(),environment,staff:false}).catch(()=>null):null;
+    const conversion=conversionRuntime(environment)?await conversionPanel(db,{storage:conversionStorage(),sellerId:profile.sellerId,actorId:user.userId,role:'owner',now:Date.now(),environment}):null;
+    return reply({...profile,terms,requestsOpen,simulationAllowed,options,review,conversion,documents:documents.results,transitions:transitions.results.map(({feeJson,...row})=>({...row,quote:feeJson?JSON.parse(feeJson):null}))});
   } catch(error) {return failure(error);}
 }
 export async function POST(request:Request) {
@@ -63,6 +81,8 @@ export async function POST(request:Request) {
           WHERE r.seller_id=t.seller_id AND (r.mode='disabled' OR (r.mode='suspended' AND r.suspended_until>?)))`).bind(previous,profile.sellerId,user.userId,Date.now()).first())throw new ManagedMakerAuthorizationError();
       return reply({ok:true,id:previous,requestId,sellerId:profile.sellerId,simulation:true});
     }
+    if(action==='submit' && !await showControl(db,'makerRequests',profile.sellerId))
+      throw new RouteTransitionError('New practice requests are paused. Your earlier requests stay saved.');
     const maker=await getManagedMakerAuthority(db,user.userId,Date.now());
     if(maker.stage!=='active')throw new RouteTransitionError('Activate the maker account before requesting a Registered Seller transition.');
     const config=await resolvePublishedForm(db,registeredTransitionFormId);
@@ -83,19 +103,20 @@ export async function POST(request:Request) {
       if(file instanceof File&&file.size>0) {
         if(existing)throw new RangeError('Choose an existing certificate or upload a replacement, one at a time.');
         const error=validateSellerDocument(file)??await validateSellerDocumentContent(file);if(error)throw new RangeError(error);
-        const id=`transition-${(await digestFormRequest({sellerId:profile.sellerId,requestId,rawDigest,field})).slice(0,48)}`;
+        const id=sellerProofId(bindings,`transition-${(await digestFormRequest({sellerId:profile.sellerId,requestId,rawDigest,field})).slice(0,48)}`);
         const document={id,kind,objectKey:`private/seller-documents/${profile.sellerId}/${id}`,originalName:file.name.slice(0,180),mimeType:file.type,sizeBytes:file.size};
         documents.push(document);uploads.push({file,document});references.push(id);
       } else if(existing)references.push(existing);
        else throw new RangeError(`Provide the required ${field==='businessRegistration'?'business registration':field==='panCertificate'?'business PAN':field==='bankVerification'?'receiving-account evidence':'VAT'} certificate.`);
     }
-    const input={sellerId:profile.sellerId,actorId:user.userId,legalName:formText(data,'legalName'),registrationAuthority:formText(data,'registrationAuthority'),registrationNumber:formText(data,'registrationNumber'),
+    const input={quoteKey:formText(data,'quoteKey')||undefined,sellerId:profile.sellerId,actorId:user.userId,legalName:formText(data,'legalName'),registrationAuthority:formText(data,'registrationAuthority'),registrationNumber:formText(data,'registrationNumber'),
       taxMode:taxMode as 'PAN'|'VAT'|'BOTH',taxRegistrationNumber:formText(data,'taxRegistrationNumber'),payoutAccountReference:formText(data,'payoutAccountReference'),evidenceReferences:references,documents,agreementVersion:terms.agreementVersion,
       agreementLanguage:'en' as const,agreementAcceptedAt:now,registeredTermsContext:terms.context,requestId,now,environment,form:{requestId,versionId:form.versionId,answers:form.answers,digest:rawDigest}};
+    if(action==='submit')(await upgradeOptions(db,input)).checkQuote(input.quoteKey);
     await validateRegisteredTransitionInput(db,input);
     if(action==='resubmit'&&!await db.prepare("SELECT 1 FROM seller_route_transition_applications WHERE id=? AND seller_id=? AND requested_by=? AND version=? AND status='changes_requested'").bind(formText(data,'applicationId'),profile.sellerId,user.userId,Number(formText(data,'expectedVersion'))).first())throw new RouteTransitionError('Reload the requested corrections before uploading replacement certificates.');
     // Validation is complete before private uploads. On an uncertain commit, retain uploads for exact retry.
-    for(const {file,document} of uploads)await requireMediaBucket(bindings).put(document.objectKey,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{sellerId:profile.sellerId,documentKind:document.kind}});
+    for(const {file,document} of uploads)await putSellerProof(bindings,requireMediaBucket(bindings),document.objectKey,file,{httpMetadata:{contentType:file.type},customMetadata:{sellerId:profile.sellerId,documentKind:document.kind}});
     const id=action==='resubmit'?await resubmitRegisteredSellerTransition(db,{...input,applicationId:formText(data,'applicationId'),expectedVersion:Number(formText(data,'expectedVersion'))}):await submitRegisteredSellerTransition(db,input);
     return reply({ok:true,id,requestId,sellerId:profile.sellerId,simulation:true},201);
   }catch(error){
@@ -108,7 +129,7 @@ function failure(error:unknown) {
   if(error instanceof BodyTooLargeError)return reply({error:error.message},413);
   if(error instanceof FormRuntimeError)return reply({error:error.message,code:error.code},error.code==='stale_version'?409:503);
   if(error instanceof FormValidationError)return reply({error:error.message,fieldId:error.fieldId},400);
-  if(error instanceof FormRequestConflictError||error instanceof RouteTransitionError)return reply({error:error.message},409);
+  if(error instanceof FormRequestConflictError||error instanceof RouteTransitionError||error instanceof UpgradeConflict)return reply({error:error.message},409);
   if(error instanceof RangeError||error instanceof TypeError||error instanceof SyntaxError)return reply({error:error.message},400);
   return reply({error:'The transition result could not be confirmed. Keep the same request reference and retry the original details.'},503);
 }

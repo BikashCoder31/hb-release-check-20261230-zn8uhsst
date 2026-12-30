@@ -447,6 +447,7 @@ export async function runRegistrationBrowser(options: {
     assert.deepEqual(draft.answers.registrationStep, ['3']);
     for (const [key, value] of Object.entries(registrationLocation)) assert.deepEqual(draft.answers[key], [value]);
     assert.ok(draft.files.businessRegistration.id);
+    assert.match(draft.files.businessRegistration.id, /-hbproof1$/, 'The saved draft must use protected storage');
     assert.equal((await get(foreign.page, '/api/seller-applications/draft', { 'X-Draft-Account': accounts[0].id })).status, 403);
     assert.equal((await get(foreign.page, '/api/seller-applications/draft?file=' + draft.files.businessRegistration.id, { 'X-Draft-Account': accounts[1].id })).status, 404);
     options.onStep?.('restore the draft and submit the exact signed application');
@@ -471,6 +472,7 @@ export async function runRegistrationBrowser(options: {
     await assertRegisteredSellerTermsAcceptance(db, sellerId, accounts[0].id, options.registeredTerms);
     const [documents] = await db.query<RowDataPacket[]>('SELECT id,status,object_key FROM seller_documents WHERE seller_id=?', [sellerId]);
     assert.equal(documents.length, 1); assert.equal(documents[0].status, 'pending');
+    assert.match(documents[0].id, /-hbproof1$/, 'The submitted document must use protected storage');
     const privatePath = '/api/admin/seller-documents/' + documents[0].id;
     for (const actor of [owner, foreign]) assert.equal((await get(actor.page, privatePath)).status, 403);
     const reviewer: BrowserContext = await browser.newContext({ storageState: options.reviewerState }); contexts.push(reviewer);

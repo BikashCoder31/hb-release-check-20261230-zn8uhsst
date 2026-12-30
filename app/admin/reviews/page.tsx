@@ -1,5 +1,6 @@
 import { taskDuration, taskTime } from '@/lib/admin/task-time';
 import Link from 'next/link';
+import { QuestionInbox } from '@/components/commerce/product-questions';
 import { AdminPageTitle } from '@/components/admin/page-help';
 import { StaffFormHistoryLinks } from '@/components/admin/staff-form-history-links';
 import { env } from 'cloudflare:workers';
@@ -7,6 +8,9 @@ import { ReviewModerationActions } from '@/components/admin/review-moderation-ac
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
 import { listReviewsForModeration } from '@/lib/db/repositories/customers';
+import { ReviewTags } from '@/components/commerce/review-tags';
+import { ModerateEdit } from '@/components/commerce/review-tools';
+import { pendingReviewEdits, qualitySummary } from '@/lib/reviews/tools';
 import { getReviewExtras } from '@/lib/db/repositories/review-extras';
 import { ReviewPhotos } from '@/components/commerce/review-attachments';
 import { AnswerDetails } from '@/components/forms/answer-details';
@@ -17,6 +21,7 @@ const readTime = () => Date.now();
 const reviewViews = [
   ['all', 'All active reviews'],
   ['pending', 'Reviews to check'],
+  ['edits', 'Changes to check'],
   ['replies', 'Seller replies to check'],
   ['published', 'Published'],
 ] as const;
@@ -44,6 +49,9 @@ export default async function AdminReviewsPage({ searchParams }: {
   const page = Number.isSafeInteger(requested * pageSize) && Number.isInteger(requested) && requested > 0 ? requested : 1;
   const records = await listReviewsForModeration(db, pageSize + 1, view, (page - 1) * pageSize);
   const reviews = records.slice(0, pageSize);
+  const [edits, scores] = await Promise.all([
+    pendingReviewEdits(db, reviews.map(review => review.id)), qualitySummary(db),
+  ]);
   const extras = await getReviewExtras(
     db,
     reviews.map((r) => r.id),
@@ -63,6 +71,18 @@ export default async function AdminReviewsPage({ searchParams }: {
       </p>
       <StaffFormHistoryLinks entries={[{kind:'review-moderation',label:'Past review decisions'},
         {kind:'reply-moderation',label:'Past reply decisions'}]} />
+      <QuestionInbox key={staff.id} actor={staff.id} audience="staff" />
+      {scores && (scores.serviceCount > 0 || scores.deliveryCount > 0) && (
+        <details className="mt-3 rounded-xl border bg-card px-4 text-sm">
+          <summary className="min-h-11 cursor-pointer py-3 font-semibold">Private service and delivery scores</summary>
+          <p className="mb-3">These scores cover all shops. They do not change product stars.</p>
+          {(['service','delivery'] as const).map(name => {
+            const count = name === 'service' ? scores.serviceCount : scores.deliveryCount;
+            return <p key={name} className="mb-3">{name === 'service' ? 'Shop service' : 'Delivery'} · {count > 0
+              ? Number(scores[name]).toFixed(1) + ' out of 5 from ' + count + (count === 1 ? ' score' : ' scores') : 'No scores yet'}</p>;
+          })}
+        </details>
+      )}
       <nav aria-label="Filter reviews" className="mt-5 flex flex-wrap gap-2">
         {reviewViews.map(([value, label]) => (
           <Link key={value} href={reviewHref(value)} aria-current={view === value ? 'page' : undefined}
@@ -86,9 +106,10 @@ export default async function AdminReviewsPage({ searchParams }: {
                 </span>
               </div>
               <p className="mt-3 text-sm">
-                {review.rating} out of 5 · Verified purchase
+                {review.rating} out of 5 · {Number(review.verified) === 1 ? 'Verified purchase' : 'Delivery could not be confirmed'}
                 <span className="mt-1 block text-xs text-muted-foreground">{received(review.createdAt, review.status)}</span>
               </p>
+              <ReviewTags words={extras.tagWords?.get(review.id)} tags={extras.tags.get(review.id)} />
               {review.title ? (
                 <h2 className="mt-3 font-semibold">{review.title}</h2>
               ) : null}
@@ -102,6 +123,8 @@ export default async function AdminReviewsPage({ searchParams }: {
               <p className="mt-3 text-xs">
                 {review.customerName} · Order {review.orderNumber}
               </p>
+              {edits.has(review.id) && <ModerateEdit key={edits.get(review.id)!.proposal} actorId={staff.id}
+                id={review.id} draft={edits.get(review.id)!}/>}
               <ReviewModerationActions id={review.id} status={review.status} />
               {reply ? (
                 <div className="mt-5 rounded-xl border bg-secondary/30 p-4">

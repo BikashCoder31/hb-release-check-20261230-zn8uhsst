@@ -1,3 +1,4 @@
+import { noPackingHold } from '../orders/packing-change';
 import { assertFirstCodFulfillmentAllowed } from '../orders/first-cod-review';
 import {formAnswerSourceSql} from '../forms/answer-proof';
 import {
@@ -154,6 +155,8 @@ export async function assignDelivery(
     .bind(o.orderId)
     .first();
   if (!order) throw new DeliveryError('This order cannot be assigned now.');
+  if (!await db.prepare('SELECT 1 WHERE '+noPackingHold(false)).bind(o.orderId).first())
+    throw new DeliveryError('Finish the packing request or release the stored parcel before you book a courier.');
   let riderId: string | null = null;
   if (o.method === 'own_rider')
     throw new DeliveryError(
@@ -199,7 +202,7 @@ export async function assignDelivery(
   const results = await db.batch([
     ...(authority?.statements ?? []),
     ...checks,
-    ...deliveryGuard(db, '(' + privateAuthoritySql + ')', privateAuthorityValues),
+    ...deliveryGuard(db, '(' + privateAuthoritySql + ') AND ' + noPackingHold(false), [...privateAuthorityValues,o.orderId]),
     db
       .prepare(
         "DELETE FROM delivery_assignments WHERE order_id=? AND EXISTS(SELECT 1 FROM orders WHERE id=? AND status IN ('confirmed','packing','ready_for_pickup','dispatched'))",

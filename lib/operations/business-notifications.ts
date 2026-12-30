@@ -11,6 +11,7 @@ import { addBusinessEmailDetails } from '../email/business-message-details';
 import { marketplaceSubject, renderMarketplaceEmail } from '../email/message-layout';
 import { courierNoticeTemplates } from './courier-email-notices';
 import { bankTransferSubjects, caseMessageSubject, referralWalletMessage, reviewMessages } from './message-event-catalog';
+import { pendingBankTransfer } from '../payments/issued-bank-account';
 import { riderNotificationSourceSql } from './rider-notification-access';
 import {
   can,
@@ -544,7 +545,7 @@ export async function deliverBusinessEmails(
         )
           authorized = authorized && !!(await db
             .prepare(
-              "SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval' AND ? IS NOT NULL",
+              "SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval' AND approved_by<>?",
             )
             .bind(row.relatedId, row.userId)
             .first());
@@ -605,8 +606,9 @@ export async function deliverBusinessEmails(
               ? "('prepared','scheduled')"
               : "('approved','failed')";
           authorized = !!(await db
-            .prepare('SELECT 1 FROM payouts WHERE id=? AND status IN ' + states)
-            .bind(row.relatedId)
+            .prepare('SELECT 1 FROM payouts WHERE id=? AND status IN ' + states +
+              (row.requiredPermission === 'payout.approve' ? ' AND prepared_by<>?' : ''))
+            .bind(row.relatedId, ...(row.requiredPermission === 'payout.approve' ? [row.userId] : []))
             .first());
         } else if (row.relatedType === 'payout_request') {
           authorized = !!(await db
@@ -619,7 +621,7 @@ export async function deliverBusinessEmails(
           authorized = !!(await db
             .prepare(
               row.template === 'business.promotion.proposed'
-                ? "SELECT 1 FROM promotions WHERE id=? AND status='pending_approval' AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.status='active' AND r.role='super_admin')"
+                ? "SELECT 1 FROM promotions WHERE id=? AND status='pending_approval' AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.id<>promotions.created_by AND u.status='active' AND r.role='super_admin')"
                 : "SELECT 1 FROM promotions WHERE id=? AND created_by=? AND status IN ('active','rejected')",
             )
             .bind(row.relatedId, row.userId)
@@ -643,7 +645,7 @@ export async function deliverBusinessEmails(
             .prepare(
               row.template === 'business.permissions.rejected'
                 ? "SELECT 1 FROM staff_permission_requests WHERE id=? AND proposed_by=? AND status='rejected'"
-                : "SELECT 1 FROM staff_permission_requests WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.status='active' AND r.role='super_admin')",
+                : "SELECT 1 FROM staff_permission_requests WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.id<>staff_permission_requests.proposed_by AND u.id<>staff_permission_requests.user_id AND u.status='active' AND r.role='super_admin')",
             )
             .bind(row.relatedId, row.userId)
             .first());
@@ -718,7 +720,14 @@ export async function deliverBusinessEmails(
       const outcome=await deliverDurably(db,mail,message,{
         queueKind:'business',queueId:job.id,claimToken:token,attemptNumber,
         now:clock,
-        validate:async()=>{const current=await loadCurrent();return !!current && current.email===row.email;},
+        validate:async()=>{
+          const current=await loadCurrent();
+          if (!current || current.email!==row.email) return false;
+          if (row.template==='business.payment.order' && row.audience==='customer' &&
+              row.subject===bankTransferSubjects.issued && !row.requiresAccountReview)
+            return !!(row.relatedId && await pendingBankTransfer(db,row.relatedId,clock()));
+          return true;
+        },
       });
       if(outcome.outcome==='accepted'||outcome.outcome==='captured'){
         // Record transport only from the actual receipt, never from caller options.
@@ -1295,6 +1304,7 @@ export async function operationalBusinessNotificationStatements(
     for (const row of rows.results) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
+      if (row.id === e.actorId && ['permissions.proposed', 'promotion.proposed', 'payout.prepared'].includes(e.kind)) continue;
       if(row.role!=='super_admin'&&!ordinaryStaffEvent)continue;
       if(e.kind==='product.discount_suggestion'&&row.role!=='super_admin'&&row.id!==discountReviewOwner)continue;
       if (row.role !== 'super_admin' && (!staffPermission || (row.id === e.actorId && !['payout.prepared', 'permissions.proposed', 'promotion.proposed', 'team.governance', 'team.handoff', 'system.incident','workflow.assignment'].includes(e.kind)))) continue;
@@ -1524,7 +1534,7 @@ export async function caseBusinessNotificationStatements(
         'staff',
         'refund.approve.high_value',
         'high-value:' + row.id,
-        "EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role='super_admin') AND EXISTS(SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval')",
+        "EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role='super_admin') AND EXISTS(SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval' AND approved_by<>u.id)",
         [e.sourceId],
       );
 

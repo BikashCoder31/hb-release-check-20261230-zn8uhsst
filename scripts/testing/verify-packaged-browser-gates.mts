@@ -65,6 +65,15 @@ export function safeChildEnvironment(source: Record<string, string | undefined>)
   return result;
 }
 
+// New, independent storage key for this disposable app server only. Never pass
+// it to Chromium, the policy CLI or the public acceptance report.
+export function packagedProofBindings(redact: (secret: string) => void) {
+  const key = Buffer.from(randomBytes(32)).toString('base64url');
+  redact(key);
+  const id = 'registration';
+  return { HASTABAZAAR_PRIVATE_MEDIA_KEYS: JSON.stringify({ active: id, keys: [{ id, key }] }) };
+}
+
 type OwnedChild = { process: ChildProcess; output: string; exited: Promise<number | null>; error?: Error; truncated?: boolean };
 
 type CleanupStage = 'resource-close' | 'ownership-records' | 'ownership-record' | 'leader-identity' |
@@ -553,7 +562,9 @@ async function main() {
       assert.ok(process.env.CHROME_PATH, 'Official configured Chromium is required');
       recordedBrowsers = await createRecordedBrowserLauncher(ownedRoot, process.env.CHROME_PATH);
       phase = 'owned packaged app startup';
-      const app = owner.start(process.execPath, ['app.cjs'], { cwd: packageRoot, env: productionEnv });
+      const app = owner.start(process.execPath, ['app.cjs'], {
+        cwd: packageRoot, env: { ...productionEnv, ...packagedProofBindings(secret => secrets.push(secret)) },
+      });
       let live = false;
       for (let attempt = 0; attempt < 150; attempt++) {
         if (cancellation.signal.aborted) interrupted();

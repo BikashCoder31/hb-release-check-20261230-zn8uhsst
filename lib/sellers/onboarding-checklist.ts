@@ -221,6 +221,9 @@ function checklist(scope: Scope | null, product: ProductMilestone | null | undef
   const liveStaffCheck = (href = '#seller-readiness') => staffAction('admin', href, 'Open live order checks', ['#seller-readiness', 'View live order checks']);
   if (!scope || !submitted || !approved) add('orders', orderTitle, 'Pending', 'Taking orders requires an approved application and a product that customers can order.');
   else if (!readiness || orderable === undefined) add('orders', orderTitle, 'Unavailable', 'Order readiness could not be checked. Refresh to try again.');
+  else if (pendingOrderCheck('holiday')) add('orders', orderTitle, 'On hold', 'The shop owner paused orders in Holiday Mode.',
+    sellerAction('/seller/profile#holiday-heading', 'Manage your break'));
+  else if (pendingOrderCheck('ordersPaused')) add('orders', orderTitle, 'On hold', 'Hastabazaar has paused new orders across all shops.');
   else if (orderable) add('orders', orderTitle, 'Done', 'At least one published product has stock available and can take orders.');
   else if (readiness.newOrders && stockCheck) {
     add('orders', orderTitle, 'Pending', 'A published option needs confirmed stock before customers can order it.');

@@ -37,6 +37,7 @@ function asProduct(row: ProductRow): RecentlyViewedProduct {
     image: `/api/product-media/${row.mediaId}`,
     imageAlt: publicProductName(row.name),
     tradingName: row.tradingName,
+    ...(row.shopPaused ? { shopPaused:true } : {}),
     available: Number(row.purchasable) === 1 && Number(row.inventoryQuantity) > 0,
     lastViewedAt: row.lastViewedAt === null ? null : Number(row.lastViewedAt),
   };

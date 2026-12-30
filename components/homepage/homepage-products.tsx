@@ -5,13 +5,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowDown, ArrowRight, Heart } from 'lucide-react';
 import { WishlistButton } from '@/components/account/wishlist-button';
+import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { SellerDisclosure } from '@/components/commerce/seller-disclosure';
 import type { HomepageProduct } from '@/lib/db/repositories/products';
 import { mediaFrameClass, mediaObjectClass } from '@/lib/media/responsive-media';
 import { productSavings } from '@/lib/products/discount';
 import styles from './homepage.module.css';
 
-const money = new Intl.NumberFormat('en-NP', { maximumFractionDigits: 2 });
 const arrivedSizes = '(min-width: 1360px) 300px, (min-width: 1024px) calc(25vw - 40px), (min-width: 640px) calc(33vw - 32px), calc(50vw - 24px)';
 const rankedSizes = '(min-width: 1360px) 240px, (min-width: 1024px) calc(20vw - 32px), (min-width: 640px) calc(33vw - 32px), 224px';
 
@@ -28,11 +28,10 @@ export function HomepageProductCard({
   signInHref?: string;
   canSave?: boolean;
 }) {
-  const price = product.price ? `${product.priceFrom ? 'From ' : ''}NPR ${product.price}` : 'Price unavailable';
   const savings = product.priceFrom || product.pricePaisa == null ? null : productSavings(product.pricePaisa, product.compareAtPricePaisa);
   const readyToDispatch = product.purchasable && product.madeToOrder === false && product.preparationDays === 0;
   const tag = savings
-    ? { label: '−' + savings.label.replace(' off', ''), tone: 'discount' }
+    ? { label: 'On sale', tone: 'discount' }
     : product.madeToOrder
       ? { label: 'Made to order', tone: 'made' }
       : readyToDispatch
@@ -56,21 +55,16 @@ export function HomepageProductCard({
           </div>
         )}
         <h3>{product.name}</h3>
-        {rank ? (
-          <p>{price}{product.tradingName ? ' · ' + (product.makerName ?? product.tradingName) : null}</p>
-        ) : (
-          <>
-            {product.tradingName ? <p>by {product.makerName ?? product.tradingName}</p> : null}
-            <div className={styles.price}>
-              <strong>{price}</strong>
-              {savings && product.compareAtPricePaisa ? <del>NPR {money.format(product.compareAtPricePaisa / 100)}</del> : null}
-            </div>
-          </>
-        )}
+        {product.tradingName ? <p>by {product.makerName ?? product.tradingName}</p> : null}
+        <div className={styles.price}>
+          {product.pricePaisa == null ? 'Price unavailable' : (
+            <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />
+          )}
+        </div>
         {product.participationRoute === 'managed_maker' && product.tradingName ? (
           <SellerDisclosure managed supplierName={product.makerName ?? product.tradingName} legalSellerName={product.legalSellerName} />
         ) : null}
-        {product.purchasable === false ? <p>Not available to order yet</p> : null}
+        {product.purchasable === false ? <p>{product.shopPaused ? 'Shop on a break' : 'Not available to order yet'}</p> : null}
       </Link>
       {canSave ? (
         <div className={styles.save}>

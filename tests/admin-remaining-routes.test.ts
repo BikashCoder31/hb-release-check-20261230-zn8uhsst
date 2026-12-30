@@ -486,11 +486,12 @@ void test('private seller evidence is confined to the approved file and rechecke
       {params:Promise.resolve({id})});
     let reads=0;
     let duringRead=()=>{};
+    let differentFile=false;
     state.bucket={async get(key:string){
       reads++;
       assert.equal(key,'private/seller-documents/payout-seller/payout-identity');
       duringRead();
-      return {body:'fixture-evidence',httpEtag:'"fixture"'};
+      return {key:differentFile ? key+'-other' : key,body:new Response('fixture-evidence').body,httpEtag:'"fixture"'};
     }};
     assert.equal((await read('previous')).status,403);
     assert.equal((await read('reviewer','missing')).status,404);
@@ -501,6 +502,11 @@ void test('private seller evidence is confined to the approved file and rechecke
     assert.equal(document.headers.get('content-type'),'image/png');
     assert.equal(document.headers.get('x-content-type-options'),'nosniff');
     assert.equal(await document.text(),'fixture-evidence');
+    differentFile=true;
+    const mismatch=await read();
+    assert.equal(mismatch.status,500);
+    assert.doesNotMatch(await mismatch.text(),/fixture-evidence/);
+    differentFile=false;
     duringRead=()=>{state.subject='';};
     const expired=await read();
     assert.equal(expired.status,401);
@@ -512,7 +518,7 @@ void test('private seller evidence is confined to the approved file and rechecke
     const revoked=await read();
     assert.equal(revoked.status,403);
     assert.doesNotMatch(await revoked.text(),/fixture-evidence/);
-    assert.equal(reads,3);
+    assert.equal(reads,4);
   } finally {state.subject='';state.db=null;state.bucket=undefined;f.dispose();}
 });
 

@@ -184,8 +184,8 @@ export async function staffSessionIsVerified(
   return (await staffSessionState(...args)) === 'verified';
 }
 
-/** Sellers opt in. Once registered, missing state must never silently opt them out. */
-export async function sellerMfaRequired(
+/** Customers and sellers opt in. Keep protection when their roles change. */
+export async function optionalMfaRequired(
   database: D1Database,
   userId: string,
   key?: string,
@@ -200,7 +200,7 @@ export async function sellerMfaRequired(
   );
 }
 
-export async function sellerSessionIsVerified(
+export async function optionalSessionIsVerified(
   database: D1Database,
   row: HostedSessionIdentity,
   sessionHash: string,
@@ -209,7 +209,7 @@ export async function sellerSessionIsVerified(
   activity = false,
   initialized = false,
 ): Promise<boolean> {
-  if (!(await sellerMfaRequired(database, row.accountId, key, initialized)))
+  if (!(await optionalMfaRequired(database, row.accountId, key, initialized)))
     return true;
   return staffSessionIsVerified(
     database,
@@ -221,6 +221,8 @@ export async function sellerSessionIsVerified(
     initialized,
   );
 }
+
+export { optionalMfaRequired as sellerMfaRequired, optionalSessionIsVerified as sellerSessionIsVerified };
 
 export function interactiveNavigation(headers: Headers): boolean {
   return (

@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { CustomerSettings, accountAction, accountSurface } from '@/components/account/account-sections';
 import { requireCustomerPage } from '@/lib/auth/customer';
 import { hasSecurityWorkspaceRole } from '@/lib/auth/sign-in-destination';
+import { showControl } from '@/lib/control-centre/access';
 import { requireDatabase } from '@/lib/db/d1';
 
 export const dynamic = 'force-dynamic';
@@ -18,9 +19,20 @@ export default async function AccountSecurityPage() {
     { title: 'Email sign-in codes', detail: `You can request a code at ${customer.email} when you sign in.`, label: 'Verify email', href: '/account/profile#verify-contact' },
     { title: 'Sign-in history', detail: 'Review the saved details from your account and sign-in forms.', label: 'View history', href: '/form-submissions' },
   ];
-  if (await hasSecurityWorkspaceRole(db, customer.userId)) {
-    rows.push({ title: 'Account protection', detail: 'Open the existing security workspace for your account.', label: 'Open security', href: '/security' });
-  }
+  const [workspace, setupAvailable] = await Promise.all([
+    hasSecurityWorkspaceRole(db, customer.userId),
+    showControl(db, 'twoStepSetup'),
+  ]);
+  rows.push({
+    title: 'Two-step sign-in',
+    detail: !setupAvailable
+      ? 'New optional setups are on hold. You can still use and manage your codes.'
+      : workspace
+        ? 'Manage your app and backup codes.'
+        : 'Use a code from your phone for extra safety. You can turn it off later.',
+    label: workspace ? 'Open security' : 'Manage two-step sign-in',
+    href: workspace ? '/security' : `/security?return_to=${settingsPath}`,
+  });
   return (
     <CustomerSettings active="security">
       <section className={accountSurface + ' divide-y divide-[#e3d8c7] px-5'} aria-label="Sign-in options">

@@ -1,3 +1,4 @@
+import { verifiedReviewSql } from '@/lib/reviews/eligibility';
 import type {PublicOfferSet} from '@/lib/products/public-offers';
 import { publicProductVisibility } from '@/lib/products/eligibility';
 import { isProductImageType } from '@/lib/products/intake-media-limits';
@@ -110,7 +111,7 @@ export async function publishedRating(database: D1Database, productId: string) {
   return (
     (await database
       .prepare(
-        "SELECT COUNT(*) AS count, AVG(rating) AS average FROM product_reviews WHERE product_id=? AND status='published'",
+        `SELECT COUNT(*) AS count, AVG(rating) AS average FROM product_reviews WHERE product_id=? AND status='published' AND ${verifiedReviewSql('product_reviews')}`,
       )
       .bind(productId)
       .first<{ count: number; average: number | null }>()) ?? {
@@ -151,7 +152,7 @@ export function xmlResponse(body: string): Response {
 interface StructuredOffers {'@type':'Offer'|'AggregateOffer';url:string;priceCurrency:'NPR';price?:string;lowPrice?:string;highPrice?:string;offerCount?:number;availability:string;}
 function structuredOffers(product:{pricePaisa:number|null;inventoryQuantity:number;purchasable?:boolean;offerSet?:PublicOfferSet|null},url:string):StructuredOffers|undefined{
  const set=product.offerSet,price=set?set.display.pricePaisa:product.pricePaisa;if(price===null||price<=0)return undefined;
- const base={url,priceCurrency:'NPR' as const,availability:'https://schema.org/'+((set?set.orderable:product.purchasable!==false&&product.inventoryQuantity>0)?'InStock':'OutOfStock')};
+ const base={url,priceCurrency:'NPR' as const,availability:'https://schema.org/'+(product.purchasable!==false&&(set?set.orderable:product.inventoryQuantity>0)?'InStock':'OutOfStock')};
  if(set&&set.offers.length>1){const eligible=set.offers.filter(offer=>offer.orderable);return {...base,'@type':'AggregateOffer',lowPrice:(price/100).toFixed(2),highPrice:((set.display.maximumPricePaisa??price)/100).toFixed(2),offerCount:(eligible.length?eligible:set.offers).length};}
  return {...base,'@type':'Offer',price:(price/100).toFixed(2)};
 }

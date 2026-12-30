@@ -9,7 +9,9 @@ export function MakerProductWorkspace({ products, canWrite, nextUrl }: {
       : 'You can check your products and their history here. Editing is currently unavailable.'}</p>
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {canWrite ? <Link className="inline-flex min-h-11 items-center rounded-lg bg-[#14213D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#263C61]" href="/sell/application/products/new">Prepare a product draft</Link> : null}
-      <Link href="/seller/products/intakes" className="section-link inline-flex min-h-11 items-center">Saved drafts and help requests</Link>
+      <Link href="/seller/products/intakes?view=drafts" className="section-link inline-flex min-h-11 items-center">My drafts</Link>
+      <Link href="/seller/products/intakes?view=help" className="section-link inline-flex min-h-11 items-center">Help requests</Link>
+      <Link href="/seller/products/intakes" className="section-link inline-flex min-h-11 items-center">All saved work</Link>
     </div>
     {products.length ? <ul className="divide-y">{products.map(product => <li className="flex flex-wrap items-center gap-3 py-3" key={product.id}>
       <span className="min-w-0 wrap-anywhere">{product.nameEn} · {product.status.replaceAll('_', ' ')}</span>

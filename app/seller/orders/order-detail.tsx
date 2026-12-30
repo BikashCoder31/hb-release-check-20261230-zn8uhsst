@@ -1,3 +1,17 @@
+import {readOrderResponsePortion} from '@/lib/orders/response-workflow';
+import {packingHelp} from '@/lib/orders/packing-help';
+import {PackingHelp} from '@/components/commerce/packing-help';
+import {photosForPacking} from '@/lib/orders/packing-photos';
+import {proofRecoverySetup} from '@/lib/sellers/proof-storage';
+import { SellerPackingSlip } from '@/components/seller/packing-slip';
+import { sellerPackingSlip } from '@/lib/orders/packing-slip';
+import { env } from 'cloudflare:workers';
+import { OrderAdjustment } from '@/components/commerce/order-adjustment';
+import { externalAdjustmentCourier, readOrderAdjustment } from '@/lib/orders/order-adjustment';
+import { PackingChange } from '@/components/commerce/packing-change';
+import { parcelScope } from '@/lib/control-centre/parcel-scope';
+import { packingListForParcel, readPackingChanges } from '@/lib/orders/packing-change';
+import { readControl } from '@/lib/control-centre/access';
 import Link from 'next/link';
 import { sellerPickupMessage } from '@/lib/delivery/ncm-pickup';
 import { ArrowLeft, CalendarDays, FileText, MessageCircle } from 'lucide-react';
@@ -43,6 +57,18 @@ export async function SellerOrderDetail({
   if (!seller.sellerId) notFound();
   const order = await getSellerOrderDetail(db, id, seller.sellerId);
   if (!order) notFound();
+  const [packingRule, packingChanges, adjustment] = await Promise.all([
+    readControl(db, 'packing', seller.sellerId),
+    readPackingChanges(db, order.orderNumber, { role:'seller', id:seller.userId, authSubject:seller.authSubject }),
+    readOrderAdjustment(db,order.orderNumber,{role:'seller',id:seller.userId,authSubject:seller.authSubject},externalAdjustmentCourier(env)).catch(()=>null),
+  ]);
+  const slipAvailable = seller.approvedSeller && seller.authSubject && Boolean(await sellerPackingSlip(db,id,{
+    userId:seller.userId, authSubject:seller.authSubject, sellerId:seller.sellerId,
+  }).catch(()=>null));
+  const packing = packingChanges.get(seller.sellerId);
+  const packingScope = packingRule.checklist ? (await parcelScope(db,id,seller.sellerId,packingRule.setting.rule)).scope : undefined;
+  const checklist = packingListForParcel(packingRule.checklist,packing?.previous);
+  const needsReply = adjustment?.action==='ask' || (packing?.previous?.action==='ask' && !packing.cancelled);
   const status = stage ?? flowOrder.find(step => order.items.some(item => item.fulfillmentStatus === step)) ?? 'confirmed';
   const stageItems = order.items.filter(item => item.fulfillmentStatus === status);
   const reviewPath = `/seller/order-responses/${encodeURIComponent(id)}`;
@@ -55,10 +81,11 @@ export async function SellerOrderDetail({
       : true,
     db.prepare(`SELECT i.id, i.commission_bps AS bps,
       EXISTS(SELECT 1 FROM order_fulfillment_holds h WHERE h.order_item_id=i.id AND h.prevents_preparation=1 AND h.ended_at IS NULL) AS held,
+      EXISTS(SELECT 1 FROM order_fulfillment_holds h WHERE h.order_item_id=i.id AND h.source_type='custom_production' AND h.ended_at IS NULL) AS customWork,
       EXISTS(SELECT 1 FROM managed_commercial_snapshots m
         WHERE m.order_item_id=i.id AND m.seller_id=i.seller_id AND m.legal_seller_reference=?) AS companyHandled
       FROM order_items i WHERE i.order_id=? AND i.seller_id=?`)
-      .bind(companyDetails.entityReference, id, seller.sellerId).all<{ id: string; bps: number | null; held: number; companyHandled: number }>(),
+      .bind(companyDetails.entityReference, id, seller.sellerId).all<{ id: string; bps: number | null; held: number; customWork:number; companyHandled: number }>(),
     db.prepare(`SELECT 1 FROM seller_restrictions WHERE seller_id=? AND obligation_mode<>'allow_existing'
       AND (mode='disabled' OR (mode='suspended' AND suspended_until>?))`).bind(seller.sellerId, orderDetailObservedAt()).first(),
     db.prepare(`SELECT c.public_message AS message, c.next_update_at AS updateAt FROM order_response_cases c
@@ -85,17 +112,22 @@ export async function SellerOrderDetail({
   const codPending = Boolean(codReview && codReview.status !== 'confirmed' && order.status !== 'cancelled');
   const snapshotById = new Map(snapshots.results.map(row => [row.id, row]));
   const active = status === 'confirmed' || status === 'packing';
+  const hasCustomWork = stageItems.some(item => snapshotById.get(item.id)?.customWork);
   const actionableItems = stageItems.filter(item => {
     const snapshot = snapshotById.get(item.id);
     return snapshot && !snapshot.held && !snapshot.companyHandled;
   });
   const canAct = active && !codPending && Boolean(payment) && !restriction && seller.approvedSeller && actionableItems.length > 0 &&
     (order.status === 'confirmed' || order.status === 'packing' || order.status === 'dispatched' && parcels.length > 0);
+  const help=seller.approvedSeller&&seller.authSubject?(await packingHelp(db,{role:'seller',id:seller.userId,authSubject:seller.authSubject},id,seller.sellerId).catch(()=>null))?.view:null;
+  const response=canAct&&status==='confirmed'?await readOrderResponsePortion(db,'response:'+id+':'+seller.sellerId+':seller'):null;
+  const due=response?.items.filter(item=>item.clock.escalateAt!==null&&actionableItems.some(line=>line.id===item.id)).map(item=>item.clock.escalateAt!)??[];
+  const photoNeeds=canAct&&status==='packing'?(await photosForPacking(db,id,seller.sellerId,seller.userId)).needs:[];
   const parcelWeight = canAct && status === 'packing' && await packedWeightSchemaAvailable(db)
     ? { prefilledGrams: await readPackedParcelPrefill(db, id, seller.sellerId) }
     : undefined;
   const done = status === 'delivered' || status === 'cancelled';
-  const turn = done ? 'done' : canAct ? 'your-turn' : 'with-hastabazaar';
+  const turn = done ? 'done' : canAct || needsReply ? 'your-turn' : 'with-hastabazaar';
   const courier = parcels.find(parcel => parcel.courierName && !['cancelled', 'returned'].includes(parcel.status));
   const bookedCourier = pickup?.courierName ?? courier?.courierName;
   const bookedSlot = pickup?.startAt == null ? '' : pickup.endAt != null && pickup.endAt >= pickup.startAt
@@ -141,7 +173,18 @@ export async function SellerOrderDetail({
   } else if (status === 'dispatched') {
     progressText = courier ? `${courier.courierName} is handling delivery.` : 'The courier is handling delivery.';
   }
+  if(response&&due.length)progressText+=Math.min(...due)<=response.now?' Staff need to check this delay.':' Start work or report a delay by '+dateTime.format(Math.min(...due))+' Nepal time.';
   if (issue && !done && !canAct) progressText = issue.message ?? 'Hastabazaar is reviewing the preparation issue.';
+  if (hasCustomWork) {
+    progressTitle='Check custom work';
+    progressText='Packing waits for the design and quality check. Open Product questions to see who needs to answer.';
+  } else if (adjustment) {
+    progressTitle = needsReply ? 'Check the order change' : 'Wait for the customer';
+    progressText = 'Packing is on hold. Check the request below.';
+  } else if (needsReply) {
+    progressTitle = 'Check the packing request';
+    progressText = 'The customer asked to change the wrapping. Answer below before you pack.';
+  }
   const trackingIndex = status === 'confirmed' ? 1 : status === 'packing' ? 2 : status === 'ready_for_pickup' ? 3 : 4;
   const detailControl = <Link href={reviewPath} className={actionLink}><CalendarDays className="size-4" aria-hidden="true" />{(active || status === 'ready_for_pickup') && ordinary.length ? 'Running late?' : done ? 'Preparation history' : 'Preparation updates'}</Link>;
 
@@ -159,7 +202,10 @@ export async function SellerOrderDetail({
       {bookingMessage && progressText !== bookingMessage ? <p>{bookingMessage}</p> : null}
       {!done && issue?.updateAt ? <p>{issue.updateAt < orderDetailObservedAt() ? 'Update was due' : 'Next update'} {dateTime.format(issue.updateAt)} Nepal time</p> : null}
     </NextStepBox>
-    {seller.approvedSeller ? <SellerOrderFulfillmentActions key={id} actorId={seller.userId} orderId={id} items={canAct ? actionableItems : []} parcelWeight={parcelWeight} /> : null}
+    {hasCustomWork && <Link href="/seller#product-questions" className={actionLink}>Open custom work in Product questions</Link>}
+    {adjustment?.sellerId===seller.sellerId ? <OrderAdjustment audience="seller" actorId={seller.userId} orderNumber={order.orderNumber} view={adjustment}/> : null}
+    {packing ? <PackingChange audience="seller" actorId={seller.userId} orderNumber={order.orderNumber} view={packing}/> : null}
+    {seller.approvedSeller ? <SellerOrderFulfillmentActions photoNeeds={photoNeeds} photosAvailable={photoNeeds.length>0&&proofRecoverySetup(env).ready} checklist={checklist} packingScope={packingScope} key={JSON.stringify([id,photoNeeds,checklist,packingScope,actionableItems.map(item=>[item.id,item.quantity,item.fulfillmentStatus])])} actorId={seller.userId} orderId={id} items={canAct ? actionableItems : []} parcelWeight={parcelWeight} /> : null}
     {detailControl}
     <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere] sm:grid-cols-[auto_minmax(0,1fr)]">
       {order.district && <><dt className="text-muted-foreground">Delivery district</dt><dd className="break-words">{order.district}</dd></>}
@@ -208,6 +254,8 @@ export async function SellerOrderDetail({
       <Link href="#packing-details" className={actionLink}><FileText className="size-4" aria-hidden="true" />{canAct ? 'Packing details' : 'Items and delivery'}</Link>
       <Link href="/seller/requests" className={actionLink}><MessageCircle className="size-4" aria-hidden="true" />Ask Hastabazaar</Link>
     </div>
+    {help?<PackingHelp key={help.revision} orderId={id} actorId={seller.userId} view={help}/>:null}
+    {slipAvailable ? <SellerPackingSlip key={JSON.stringify([seller.userId,id,packing?.previous?.id])} actorId={seller.userId} orderId={id}/> : null}
     <details id="packing-details" className="scroll-mt-28 rounded-xl border bg-card px-3" open>
       <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Your items and shipping</summary>
       <div className="space-y-3 pb-3 text-sm">

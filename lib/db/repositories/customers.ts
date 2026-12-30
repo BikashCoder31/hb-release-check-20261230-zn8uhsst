@@ -1,3 +1,10 @@
+import { prepareReviewOffer, recordedOffer } from '../../incentives/review-rewards';
+import { selectedTagWords, tagConfirmation } from '@/lib/reviews/options';
+import { invalidTags, parseReviewTags, submittedReviewTags, tagsPaused, type ReviewTag } from '@/lib/reviews/tags';
+import { deliveredReviewSql, verifiedReviewSql } from '@/lib/reviews/eligibility';
+import { pendingEdit } from '@/lib/reviews/tools';
+import { offerGuard } from '@/lib/products/offer-support';
+import { readControl } from '@/lib/control-centre/access';
 import { validateSellerFormSubmission } from '../../forms/submission';
 import { currentFormVersionCondition } from '../../forms/native-version';
 import { formAnswerSourceSql } from '../../forms/answer-proof';
@@ -97,6 +104,17 @@ export interface PublicMakerProfile {
   productCount: number;
 }
 
+// Shared by the public shop read and follow authorization at commit time.
+export function publicMakerSource() {
+  return `FROM seller_profiles
+     LEFT JOIN seller_participation_profiles participation ON participation.seller_id = seller_profiles.id
+     LEFT JOIN products ON products.seller_id = seller_profiles.id AND ${publicProductVisibility()}
+     WHERE seller_profiles.id = ?
+       AND (seller_profiles.status = 'approved' OR (participation.participation_route = 'managed_maker' AND participation.application_stage = 'active')
+         OR (participation.participation_route = 'managed_maker' AND participation.application_stage = 'approved_for_activation' AND products.id IS NOT NULL))
+       AND EXISTS(SELECT 1 FROM users maker_owner WHERE maker_owner.id=seller_profiles.user_id AND maker_owner.status='active')`;
+}
+
 export async function getPublicMakerProfile(database: D1Database, sellerId: string): Promise<PublicMakerProfile | null> {
   return (await database.prepare(
     `SELECT seller_profiles.id,
@@ -106,13 +124,7 @@ export async function getPublicMakerProfile(database: D1Database, sellerId: stri
       ${publicProfileFieldSql('about')} AS businessDescription,
       ${publicProfileFieldSql('specialties')} AS productCategories,
       seller_profiles.approved_at AS approvedAt, COUNT(products.id) AS productCount
-     FROM seller_profiles
-     LEFT JOIN seller_participation_profiles participation ON participation.seller_id = seller_profiles.id
-     LEFT JOIN products ON products.seller_id = seller_profiles.id AND ${publicProductVisibility()}
-     WHERE seller_profiles.id = ?
-       AND (seller_profiles.status = 'approved' OR (participation.participation_route = 'managed_maker' AND participation.application_stage = 'active')
-         OR (participation.participation_route = 'managed_maker' AND participation.application_stage = 'approved_for_activation' AND products.id IS NOT NULL))
-       AND EXISTS(SELECT 1 FROM users maker_owner WHERE maker_owner.id=seller_profiles.user_id AND maker_owner.status='active')
+     ${publicMakerSource()}
      GROUP BY seller_profiles.id LIMIT 1`,
   ).bind(sellerId).first<PublicMakerProfile>()) ?? null;
 }
@@ -120,6 +132,7 @@ export async function getPublicMakerProfile(database: D1Database, sellerId: stri
 export type MakerProductRow = WishlistProductRow & {
   categorySlug: string;
   categoryName: string;
+  categoryNameNe: string | null;
   madeToOrder: number;
   preparationDays: number;
 };
@@ -129,7 +142,7 @@ export async function listPublishedProductsByMaker(database: D1Database, sellerI
   const result = await database.prepare(
     `${catalogue.withClause} SELECT ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS nameEn, products.name_ne AS nameNe,
       ${catalogue.price()} AS pricePaisa, ${catalogue.stock()} AS inventoryQuantity,
-      categories.slug AS categorySlug, categories.name_en AS categoryName,
+      categories.slug AS categorySlug, categories.name_en AS categoryName, categories.name_ne AS categoryNameNe,
       products.made_to_order AS madeToOrder, products.preparation_days AS preparationDays,
       ${publicProfileFieldSql('publicName')} AS tradingName, products.published_at AS savedAt,
       (SELECT product_media.id FROM product_media WHERE product_media.product_id = products.id AND ${currentProductMediaSql('product_media')} ORDER BY ${currentProductMediaOrder('product_media')} LIMIT 1) AS primaryMediaId
@@ -430,7 +443,7 @@ export async function updateCustomerProfile(database: D1Database, options: { use
   const displayName = options.displayName.trim();
   const enteredPhone=options.phone.trim();
   const canonicalPhone=normalizeNepalMobile(enteredPhone);
-  if (displayName.length < 2 || displayName.length > 100) throw new CustomerDataConflictError('Name must be 2â€“100 characters.');
+  if (displayName.length < 2 || displayName.length > 100) throw new CustomerDataConflictError('Enter a name of 2 to 100 characters.');
   if (enteredPhone && !canonicalPhone) throw new CustomerDataConflictError('Enter a valid Nepal mobile number.');
   const replay = await customerProfileRequestStatus(database, { ...options,
     customAnswers: options.answers.answers.map((answer) => ({ fieldId: answer.fieldId, value: answer.value })) });
@@ -523,7 +536,7 @@ export async function publishedReviewPage(database: D1Database, productId: strin
       users.display_name AS customerName, product_reviews.created_at AS createdAt,
       COUNT(*) OVER () AS reviewCount, AVG(product_reviews.rating) OVER () AS reviewAverage
      FROM product_reviews INNER JOIN users ON users.id = product_reviews.customer_id
-     WHERE product_reviews.product_id = ? AND product_reviews.status = 'published'
+     WHERE product_reviews.product_id = ? AND product_reviews.status = 'published' AND ${verifiedReviewSql('product_reviews')}
      ORDER BY product_reviews.created_at DESC LIMIT ?`,
   ).bind(productId, limit).all<PublicReviewRow & { reviewCount: number; reviewAverage: number | string }>();
   const first = results[0];
@@ -542,8 +555,7 @@ export async function getReviewableOrderItem(database: D1Database, userId: strin
     `SELECT order_items.id AS orderItemId, orders.order_number AS orderNumber
      FROM order_items INNER JOIN orders ON orders.id = order_items.order_id
      LEFT JOIN product_reviews ON product_reviews.order_item_id = order_items.id
-     WHERE orders.customer_id = ? AND order_items.product_id = ? AND orders.status = 'delivered'
-       AND order_items.fulfillment_status = 'delivered' AND product_reviews.id IS NULL
+     WHERE orders.customer_id = ? AND order_items.product_id = ? AND ${deliveredReviewSql('orders','order_items')} AND product_reviews.id IS NULL
      ORDER BY orders.delivered_at DESC LIMIT 1`,
   ).bind(userId, productId).first<{ orderItemId: string; orderNumber: string }>()) ?? null;
 }
@@ -581,7 +593,7 @@ export async function listCustomerReviewAnswerHistory(database: D1Database, user
 
 export async function productReviewRequestStatus(database: D1Database, options: {
   userId: string; productId: string; orderItemId: string; requestId: string;
-  formVersion: number; customAnswers: unknown; requestDigest: string;
+  formVersion: number; customAnswers: unknown; requestDigest: string; reviewTags?: readonly ReviewTag[];
 }): Promise<{ status: 'new' | 'same' | 'conflict'; id?: string }> {
   let row: { id: string; customerId: string; productId: string; orderItemId: string; nextJson: string | null;
     answersJson: string | null; configJson: string | null; savedVersion: number | null; publishedAt: number | null } | null;
@@ -608,34 +620,58 @@ export async function productReviewRequestStatus(database: D1Database, options: 
     const draft = validateFormDraft('account.review', JSON.parse(row.configJson) as unknown);
     const config: PublishedFormConfig = { ...draft, version: row.savedVersion, publishedAt: row.publishedAt! };
     const requested = validateAnswersForDefinition(FORM_REGISTRY['account.review'], config, options.customAnswers);
-    const same = previous.requestDigest === options.requestDigest && snapshot.formId === 'account.review' &&
+    const same = JSON.stringify(submittedReviewTags(row.nextJson)) === JSON.stringify(parseReviewTags(options.reviewTags)) &&
+      previous.requestDigest === options.requestDigest && snapshot.formId === 'account.review' &&
       JSON.stringify(snapshot.answers) === JSON.stringify(requested.answers);
     return { status: same ? 'same' : 'conflict', ...(same ? { id: row.id } : {}) };
   } catch { return { status: 'conflict' }; }
 }
 
-export async function createProductReview(database: D1Database, options: { userId: string; productId: string; orderItemId: string; rating: number; title: string; body: string; requestId: string; now: number;photos?:readonly ReviewPhotoInput[]; form?: ReviewFormSubmission; requestDigest?: string }): Promise<string> {
+export async function createProductReview(database: D1Database, options: { userId: string; productId: string; orderItemId: string; rating: number; title: string; body: string; requestId: string; now: number;photos?:readonly ReviewPhotoInput[]; reviewTags?:readonly ReviewTag[]; tagConfirmation?: string; form?: ReviewFormSubmission; requestDigest?: string; rewardOffer?: string }): Promise<string> {
+  const reviewTags = parseReviewTags(options.reviewTags);
+  if (!reviewTags) throw new CustomerDataConflictError(invalidTags);
   const photos=options.photos??[];
   if(photos.length>3 || photos.some((p,i)=>p.sortOrder!==i || !['image/jpeg','image/png','image/webp'].includes(p.mimeType) || p.sizeBytes<1 || p.sizeBytes>5*1024*1024)) throw new CustomerDataConflictError('Add up to three JPG, PNG or WebP photos, each no larger than 5 MB.');
   if (!Number.isInteger(options.rating) || options.rating < 1 || options.rating > 5) throw new CustomerDataConflictError('Choose a rating from 1 to 5.');
   const title = options.title.trim();
   const body = options.body.trim();
-  if (title.length > 120 || body.length < 10 || body.length > 2000) throw new CustomerDataConflictError('Review text must be 10â€“2,000 characters and the title at most 120 characters.');
+  if (title.length > 120 || body.length > 2000) throw new CustomerDataConflictError('Use up to 2,000 characters for your review and 120 for the title.');
+  const requestDigest = options.requestDigest ?? await digestFormRequest([
+    options.productId, options.orderItemId, options.rating, title, body, photos, reviewTags, options.rewardOffer, ...(options.tagConfirmation ? [options.tagConfirmation] : []),
+  ]);
   if (options.form && options.requestDigest) {
     const replay = await productReviewRequestStatus(database, { ...options, formVersion: options.form.formVersion,
       customAnswers: options.form.answers.answers.map((answer) => ({ fieldId: answer.fieldId, value: answer.value })), requestDigest: options.requestDigest });
     if (replay.status === 'same') return replay.id!;
     if (replay.status === 'conflict') throw new CustomerDataConflictError('This request ID was already used for different review values.');
   } else {
-    const duplicate = await database.prepare(`SELECT subject_id AS id FROM audit_logs WHERE request_id = ? AND actor_id = ? AND action='review.submitted' AND subject_type='product_review' LIMIT 1`).bind(options.requestId, options.userId).first<{ id: string }>();
-    if (duplicate) return duplicate.id;
+    const duplicate = await database.prepare(`SELECT r.id, r.product_id AS productId, r.order_item_id AS itemId, r.rating, a.next_json AS snapshot
+      FROM audit_logs a JOIN product_reviews r ON r.id=a.subject_id AND r.customer_id=a.actor_id
+      WHERE a.request_id=? AND a.actor_id=? AND a.action='review.submitted' AND a.subject_type='product_review' LIMIT 1`)
+      .bind(options.requestId, options.userId).first<{ id: string; productId: string; itemId: string; rating: number; snapshot: string | null }>();
+    if (duplicate) {
+      const priorOffer = recordedOffer(duplicate.snapshot);
+      const priorDigest = duplicate.snapshot && JSON.parse(duplicate.snapshot)?.requestDigest;
+      if (duplicate.productId !== options.productId || duplicate.itemId !== options.orderItemId || (JSON.parse(duplicate.snapshot ?? '{}')?.rating ?? duplicate.rating) !== options.rating ||
+          (priorDigest && priorDigest !== requestDigest) || (priorOffer ? JSON.stringify(priorOffer) : undefined) !== options.rewardOffer ||
+          JSON.stringify(submittedReviewTags(duplicate.snapshot)) !== JSON.stringify(reviewTags))
+        throw new CustomerDataConflictError('This request ID was already used for different review values.');
+      return duplicate.id;
+    }
   }
-  const eligible = await database.prepare(
-    `SELECT order_items.id FROM order_items INNER JOIN orders ON orders.id = order_items.order_id
-     WHERE order_items.id = ? AND order_items.product_id = ? AND orders.customer_id = ?
-       AND orders.status = 'delivered' AND order_items.fulfillment_status = 'delivered' LIMIT 1`,
-  ).bind(options.orderItemId, options.productId, options.userId).first();
-  if (!eligible) throw new CustomerDataConflictError('Only a delivered verified purchase can be reviewed.');
+  const reward = options.rewardOffer ? await prepareReviewOffer(database, options.userId, options.orderItemId, options.now, options.rewardOffer) : null;
+  const tags = reviewTags.length ? await readControl(database, 'reviewTags') : null;
+  if (tags && !tags.enabled) throw new CustomerDataConflictError(tagsPaused);
+  const tagWords = selectedTagWords(reviewTags, tags?.setting.rule.tagChoices);
+  if (!tagWords || options.tagConfirmation !== tagConfirmation(reviewTags, tags?.setting.rule.tagChoices))
+    throw new CustomerDataConflictError('These phrases changed. Refresh to check them or clear the tags.');
+  const reviews = await readControl(database, 'reviews');
+  if (!reviews.enabled) throw new CustomerDataConflictError('New reviews are paused. Your order and help options are still available.');
+  const purchase = `EXISTS(SELECT 1 FROM order_items i JOIN orders o ON o.id=i.order_id
+    WHERE i.id=? AND i.product_id=? AND HEX(o.customer_id)=HEX(?) AND ${deliveredReviewSql('o','i')})`;
+  const purchaseValues = [options.orderItemId, options.productId, options.userId];
+  const eligible = () => database.prepare('SELECT 1 WHERE ' + purchase).bind(...purchaseValues).first();
+  if (!await eligible()) throw new CustomerDataConflictError('Only a delivered verified purchase can be reviewed.');
   const id = crypto.randomUUID();
   try {
     await database.batch([
@@ -644,12 +680,10 @@ export async function createProductReview(database: D1Database, options: { userI
         AND ${currentFormVersionCondition('account.review', options.form.versionId).sql}
         AND NOT EXISTS(SELECT 1 FROM audit_logs WHERE request_id=?)
         AND NOT EXISTS(SELECT 1 FROM form_answer_sets WHERE form_id='account.review' AND request_id=?)
-        AND EXISTS(SELECT 1 FROM order_items i JOIN orders o ON o.id=i.order_id
-          WHERE i.id=? AND i.product_id=? AND o.customer_id=? AND o.status='delivered' AND i.fulfillment_status='delivered')
         AND NOT EXISTS(SELECT 1 FROM product_reviews WHERE order_item_id=?)
         THEN 1 ELSE json_extract('invalid','$') END AS valid`)
         .bind(options.userId, ...currentFormVersionCondition('account.review', options.form.versionId).bindings, options.requestId, options.requestId,
-          options.orderItemId, options.productId, options.userId, options.orderItemId)] : []),
+          options.orderItemId)] : []),
       database.prepare(
         `INSERT INTO product_reviews (id, product_id, customer_id, order_item_id, rating, title, body, status, moderation_note, moderated_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)`,
@@ -662,7 +696,13 @@ export async function createProductReview(database: D1Database, options: { userI
         `INSERT INTO audit_logs (id, actor_id, action, subject_type, subject_id, reason, previous_json, next_json, request_id, ip_hash, created_at)
          VALUES (?, ?, 'review.submitted', 'product_review', ?, 'Verified customer submitted a product review', NULL, ?, ?, NULL, ?)`,
       ).bind(crypto.randomUUID(), options.userId, id, JSON.stringify({ status: 'pending', rating: options.rating,
-        ...(options.requestDigest ? { requestDigest: options.requestDigest } : {}) }), options.requestId, options.now),
+        ...(reviewTags.length ? { reviewTags, reviewTagWords: tagWords } : {}),
+        ...(reward ? { reviewReward: reward.offer } : {}),
+        requestDigest }), options.requestId, options.now),
+      ...offerGuard(database, purchase, purchaseValues),
+      ...(tags?.guards() ?? []),
+      ...(reward?.guards() ?? []),
+      ...reviews.guards(),
     ]);
   } catch (error) {
     if (options.form && options.requestDigest) {
@@ -673,6 +713,16 @@ export async function createProductReview(database: D1Database, options: { userI
       await assertCurrentCustomerScope(database,options.userId);
       const current = await database.prepare(`SELECT MAX(version) AS version FROM form_config_versions WHERE form_id='account.review' AND status='published'`).first<{ version: number | null }>();
       if (current?.version !== options.form.formVersion) throw new FormRuntimeError('stale_version', 'This form changed. Refresh it and review your answers.');
+    }
+    if (!(await readControl(database, 'reviews')).enabled)
+      throw new CustomerDataConflictError('New reviews are paused. Your order and help options are still available.');
+    if (!await eligible()) throw new CustomerDataConflictError('Only a delivered verified purchase can be reviewed.');
+    if (reward) throw new CustomerDataConflictError('The review or points offer changed. Refresh to check it before sending.');
+    if (tags) {
+      const latest = await readControl(database, 'reviewTags');
+      if (!latest.enabled) throw new CustomerDataConflictError(tagsPaused);
+      if (latest.raw !== tags.raw || latest.setting.planned?.at !== tags.setting.planned?.at)
+        throw new CustomerDataConflictError('These phrases changed. Refresh to check them or clear the tags.');
     }
     if(options.form&&!options.requestDigest)await assertCurrentCustomerScope(database,options.userId);
     const reviewed = await database.prepare(`SELECT id FROM product_reviews WHERE order_item_id=? LIMIT 1`)
@@ -685,6 +735,7 @@ export async function createProductReview(database: D1Database, options: { userI
 }
 
 export interface ReviewModerationRow extends PublicReviewRow {
+  verified: number;
   productName: string;
   productSlug: string;
   orderNumber: string;
@@ -694,10 +745,11 @@ export interface ReviewModerationRow extends PublicReviewRow {
 export async function listReviewsForModeration(
   database: D1Database,
   limit = 100,
-  view: 'all' | 'pending' | 'replies' | 'published' = 'all',
+  view: 'all' | 'pending' | 'replies' | 'published' | 'edits' = 'all',
   offset = 0,
 ): Promise<readonly ReviewModerationRow[]> {
   const filter = view === 'pending' ? "AND product_reviews.status='pending'"
+    : view === 'edits' ? `AND product_reviews.status='published' AND ${pendingEdit('product_reviews')}`
     : view === 'published' ? "AND product_reviews.status='published'"
     : view === 'replies' ? `AND EXISTS (
         SELECT 1 FROM review_replies reply WHERE reply.review_id = product_reviews.id
@@ -707,6 +759,7 @@ export async function listReviewsForModeration(
   const result = await database.prepare(
     `SELECT product_reviews.id, product_reviews.rating, product_reviews.title, product_reviews.body,
       product_reviews.status, product_reviews.created_at AS createdAt, users.display_name AS customerName,
+      CASE WHEN ${verifiedReviewSql('product_reviews')} THEN 1 ELSE 0 END AS verified,
       products.name_en AS productName, products.slug AS productSlug, orders.order_number AS orderNumber
      FROM product_reviews INNER JOIN users ON users.id = product_reviews.customer_id
      INNER JOIN products ON products.id = product_reviews.product_id
@@ -721,7 +774,7 @@ export async function listReviewsForModeration(
 export async function moderateProductReview(database: D1Database, options: { reviewId: string; actorId: string; action: 'publish' | 'reject' | 'hide'; note: string; requestId: string; now: number;
   form?: { requestId: string; versionId: string; answers: FormAnswerSnapshot } }): Promise<void> {
   const note = options.note.trim();
-  if (note.length < 8 || note.length > 1000) throw new CustomerDataConflictError('Add a moderation note of 8â€“1,000 characters.');
+  if (note.length < 8 || note.length > 1000) throw new CustomerDataConflictError('Add a moderation note of 8–1,000 characters.');
   if (options.form && options.form.requestId !== options.requestId) throw new CustomerDataConflictError('Form request reference does not match the moderation request.');
   const digest = options.form ? await digestFormRequest({ reviewId: options.reviewId, actorId: options.actorId,
     action: options.action, note, versionId: options.form.versionId, answers: options.form.answers }) : null;

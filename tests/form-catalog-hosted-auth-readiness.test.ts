@@ -213,6 +213,8 @@ void test('prepared tables support unchanged real password/session validation an
   await withBackup(async (path) => {
     try {
       await prepareHostedAuthSchema(sqlite, path);
+      // Sign-in checks the store for existing two-step settings before accepting a session.
+      sqlite.exec(readFileSync(new URL('../drizzle/0041_marketplace_settings.sql', import.meta.url), 'utf8'));
       sqlite.exec(`CREATE TABLE user_roles(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, role TEXT NOT NULL);
         CREATE TABLE audit_logs(id TEXT PRIMARY KEY, actor_id TEXT, action TEXT, subject_type TEXT, subject_id TEXT, created_at INTEGER);
         INSERT INTO user_roles VALUES('fictional','customer');`);

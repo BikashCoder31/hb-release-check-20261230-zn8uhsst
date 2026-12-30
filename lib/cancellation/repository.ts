@@ -1,3 +1,4 @@
+import { noCombinedApproval } from '../orders/combined-shipping-lock';
 import { companyDetails } from '../content/company-details';
 import { unshippedCompanyReplacement } from '../orders/company-parcel';
 import { companyOwnedItemSql } from '../payments/company-owned';
@@ -411,6 +412,8 @@ export async function cancelSelectedParcels(
     now: number;
     reviewId?: string;
     originalProof?: AtomicActionProof;
+    /** Internal only. A replacement must commit the complete native cancellation in its checkout batch. */
+    replacement?: {orderId:string;retainedPaisa?:number;commit:(statements:D1PreparedStatement[])=>Promise<void>};
     staffAuthSubject?:string;
     codNotConfirmed?: boolean;
     cause?: string;
@@ -593,6 +596,13 @@ export async function cancelSelectedParcels(
     : [];
   if (causeAvailable && !cause)
     throw new CancellationConflictError('Choose a cancellation cause.');
+  if (o.replacement && (a.actorId || !a.customerId || o.reviewId || p.reviewRequired || p.executionBlocked ||
+    p.order.id!==o.replacement.orderId || p.order.customerId!==a.customerId || p.order.paymentMode!=='cod' ||
+    p.order.paymentStatus!=='pending' || p.order.status!=='confirmed' ||
+    p.next.total!==(o.replacement.retainedPaisa??0) || (!!p.next.parcels.length !== (p.next.total>0)) ||
+    (p.next.parcels.length && (p.selected.length!==1 || p.order.version!==0 || p.order.wallet || p.order.discount ||
+      p.items.some(i=>i.status!=='confirmed') || p.parcels.some(s=>s.collected!==0 || s.status!=='pickup_requested')))))
+    throw new CancellationConflictError('This order needs a separate cancellation review.');
   if (p.reviewRequired && !o.reviewId) {
     const id = o.requestId;
     const taskId = crypto.randomUUID();
@@ -667,6 +677,8 @@ export async function cancelSelectedParcels(
     await routeNewReviewTask(db,{taskId},o.now);
     return { status: 'review_requested', id };
   }
+  if (p.parcels.length && !await db.prepare('SELECT 1 WHERE ' + noCombinedApproval).bind(p.order.id).first())
+    throw new CancellationConflictError('Check the courier and cancel the approved plan in Combined shipping before cancelling either parcel.');
   if(p.ncmBlocked)throw new CancellationConflictError('Check the NCM booking in Dispatch before cancelling or changing the cash amount.');
   if(p.executionBlocked)throw new CancellationConflictError('Keep this case open for the actual custody, refund or collected-charge reconciliation. No cancellation or stock return has been executed.');
   const authority = a.actorId
@@ -679,6 +691,7 @@ export async function cancelSelectedParcels(
     : null;
   const statements: D1PreparedStatement[] = [
     ...(a.actorId?await independentCancellationReviewer(db,a.actorId,p.order.id):[]),
+    ...(p.parcels.length ? guard(db, noCombinedApproval, [p.order.id]) : []),
     ...(o.codNotConfirmed ? [
       db.prepare("UPDATE first_cod_reviews SET status=status WHERE order_id=? AND status='pending' AND hold_source='customer_flag'").bind(p.order.id),
       ...guard(db, `EXISTS(SELECT 1 FROM first_cod_reviews r JOIN orders cod_order ON cod_order.id=r.order_id
@@ -834,6 +847,9 @@ export async function cancelSelectedParcels(
         .bind(o.requestId, i.id),
     );
   }
+  statements.push(db.prepare(`UPDATE order_fulfillment_holds SET ended_at=${checkoutCommitClock(db)},ended_by=?,
+    release_reason='Parcel cancelled.',revision=revision+1 WHERE source_type IN ('packing_change','order_adjustment','custom_production') AND ended_at IS NULL
+      AND order_item_id IN (SELECT id FROM order_items WHERE order_id=? AND fulfillment_status='cancelled')`).bind(actorId,p.order.id));
   if (p.walletRestored) {
     if (!p.order.customerId)
       throw new CancellationConflictError(
@@ -1094,6 +1110,10 @@ export async function cancelSelectedParcels(
       AND NOT EXISTS(SELECT 1 FROM refund_obligations refund WHERE refund.order_id=o.id))`,
     [o.requestId,p.order.id,p.order.customerId,p.order.total]));
   if (authority) statements.push(...authority.statements);
+  if (o.replacement) {
+    await o.replacement.commit([...statements,...(o.originalProof?.statements??[])]);
+    return {status:'cancelled',id:o.requestId};
+  }
   try {
     await db.batch([...statements,...(o.originalProof?.statements??[])]);
   } catch {

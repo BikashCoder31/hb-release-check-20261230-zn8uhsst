@@ -1,3 +1,5 @@
+import { currentBrandNames } from './brand-directory';
+import { visibleBrand, type BrandGroup } from './brand-names';
 import {withPublicPromises} from './product-promises';
 import {productDetailKeys,type ProductDetailAnswers} from './category-fields';
 import {publicProductEligibility,publicProductVisibility} from './eligibility';
@@ -51,7 +53,8 @@ export async function productForBuyer<T extends {id:string} & PublicOfferProduct
  if(!set?.companySellerName || !set.orderable || set.publicVersionId!==product.offerSet.publicVersionId ||
    set.versionId!==product.offerSet.versionId)return product;
  return {...product,offerSet:set,companyOwned:true,legalSellerName:set.companySellerName,
-   purchasable:true,inventoryQuantity:1,pricePaisa:set.display.pricePaisa};
+   ...(product.shopPaused ? { canSaveToCart:true } : {}),
+   purchasable:!product.shopPaused,inventoryQuantity:1,pricePaisa:set.display.pricePaisa};
 }
 
 type OfferHead = {
@@ -164,7 +167,7 @@ async function readPublicOfferSet(
       .first())
   )
     return null;
-  return publicSet(productId, head, choices, company);
+  return publicSet(productId, head, choices, head.publicJson?.includes('"brand"') ? await currentBrandNames(db) : [], company);
 }
 
 function currentHeadCheck(productId: string, head: OfferHead) {
@@ -206,21 +209,26 @@ function publicChoices(head:OfferHead,current:OfferRow[],media:OfferMedia[],proo
  return {matrix,offers};
 }
 
-function publicSet(productId:string,head:OfferHead,{matrix,offers}:ReturnType<typeof publicChoices>,company?:CompanyOffer):PublicOfferSet {
+function publicSet(productId:string,head:OfferHead,{matrix,offers}:ReturnType<typeof publicChoices>,names:BrandGroup[]|null,company?:CompanyOffer):PublicOfferSet {
  const axes=matrix.axes.map(axis=>({...axis,values:axis.values.filter(value=>offers.some(offer=>offer.selection.some(selected=>selected.axisId===axis.id&&selected.valueId===value.id)))}));
  const rawDetails=head.publicJson?JSON.parse(head.publicJson).details??{}:{},omittedFields=new Set(['condition','inventoryQuantity','price','compareAtPrice','coverImage','occasionIds','sellerSku','originEvidenceReference','licenceReference']);
  const details=Object.fromEntries([...productDetailKeys].filter(key=>!omittedFields.has(key)).flatMap(key=>typeof rawDetails[key]==='string'||Array.isArray(rawDetails[key])&&rawDetails[key].every((value:unknown)=>typeof value==='string')?[[key,rawDetails[key]]]:[])) as ProductDetailAnswers;
+ if(details.brand){
+  const name=visibleBrand(details.brand,names);
+  if(name)details.brand=name;else delete details.brand;
+ }
  return {productId,publicVersionId:head.publicVersionId,versionId:head.versionId,details:withPublicPromises(details),axes,offers,orderable:offers.some(offer=>offer.orderable),display:summarizePublicOffers(offers),
   ...(company ? {companySellerName:company.legalSellerName} : {})};
 }
 
-export interface PublicOfferProductFields {offerSet?:PublicOfferSet|null;priceFrom?:boolean;maximumPricePaisa?:number|null;}
-export interface PublicOfferQueryFields {offerMapped?:number;sourcePublicVersionId?:string|null;sourceOrderingAllowed?:number;}
+export interface PublicOfferProductFields {offerSet?:PublicOfferSet|null;priceFrom?:boolean;maximumPricePaisa?:number|null;shopPaused?:boolean;canSaveToCart?:boolean;}
+export interface PublicOfferQueryFields {offerMapped?:number;sourcePublicVersionId?:string|null;sourceOrderingAllowed?:number;sourceOnHoliday?:number;}
 type CatalogueQuery = Awaited<ReturnType<typeof publicCatalogueQuery>>;
 type OfferQuery = Pick<CatalogueQuery,'now'|'pricingMode'|'packedWeightAvailable'>;
 export function publicOfferQueryColumns(query:CatalogueQuery,product='products'){
  if(!/^[a-z_]+$/.test(product))throw new Error('Invalid public source alias.');
  return `CASE WHEN ${query.mapped(product)} THEN 1 ELSE 0 END AS offerMapped,
+ CASE WHEN ${query.onHoliday(product)} THEN 1 ELSE 0 END AS sourceOnHoliday,
  (SELECT current_version_id FROM product_publication_heads WHERE product_id=${product}.id) AS sourcePublicVersionId,
  CASE WHEN ${query.orderingAllowed(product)} THEN 1 ELSE 0 END AS sourceOrderingAllowed`;
 }
@@ -331,10 +339,11 @@ async function readOfferBatch(
     .bind(...checks.flatMap((check) => check.values))
     .all<{ id: string }>();
   const confirmed = new Set(stillCurrent.results.map((row) => row.id));
+  const names=heads.some(head=>head.publicJson?.includes('"brand"'))?await currentBrandNames(db):[];
   return rows.map((row, index) => {
     const offers = projected[index];
     const head = byId.get(row.id);
-    return offers && head && confirmed.has(row.id) ? publicSet(row.id, head, offers) : null;
+    return offers && head && confirmed.has(row.id) ? publicSet(row.id, head, offers, names) : null;
   });
 }
 
@@ -389,12 +398,13 @@ export async function attachPublicOfferRows<
   }
   let next = 0;
   const projected = rows.map((row) => {
-    const { offerMapped, sourcePublicVersionId: _version, sourceOrderingAllowed: _permission, ...publicRow } = row;
+    const { offerMapped, sourcePublicVersionId: _version, sourceOrderingAllowed, sourceOnHoliday, ...publicRow } = row;
     const offerSet = offerMapped ? sets[next++] : null;
     if (offerMapped && !offerSet) return null;
     return {
       ...publicRow,
-      purchasable: offerSet ? offerSet.orderable : Number(row.purchasable) === 1,
+      ...(sourceOnHoliday ? { shopPaused: true, canSaveToCart: offerSet?.orderable ?? Boolean(sourceOrderingAllowed) } : {}),
+      purchasable: !sourceOnHoliday && (offerSet ? offerSet.orderable : Number(row.purchasable) === 1),
       ...(offerSet
         ? {
             offerSet,

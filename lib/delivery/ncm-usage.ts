@@ -19,9 +19,9 @@ export function ncmUsageStatements(db: D1Database, bucket: NcmUsageBucket, count
   ];
 }
 
-export async function reserveNcmUsage(db: D1Database, bucket: NcmUsageBucket, count: number, now: number) {
+export async function reserveNcmUsage(db: D1Database, bucket: NcmUsageBucket, count: number, now: number, guards: D1PreparedStatement[] = []) {
   try {
-    await db.batch(ncmUsageStatements(db, bucket, count, now));
+    await db.batch([...ncmUsageStatements(db, bucket, count, now), ...guards]);
     return true;
   } catch { return false; }
 }

@@ -1,3 +1,4 @@
+import {reviewLedgerPresent} from '../../incentives/review-reward-funding';
 import {programmeNoticeStatements} from '../../operations/programme-notice-sources';
 import {
   IncentiveError,
@@ -829,6 +830,14 @@ export async function readLoyaltyNoticeState(db:D1Database,now:number){
  return {version:state.stored.version,storedRevision:state.stored.current_revision,revision:state.row.current_revision,enabled:state.row.enabled===1,paused:state.row.paused===1,endsAt:state.row.ends_at,scheduledRevision:state.stored.scheduled_revision,scheduledFor:state.stored.scheduled_for,blocked:state.row.schedule_blocked_reason??null,promotion:state.promotion,activation:activated?.revision===state.row.current_revision?activated:null,issuedPoints:state.stored.issued_points};
 }
 
+// Review offers use the same published schedule as daily claims. Reads never
+// publish a rule. Only a successful award may apply an already due schedule.
+export async function reviewLoyaltyBudget(db:D1Database,now:number){
+  const state=await effectiveRow(db,now);
+  return {row:state.row,stored:state.stored,promotion:state.promotion,
+    publishDue:()=>promotionStatements(db,state,now)};
+}
+
 export async function getRewards(
   db: D1Database,
   userId: string,
@@ -849,7 +858,7 @@ export async function getRewards(
       if (
         !page ||
         page.owner !== userId ||
-        !['daily_claim', 'redemption'].includes(page.kind)
+        !['daily_claim', 'redemption', 'review_reward'].includes(page.kind)
       )
         throw new Error();
       loyaltyInteger(page.time, 0, 253402300799999);
@@ -858,14 +867,19 @@ export async function getRewards(
       throw new IncentiveError('invalid');
     }
   }
+  const reviews=await reviewLedgerPresent(db);
   const rows = (
     await db
       .prepare(
-        `SELECT * FROM (SELECT id,created_at,response_json,'daily_claim' kind FROM loyalty_daily_claims WHERE user_id=? UNION ALL SELECT id,created_at,response_json,'redemption' kind FROM loyalty_redemptions WHERE user_id=?) h WHERE (? IS NULL OR created_at<? OR (created_at=? AND id<?) OR (created_at=? AND id=? AND kind<?)) ORDER BY created_at DESC,id DESC,kind DESC LIMIT ?`,
+        `SELECT * FROM (SELECT id,created_at,response_json,'daily_claim' kind FROM loyalty_daily_claims WHERE user_id=?
+          UNION ALL SELECT id,created_at,response_json,'redemption' kind FROM loyalty_redemptions WHERE user_id=?
+          ${reviews?`UNION ALL SELECT id,created_at,json_object('awardId',id,'awardedPoints',awarded_points,'balancePoints',balance_points),
+            'review_reward' kind FROM review_points_awards WHERE user_id=?`:''}) h WHERE (? IS NULL OR created_at<? OR (created_at=? AND id<?) OR (created_at=? AND id=? AND kind<?)) ORDER BY created_at DESC,id DESC,kind DESC LIMIT ?`,
       )
       .bind(
         userId,
         userId,
+        ...(reviews?[userId]:[]),
         page?.id ?? null,
         page?.time ?? 0,
         page?.time ?? 0,
@@ -879,7 +893,7 @@ export async function getRewards(
         id: string;
         created_at: number;
         response_json: string;
-        kind: 'daily_claim' | 'redemption';
+        kind: 'daily_claim' | 'redemption' | 'review_reward';
       }>()
   ).results;
   const selected = rows.slice(0, limit),

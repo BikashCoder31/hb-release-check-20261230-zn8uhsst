@@ -43,12 +43,19 @@ function choiceIcon(choice: Choice) {
   return <span className="inline-flex size-9 items-center justify-center rounded-md bg-secondary text-primary"><Icon className="size-4" aria-hidden="true" /></span>;
 }
 
-export function SearchSuggestionField({ id, label, placeholder, helpId, initialQuery = '', className }: {
+function searchParams(value: string, filters: string) {
+  const params = new URLSearchParams(filters);
+  params.set('q', value);
+  return params.toString();
+}
+
+export function SearchSuggestionField({ id, label, placeholder, helpId, initialQuery = '', filters = '', className }: {
   id: string;
   label: string;
   placeholder?: string;
   helpId?: string;
   initialQuery?: string;
+  filters?: string;
   className?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -62,7 +69,7 @@ export function SearchSuggestionField({ id, label, placeholder, helpId, initialQ
   const options: Choice[] = [
     ...suggestions.map((item): Choice => ({ ...item, group: item.kind === 'product' ? 'Products' : 'Categories & makers' })),
     ...recent.filter(item => item.toLowerCase() !== needle.toLowerCase()).map((item): Choice => ({
-      kind: 'recent', label: item, href: `/shop?${new URLSearchParams({ q: item })}`, group: 'Your recent searches',
+      kind: 'recent', label: item, href: `/shop?${searchParams(item, filters)}`, group: 'Your recent searches',
     })),
   ];
   const open = engaged && options.length > 0;
@@ -82,7 +89,7 @@ export function SearchSuggestionField({ id, label, placeholder, helpId, initialQ
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch(`/api/search/suggestions?${new URLSearchParams({ q: needle })}`, { signal: controller.signal });
+        const response = await fetch(`/api/search/suggestions?${searchParams(needle, filters)}`, { signal: controller.signal });
         if (!response.ok) return;
         const body = await response.json() as { suggestions: SearchSuggestion[] };
         if (!controller.signal.aborted) setResult({ query: needle, rows: body.suggestions });
@@ -91,7 +98,7 @@ export function SearchSuggestionField({ id, label, placeholder, helpId, initialQ
       }
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [engaged, needle]);
+  }, [engaged, needle, filters]);
 
   useEffect(() => {
     if (open && active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });

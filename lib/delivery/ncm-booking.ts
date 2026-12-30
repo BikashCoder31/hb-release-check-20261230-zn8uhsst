@@ -8,11 +8,13 @@ import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import { operateParcel, prepareSellerParcels, type ParcelOperation } from '../operations/parcels';
 import { automaticPickupActor, NcmApiError, ncmOrderId, ncmRupeesToPaisa, type NcmOrderInput } from '../shipping/nepal-can-move';
 import { activeNcmConnection, ncmSchemaAvailable, ncmTransactionGuard, suggestNcmBranch } from './ncm-settings';
-import { ncmWeightTariff, ncmParcelPrice } from './ncm-weight-price';
+import { readNcmWeights } from './ncm-weight-control';
+import { ncmParcelPrice } from './ncm-weight-price';
 import { ncmDailyLimit, ncmUsageStatements, ncmUsedToday, reserveNcmUsage } from './ncm-usage';
 import { collectsAtDoor, pickupContact, pickupFingerprint, pickupStatus, plannedPickupMatches,
   sendSellerPickup, type PickupLocation, type PickupPolicyClaim, type PickupStatus } from './ncm-pickup';
 import { hasPickupSwitch, pickupAuthorizationGuards } from './pickup-policy';
+import { bulkBookingAccess } from './bulk-booking';
 
 const ncmBookingTimeoutMs = 30_000;
 type BookingState = 'booking' | 'needs_review' | 'rejected' | 'booked';
@@ -26,6 +28,7 @@ type BookingRequest = {
   destinationBranch: string;
   reviewKey: string;
   automatic?: boolean;
+  batch?: unknown;
   pickupPolicyRevision?: string;
   requestId: string;
   form: NonNullable<ParcelOperation['form']>;
@@ -181,14 +184,16 @@ async function reviewParcel(db: D1Database, context: Context, selection: Courier
 
 async function checkBookingRate(db:D1Database, runtime:unknown, context:Context, parcel:Awaited<ReturnType<typeof reviewParcel>>) {
   const {pickupBranch,destinationBranch,deliveryType,weightGrams}=parcel.draft;
-  if (!destinationBranch) return {chargePaisa:null, reviewKey:null};
-  let tariff: ReturnType<typeof ncmWeightTariff>;
+  if (!destinationBranch) return {chargePaisa:null, reviewKey:null, guards: () => []};
+  let pricing;
   try {
-    tariff = deliveryType === 'Door2Door' ? ncmWeightTariff(runtime) : null;
+    pricing = await readNcmWeights(db, runtime);
   } catch {
     throw new NcmBookingError('The delivery price settings need a check. Ask a Hastabazaar admin to fix them before booking.');
   }
-  if (!await reserveNcmUsage(db, 'view', 1, Date.now()) || !await settingsStillActive(db, context))
+  if (pricing.paused) throw new NcmBookingError('NCM quotes and bookings are paused. Ask a Super Admin to check weight charges.');
+  const tariff = deliveryType === 'Door2Door' ? pricing.tariff : null;
+  if (!await reserveNcmUsage(db, 'view', 1, Date.now(), pricing.guards()) || !await settingsStillActive(db, context))
     throw new NcmBookingError('NCM rate checks are unavailable. Check the delivery fee before booking.');
   let base: number;
   try {
@@ -209,7 +214,7 @@ async function checkBookingRate(db:D1Database, runtime:unknown, context:Context,
   // The staff quote is a courier cost. Never add a change to the customer's bill.
   const price = tariff ? {base, charge, weightGrams, tariff} : charge;
   const reviewKey = await sha256([parcel.payload, parcel.draft.items, parcel.pickupId, parcel.pickupUpdatedAt, parcel.fingerprint, price]);
-  return {chargePaisa:charge, reviewKey};
+  return {chargePaisa:charge, reviewKey, guards: pricing.guards};
 }
 
 export async function getNcmBookingDraft(db: D1Database, runtime: unknown, selection: CourierParcelSelection, partnerId: string, branch?: string) {
@@ -217,7 +222,8 @@ export async function getNcmBookingDraft(db: D1Database, runtime: unknown, selec
   const prior = await ncmBookingForParcel(db, selection.orderId, selection.sellerId);
   if (prior && prior.state !== 'rejected') throw existingBookingError(prior, Date.now());
   const draft = await reviewParcel(db, context, selection, branch, prior?.vendorReference);
-  return {...draft.draft, ...await checkBookingRate(db,runtime,context,draft)};
+  const {chargePaisa, reviewKey} = await checkBookingRate(db,runtime,context,draft);
+  return {...draft.draft, chargePaisa, reviewKey};
 }
 
 function existingBookingError(booking: NcmBookingRow, now: number) {
@@ -229,7 +235,7 @@ function existingBookingError(booking: NcmBookingRow, now: number) {
     booking.responseJson ? jsonRecord(booking.responseJson) as NcmApiError['fields'] : undefined);
 }
 
-async function resolvePrepared(db: D1Database, selection: CourierParcelSelection, actorId: string, requestId: string, now: number) {
+async function resolvePrepared(db: D1Database, selection: CourierParcelSelection, actorId: string, requestId: string, now: number, bookingGuards?: () => D1PreparedStatement[]) {
   const [current] = await readDispatchParcels(db, selection);
   const initialized = selection.version === null && (current?.version === null || current?.version === 0) &&
     (selection.jobId === null || selection.jobId === current?.jobId);
@@ -238,7 +244,7 @@ async function resolvePrepared(db: D1Database, selection: CourierParcelSelection
     throw new NcmBookingError('The parcel changed. Refresh Dispatch and check it again.');
   if (current.jobId && current.version !== null) return {jobId:current.jobId, version:Number(current.version)};
   // The parcel may have a job without an initialized cash record on a legacy order.
-  await prepareSellerParcels(db, {orderId: selection.orderId, actorId, requestId:requestId + ':prepare', now});
+  await prepareSellerParcels(db, {orderId: selection.orderId, actorId, requestId:requestId + ':prepare', now}, bookingGuards);
   const [prepared] = await readDispatchParcels(db, selection);
   if (!prepared?.jobId || prepared.version !== 0 || prepared.lane !== 'ready')
     throw new NcmBookingError('The parcel changed. Refresh Dispatch and check it again.');
@@ -291,10 +297,42 @@ export async function bookWithNcm(db: D1Database, runtime: unknown, actorId: str
   const authority = await staffMutationGuard(db, actorId, 'order.manage', NcmBookingError);
   const { selection, requestId } = input;
   const prior = await ncmBookingForParcel(db, selection.orderId, selection.sellerId);
-  if (prior?.state === 'booked' && prior.requestId === requestId && prior.actorId === actorId && prior.ncmOrderId)
+  // Keep the exact reviewed request without copying private answers into history.
+  // Only a matching receipt may return the tracking number after a pause.
+  const batchIds = input.batch === undefined ? null : Array.isArray(input.batch)
+    ? input.batch.map(row => [row?.orderId, row?.sellerId]) : false;
+  const requestProof = JSON.stringify({ requestDigest: await sha256([
+    selection.orderId, selection.sellerId, selection.jobId, selection.version, input.partnerId,
+    input.destinationBranch, input.reviewKey, input.automatic === true, revision, batchIds,
+    input.form.formId, input.form.requestId, input.form.versionId, input.form.answers,
+  ]) });
+  if (prior?.state === 'booked' && prior.requestId === requestId && prior.actorId === actorId && prior.ncmOrderId) {
+    // Older request events have no digest. Keep their status-only lookup for
+    // the original staff member and parcel. Neither path edits or rebooks it.
+    if (prior.partnerId !== input.partnerId || (selection.jobId !== null && prior.jobId !== selection.jobId))
+      throw existingBookingError(prior, now);
+    try {
+      await db.batch([
+        ...authority.statements,
+        ...ncmTransactionGuard(db, `EXISTS(SELECT 1 FROM ncm_bookings b JOIN shipping_jobs j ON j.id=b.job_id
+          JOIN audit_logs a ON a.subject_id=b.job_id AND a.subject_type='shipping_job' AND a.action='ncm.booking_requested'
+            AND a.actor_id=b.actor_id AND a.request_id=?
+          WHERE b.job_id=? AND b.actor_id=? AND b.request_id=? AND b.state='booked' AND b.ncm_order_id=?
+            AND HEX(j.order_id)=HEX(?) AND HEX(j.seller_id)=HEX(?) AND j.direction='outbound'
+            AND (a.next_json IS NULL OR HEX(a.next_json)=HEX(?)))`,
+          requestId + ':requested', prior.jobId, actorId, requestId, prior.ncmOrderId,
+          selection.orderId, selection.sellerId, requestProof),
+      ]);
+    } catch {
+      throw new NcmBookingError('Check your access and the original booking in Dispatch.');
+    }
     return prior.ncmOrderId;
+  }
   if (prior && (input.automatic || prior.requestId === requestId || prior.state !== 'rejected'))
     throw existingBookingError(prior, now);
+  if (input.automatic && input.batch !== undefined)
+    throw new NcmBookingError('Review these parcels in Dispatch.');
+  const batch = await bulkBookingAccess(db, actorId, selection, input.batch, now);
   const reviewed = await reviewParcel(db, context, selection, input.destinationBranch, prior?.vendorReference);
   if (!reviewed.payload || !/^[a-f0-9]{64}$/.test(input.reviewKey))
     throw new NcmBookingError('The parcel or booking details changed. Check the details again.');
@@ -311,7 +349,9 @@ export async function bookWithNcm(db: D1Database, runtime: unknown, actorId: str
     throw new NcmBookingError('Check the shop address and pickup branch in Delivery partners before booking.');
   const partnerId = context.partner.id;
   // Bind both provider requests to the same staff decision and the exact checkout snapshot.
-  const pickupPolicy: PickupPolicyClaim | undefined = revision === undefined ? undefined : {
+  const pickupPolicy: PickupPolicyClaim | undefined = batch ? {
+    revision: batch.revision, guards: async () => batch.guards(),
+  } : revision === undefined ? undefined : {
     revision,
     guards: async () => [
       ...await pickupAuthorizationGuards(db, runtime, actorId, partnerId, revision),
@@ -322,8 +362,8 @@ export async function bookWithNcm(db: D1Database, runtime: unknown, actorId: str
     ],
   };
   const policyGuards = pickupPolicy ? await pickupPolicy.guards() : [];
-  const pickup = reviewed.fingerprint ? JSON.stringify({pickup:'pending',fingerprint:reviewed.fingerprint,at:now,pickupPolicyRevision:revision}) : null;
-  const { jobId, version } = await resolvePrepared(db, selection, actorId, requestId, now);
+  const pickup = reviewed.fingerprint ? JSON.stringify({pickup:'pending',fingerprint:reviewed.fingerprint,at:now,pickupPolicyRevision:pickupPolicy?.revision}) : null;
+  const { jobId, version } = await resolvePrepared(db, selection, actorId, requestId, now, batch?.guards);
   const vendorReference = reviewed.draft.vendorReference;
   try {
     await db.batch([
@@ -332,6 +372,7 @@ export async function bookWithNcm(db: D1Database, runtime: unknown, actorId: str
       db.prepare('UPDATE shipping_parcels SET version=version WHERE shipping_job_id=?').bind(jobId),
       db.prepare('UPDATE delivery_partners SET revision=revision WHERE id=?').bind(partnerId),
       ...policyGuards,
+      ...quote.guards(),
       ...ncmTransactionGuard(db, `EXISTS(SELECT 1 FROM shipping_jobs j JOIN shipping_parcels p ON p.shipping_job_id=j.id
         JOIN seller_parcel_weights w ON w.order_id=j.order_id AND w.seller_id=j.seller_id
         JOIN orders o ON o.id=j.order_id WHERE j.id=? AND j.order_id=? AND j.seller_id=? AND p.version=?
@@ -372,10 +413,10 @@ export async function bookWithNcm(db: D1Database, runtime: unknown, actorId: str
           WHERE job_id=? AND state='rejected' AND request_id=?`).bind(requestId, actorId, partnerId, now, now, pickup, jobId, prior.requestId),
       ] : [db.prepare(`INSERT INTO ncm_bookings(job_id,partner_id,actor_id,vendor_reference,state,request_id,started_at,updated_at,response_json)
         VALUES(?,?,?,?,'booking',?,?,?,?)`).bind(jobId, partnerId, actorId, vendorReference, requestId, now, now, pickup)]),
-      db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,request_id,created_at)
-        VALUES(?,?,'ncm.booking_requested','shipping_job',?,?,?,?)`)
+      db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,next_json,request_id,created_at)
+        VALUES(?,?,'ncm.booking_requested','shipping_job',?,?,?,?,?)`)
         .bind(crypto.randomUUID(), actorId, jobId, input.automatic ? 'Started automatic Nepal Can Move booking after packing.' :
-          'Started the reviewed Nepal Can Move booking.', requestId + ':requested', now),
+          'Started the reviewed Nepal Can Move booking.', requestProof, requestId + ':requested', now),
     ]);
   } catch {
     const current = await ncmBookingForParcel(db, selection.orderId, selection.sellerId);
@@ -386,8 +427,9 @@ export async function bookWithNcm(db: D1Database, runtime: unknown, actorId: str
   }
   try {
     if (!await settingsStillActive(db, context)) throw new NcmBookingError(connectionClosed);
-    if (pickupPolicy) await db.batch([
-      ...await pickupPolicy.guards(),
+    await db.batch([
+      ...quote.guards(),
+      ...(pickupPolicy ? await pickupPolicy.guards() : []),
       ...ncmTransactionGuard(db, `EXISTS(SELECT 1 FROM ncm_bookings WHERE job_id=? AND request_id=?
         AND actor_id=? AND state='booking' AND ncm_order_id IS NULL AND response_json=?)`,
         jobId, requestId, actorId, pickup),

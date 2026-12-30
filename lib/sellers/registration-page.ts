@@ -34,7 +34,7 @@ export async function readRegistrationPageEvidence(
     : null;
   const owner = viewer.sellerId ? await readRegistrationOwnerState(db, viewer.sellerId, viewer.userId) : null;
   const profile = record && record.sellerId === viewer.sellerId ? owner : null;
-  const retained = !!record && !!profile?.approved && record.answers.hasBusinessTaxRegistration?.[0] !== 'yes'
+  const retained = profile?.retainedConversion || !!record && !!profile?.approved && record.answers.hasBusinessTaxRegistration?.[0] !== 'yes'
     && await isRetainedManagedIntake(db, record.sellerId, viewer.userId, record.version, now);
   const progress = record && profile && !retained ? await readRegistrationProgress(db, record, viewer.email, now) : null;
   const lockedKinds = progress?.lockedKinds ?? [];

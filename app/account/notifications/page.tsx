@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { env } from 'cloudflare:workers';
 import { CustomerSettings } from '@/components/account/account-sections';
 import { NotificationList } from '@/components/account/notification-list';
@@ -16,6 +17,7 @@ export default async function CustomerNotificationsPage() {
   );
   return (
     <CustomerSettings active="notifications">
+      <Link href="/account/following" className="mb-3 inline-flex min-h-11 items-center font-semibold underline">Saved shops and new items</Link>
       <NotificationList
         accountId={customer.userId}
         workspace="customer"

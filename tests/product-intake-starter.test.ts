@@ -45,12 +45,13 @@ void test('the starter uses the approved package size and current catalog cover,
     });
 
     assert.deepEqual(await listSellerIntakeStarter(f.db, f.ctx.actorId, 'registered'), {
+      templates:true,
       recentProducts: [{ id: review.productId, name: 'Fictional new cup', categoryName: 'Fictional Cups', pricePaisa: 80000, coverMediaId: 'photo' }],
       unfinishedDrafts: [
-        { id: named.id, title: 'Unfinished sculpture', updatedAt: f.now + 9 },
-        { id: copy.id, title: 'Untitled draft', updatedAt: f.now + 8 },
+        { id: named.id, revision:named.revision, title: 'Unfinished sculpture', updatedAt: f.now + 9 },
+        { id: copy.id, revision:copy.revision, title: 'Untitled draft', updatedAt: f.now + 8 },
       ],
     });
-    assert.deepEqual(await listSellerIntakeStarter(f.db, 'maker-user', 'registered'), { recentProducts: [], unfinishedDrafts: [] });
+    assert.deepEqual(await listSellerIntakeStarter(f.db, 'maker-user', 'registered'), { templates:true, recentProducts: [], unfinishedDrafts: [] });
   } finally { f.dispose(); }
 });

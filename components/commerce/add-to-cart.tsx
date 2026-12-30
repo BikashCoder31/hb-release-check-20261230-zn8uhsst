@@ -25,7 +25,8 @@ export async function requestBuyNow(
   return checkoutPath('/checkout', reference);
 }
 
-export function ProductActions({ productPage, quantity, pricePaisa, label, blocked, guidance, pending, added, notice, onAction }: {
+export function ProductActions({ ordersOpen=true, productPage, quantity, pricePaisa, label, blocked, guidance, pending, added, notice, onAction }: {
+  ordersOpen?: boolean;
   productPage: boolean;
   quantity: number;
   pricePaisa?: number | null;
@@ -44,6 +45,7 @@ export function ProductActions({ productPage, quantity, pricePaisa, label, block
         pricePaisa != null && Number.isSafeInteger(pricePaisa * quantity)
           ? formatPaisaExact(pricePaisa * quantity).replace(/\.00$/, '') : null].filter(Boolean).join(' · ')}</p>
       {notice}
+      {!ordersOpen && <p>New orders are paused. You can still add items to your cart.</p>}
     </div>
     <Button type="button" variant="workspace-decision" size="workspace"
       className="min-w-0 rounded-xl px-2 md:h-12 md:text-base"
@@ -53,7 +55,7 @@ export function ProductActions({ productPage, quantity, pricePaisa, label, block
     </Button>
     <Button type="button" variant="workspace-outline" size="workspace"
       className="min-w-0 rounded-xl bg-white px-2 md:h-12 md:text-base"
-      disabled={Boolean(blocked || pending)} aria-describedby={summary} onClick={() => onAction('buy_now')}>
+      disabled={Boolean(!ordersOpen || blocked || pending)} aria-describedby={summary} onClick={() => onAction('buy_now')}>
       <Zap aria-hidden="true" />
       {pending === 'buy_now' ? 'Opening checkout…' : 'Buy now'}
     </Button>
@@ -65,16 +67,20 @@ export function AddToCart({
   available,
   pricePaisa,
   selection,
+  ordersOpen,
+  quantityLimit = 10,
   productPage = false,
 }: {
   productId: string;
   available: number;
   selection?: { quantity: number; setQuantity: (value: number) => void };
   pricePaisa?: number | null;
+  ordersOpen?: boolean;
+  quantityLimit?: number;
   productPage?: boolean;
 }) {
   const router = useRouter();
-  const maximum = Math.min(10, available);
+  const maximum = Math.min(quantityLimit, available);
   const [ownQuantity, setOwnQuantity] = useState(1);
   const quantity = selection?.quantity ?? ownQuantity;
   const setQuantity = selection?.setQuantity ?? setOwnQuantity;
@@ -154,7 +160,8 @@ export function AddToCart({
           )}
         </select>}
       </div>
-      <ProductActions productPage={productPage} quantity={quantity} pricePaisa={pricePaisa} pending={pendingAction}
+      {quantityLimit < 10 && available > quantityLimit ? <p className="text-sm">You can order up to {quantityLimit} of this item.</p> : null}
+      <ProductActions ordersOpen={ordersOpen} productPage={productPage} quantity={quantity} pricePaisa={pricePaisa} pending={pendingAction}
         blocked={quantity > maximum ? 'Choose a smaller quantity.' : null}
         notice={error ? <p role="alert" className="font-medium text-destructive">{error}</p> : null}
         added={addedQuantity === quantity} onAction={action => void submit(action)} />

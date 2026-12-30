@@ -11,6 +11,7 @@ import { getManagedInvoiceGroup } from '@/lib/db/repositories/managed-documents'
 import {getLiveManagedInvoiceDocument} from '@/lib/db/repositories/live-managed-documents';
 import {LiveManagedInvoiceDocumentView} from '@/components/commerce/live-managed-invoice-document';
 import { getOrderReceipt } from '@/lib/db/repositories/orders';
+import { invoicePrintOptions } from '@/lib/documents/invoice-print';
 import { APPROVED_BILLING_VERSION } from '@/lib/documents/billing';
 
 export const dynamic='force-dynamic';
@@ -19,8 +20,9 @@ const money=(paisa:number)=>new Intl.NumberFormat('en-NP',{style:'currency',curr
 export default async function ManagedInvoicePage({params}:{params:Promise<{orderNumber:string;id:string}>}){
   const {orderNumber,id}=await params;const requestHeaders=await headers();
   const token=readCookieHeader(requestHeaders.get('cookie'),RECEIPT_COOKIE);const customer=await getCustomerUser();if(!token&&!customer)notFound();
-  const live=await getLiveManagedInvoiceDocument(requireDatabase(env as unknown as {DB?:D1Database}),{orderNumber,invoiceId:id,receiptTokenHash:token?await hashOpaqueToken(token):null,customerId:customer?.userId??null});
-  if(live)return <LiveManagedInvoiceDocumentView document={live}/>;
+  const db=requireDatabase(env as unknown as {DB?:D1Database});
+  const live=await getLiveManagedInvoiceDocument(db,{orderNumber,invoiceId:id,receiptTokenHash:token?await hashOpaqueToken(token):null,customerId:customer?.userId??null});
+  if(live)return <LiveManagedInvoiceDocumentView document={live} printing={await invoicePrintOptions(db,live)}/>;
   const invoice=await getManagedInvoiceGroup(requireDatabase(env as unknown as {DB?:D1Database}),{orderNumber,invoiceId:id,receiptTokenHash:token?await hashOpaqueToken(token):null,customerId:customer?.userId??null});if(!invoice)notFound();
   const order=await getOrderReceipt(requireDatabase(env as unknown as {DB?:D1Database}),orderNumber,
     token?await hashOpaqueToken(token):null,customer?.userId??null);

@@ -35,7 +35,10 @@ export async function listHomepageMakers(db: D1Database, now: number) {
     if (!profile?.tradingName) continue;
     const workshopPhoto = extras?.media.find(file => file.kind === 'profile_image');
     entries.push({
-      ...profile,
+      id: profile.id,
+      tradingName: profile.tradingName,
+      participationRoute: profile.participationRoute,
+      publicCity: profile.publicCity,
       experience: extras?.craftExperience[0],
       image: workshopPhoto ? {
         src: '/api/profile-media/' + encodeURIComponent(workshopPhoto.id),

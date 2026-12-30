@@ -32,6 +32,7 @@ export function InventoryEditor({
   const router = useRouter();
   const [value, setValue] = useState(String(quantity));
   const [busy, setBusy] = useState(false);
+  const [refreshNeeded, setRefreshNeeded] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const attemptKey = sessionAttemptKey('seller.inventory', productId);
@@ -41,6 +42,7 @@ export function InventoryEditor({
   const catalog = usePublishedFormConfig('seller.inventory');
   const form = useRef<HTMLFormElement>(null);
   const saving = useRef(false);
+  const confirmedQuantity = useRef(quantity);
   const hasCustomFields = catalog.config?.fields.some(field =>
     !catalogBaseKeys.includes(field.key) && field.status === 'active',
   );
@@ -49,7 +51,7 @@ export function InventoryEditor({
     await saveValue(event.currentTarget, value);
   }
   async function saveValue(formElement: HTMLFormElement, stock: string) {
-    if (saving.current || disabled || !catalog.canSubmit || !catalog.config) return;
+    if (saving.current || disabled || refreshNeeded || !catalog.canSubmit || !catalog.config) return;
     const next = Number(stock);
     if (
       !stock.trim() ||
@@ -62,6 +64,7 @@ export function InventoryEditor({
     }
     saving.current = true;
     setBusy(true);
+    setRefreshNeeded(false);
     setError('');
     setMessage('');
     try {
@@ -70,14 +73,21 @@ export function InventoryEditor({
       setAttemptRevision((revision) => revision + 1);
       const response = await fetch('/api/seller/products/' + encodeURIComponent(productId) + '/inventory', {
         method: 'PATCH', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ quantity: next, reason: 'Seller stock count update', requestId,
+        body: JSON.stringify({ quantity: next, expectedQuantity: confirmedQuantity.current, reason: 'Seller stock count update', requestId,
           ...configuredJsonPayload(catalog.config, configured.answers, catalogBaseKeys) }),
       });
       const result = await response.json().catch(() => null) as { quantity?: unknown; message?: unknown; error?: string; code?: string } | null;
+      if (response.status === 409 && result?.code === 'stock_conflict') {
+        setRefreshNeeded(true);
+        // A rejected stock check is a known outcome. Lost replies keep their request reference.
+        clearSessionAttempt(attemptKey);
+        setAttemptRevision((revision) => revision + 1);
+      }
       if (result?.code === 'stale_version') catalog.handleSubmissionResponse(response, result.code);
       if (!response.ok) throw new Error(result?.error || 'Inventory update failed.');
       if (result?.quantity !== next || result.message !== 'Inventory updated.')
         throw new Error('The response could not be verified. Retry with the same request.');
+      confirmedQuantity.current = next;
       setMessage('Stock saved.');
       clearSessionAttempt(attemptKey);
       setAttemptRevision((revision) => revision + 1);
@@ -106,7 +116,7 @@ export function InventoryEditor({
         Available stock<span className="sr-only"> for {productName}</span>
       </Label>
       <div className={compact ? 'inline-flex max-w-full items-center rounded-lg border border-[#D7C4A9] bg-white' : 'flex flex-wrap gap-2'}>
-        {compact ? <button type="button" className="grid size-11 shrink-0 place-items-center rounded-l-lg text-[#46536F] hover:bg-[#F7F3EC] disabled:opacity-40" aria-label={'One less ' + productName} disabled={busy || disabled || attemptPresent || !catalog.canSubmit || Number(value) <= 0} onClick={() => adjust(-1)}><Minus className="size-4" /></button> : null}
+        {compact ? <button type="button" className="grid size-11 shrink-0 place-items-center rounded-l-lg text-[#46536F] hover:bg-[#F7F3EC] disabled:opacity-40" aria-label={'One less ' + productName} disabled={busy || disabled || refreshNeeded || attemptPresent || !catalog.canSubmit || Number(value) <= 0} onClick={() => adjust(-1)}><Minus className="size-4" /></button> : null}
         <Input
           id={'stock-' + productId}
           type="number"
@@ -123,18 +133,20 @@ export function InventoryEditor({
           }}
           className={compact ? 'h-11 min-w-0 w-8 rounded-none border-0 bg-transparent px-0 text-center text-sm font-bold tabular-nums shadow-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [appearance:textfield]' : 'h-11 w-24 text-base'}
         />
-        {compact ? <button type="button" className="grid size-11 shrink-0 place-items-center rounded-r-lg text-[#46536F] hover:bg-[#F7F3EC] disabled:opacity-40" aria-label={'One more ' + productName} disabled={busy || disabled || attemptPresent || !catalog.canSubmit || Number(value) >= 1000000} onClick={() => adjust(1)}><Plus className="size-4" /></button> : <Button
+        {compact ? <button type="button" className="grid size-11 shrink-0 place-items-center rounded-r-lg text-[#46536F] hover:bg-[#F7F3EC] disabled:opacity-40" aria-label={'One more ' + productName} disabled={busy || disabled || refreshNeeded || attemptPresent || !catalog.canSubmit || Number(value) >= 1000000} onClick={() => adjust(1)}><Plus className="size-4" /></button> : <Button
           type="submit"
           variant="outline"
-          disabled={busy || disabled || !catalog.canSubmit || Number(value) === quantity}
+          disabled={busy || disabled || refreshNeeded || !catalog.canSubmit || Number(value) === quantity}
           className="min-h-11 rounded-xl"
         >
           <Boxes />
           {busy ? 'Saving…' : 'Update stock'}
         </Button>}
       </div>
-      {catalog.config && (!compact || hasCustomFields) ? <ConfiguredFields config={catalog.config} baseKeys={catalogBaseKeys} /> : null}
-      {compact && (hasCustomFields || attemptPresent) ? <Button type="submit" variant="outline" className="min-h-11" disabled={busy || disabled || !catalog.canSubmit || (Number(value) === quantity && !attemptPresent)}>{busy ? 'Saving…' : attemptPresent ? 'Retry stock update' : 'Update stock'}</Button> : null}
+      {catalog.config && (compact && !hasCustomFields
+        ? <input type="hidden" name="formVersion" value={catalog.config.version} />
+        : <ConfiguredFields config={catalog.config} baseKeys={catalogBaseKeys} />)}
+      {compact && (hasCustomFields || attemptPresent) ? <Button type="submit" variant="outline" className="min-h-11" disabled={busy || disabled || refreshNeeded || !catalog.canSubmit || (Number(value) === quantity && !attemptPresent)}>{busy ? 'Saving…' : attemptPresent ? 'Retry stock update' : 'Update stock'}</Button> : null}
       {catalog.status !== 'ready' && (!compact || catalog.status !== 'loading') ? <p role="alert" className="text-sm text-destructive">{catalog.message || 'Form configuration is unavailable. Please try again.'}</p> : null}
       {disabled ? (
         <p className="text-sm text-muted-foreground">
@@ -153,6 +165,7 @@ export function InventoryEditor({
       {error ? (
         <p role="alert" className="max-w-xs text-sm text-destructive">
           {error}
+          {refreshNeeded && <button type="button" className="block min-h-11 font-semibold underline" onClick={() => window.location.reload()}>Refresh stock</button>}
         </p>
       ) : null}
     </form>

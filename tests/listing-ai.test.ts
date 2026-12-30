@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module';
 import test, { type TestContext } from 'node:test';
 import { createBusinessSettingDraft, publishBusinessSettingDraft } from '../lib/db/repositories/business-settings';
 import { saveProductWorkspace } from '../lib/products/intake-workspace';
+import { movePrivateDraft } from '../lib/products/draft-shelf';
 import { uploadProductIntakeMedia } from '../lib/products/intake-media';
 import { listingAiUsage, listingAiConfig } from '../lib/products/listing-ai';
 import { reserveListingAi } from '../lib/products/listing-ai-usage';
@@ -133,6 +134,41 @@ void test('seller-only route rejects cross-site calls, private data, forbidden a
   assert.equal(f.calls.length, 0);
   assert.deepEqual(await listingAiUsage(f.db), { requests: 0, errors: 0, shopLimit: 10, totalLimit: 100 });
 });
+
+void test('a removed draft cannot request or accept listing help until restored, even with the latest version', async t => {
+  const f = await setup(t);
+  const move = async (action: 'put_aside' | 'restore', expectedRevision: string) => {
+    const result = await movePrivateDraft(f.db, { ...f.ctx, requestId: crypto.randomUUID(), expectedRevision },
+      owner.sellerId, f.saved.id, action);
+    const versionId = f.sqlite.prepare('SELECT version_id FROM product_intake_workspace_heads WHERE draft_id=?')
+      .get(f.saved.id)?.version_id;
+    return { versionId, expectedRevision: String(result.revision) };
+  };
+  const removed = await move('put_aside', f.ref.expectedRevision);
+  assert.equal((await f.suggest(removed)).ok, false);
+  assert.equal((await f.check(removed)).ok, false);
+  assert.equal(f.calls.length, 0);
+  assert.equal((await listingAiUsage(f.db)).requests, 0);
+  const restored = await move('restore', removed.expectedRevision);
+  assert.equal((await f.suggest(restored)).status, 200);
+  assert.equal(f.calls.length, 1);
+});
+
+for (const key of ['seller_listing_ai_daily_shop_limit', 'seller_listing_ai_daily_limit'] as const) {
+  void test(`a change to ${key} before reservation prevents overuse and leaves the attempt available`, async t => {
+    const f = await setup(t);
+    assert.equal((await f.suggest()).status, 200);
+    f.setBeforeBatch(async () => { await f.publish(key, 1); });
+    const attempt = { requestId: 'retry-after-limit-change' };
+    assert.equal((await f.suggest(attempt)).ok, false);
+    assert.equal((await f.suggest(attempt)).status, 429);
+    assert.equal(f.calls.length, 1);
+    assert.equal((await listingAiUsage(f.db)).requests, 1);
+    await f.publish(key, 2);
+    assert.equal((await f.suggest(attempt)).status, 200);
+    assert.equal(f.calls.length, 2);
+  });
+}
 
 void test('only seller notes go in the user message and applying suggestions rechecks the live switch and category', async t => {
   const f = await setup(t);

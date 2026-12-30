@@ -7,6 +7,8 @@ import { SellerBankDetailsForm } from '@/components/seller/bank-details-form';
 import { PayoutRequestForm } from '@/components/seller/payout-request-form';
 import { SellerEarningsSummary } from '@/components/seller/seller-earnings-summary';
 import { SellerPayoutFixes } from '@/components/seller/seller-payout-fixes';
+import { WarehouseBills } from '@/components/commerce/warehouse-bills';
+import { sellerWarehouseBills } from '@/lib/orders/warehouse-billing';
 import { requireSellerCenterPage } from '@/lib/auth/seller-center';
 import { requireDatabase } from '@/lib/db/d1';
 import { listPayoutRequests, listSellerLedger, listSellerPayouts } from '@/lib/db/repositories/payouts';
@@ -26,7 +28,7 @@ export default async function SellerFinancePage() {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
   const now = new Date().getTime();
   const sellerId = seller.sellerId;
-  const [earnings, ledger, payouts, requests, readiness, overview, livePayouts, checklist] = await Promise.all([
+  const [earnings, ledger, payouts, requests, readiness, overview, livePayouts, checklist, warehouse] = await Promise.all([
     getSellerEarnings(database, sellerId, now),
     listSellerLedger(database, sellerId, 150, now),
     listSellerPayouts(database, sellerId),
@@ -38,6 +40,7 @@ export default async function SellerFinancePage() {
     readEarningsOverview(database, sellerId, seller.userId, now),
     readSellerLivePayoutHistory(database, seller.userId, sellerId),
     getSellerChecklist(database, sellerId, { ownerId: seller.userId, audience: 'seller', now }),
+    sellerWarehouseBills(database,{sellerId,userId:seller.userId}).catch(()=>null),
   ]);
   await assertSellerWorkspaceViewer(database, seller.userId, sellerId, seller.authSubject);
   const showRegistered = earnings.participationRoute !== 'managed_maker' || earnings.hasRegisteredRecords;
@@ -59,6 +62,7 @@ export default async function SellerFinancePage() {
     {earnings.managed ? <SellerEarningsSummary earnings={earnings} /> : null}
     {open ? <PayoutTracker item={open} overview={overview} /> : null}
     {showRegistered ? <WhereMoneyIs summary={earnings.registered} overview={overview} /> : null}
+    {warehouse ? <WarehouseBills actorId={seller.userId} {...warehouse}/> : <p>We could not load warehouse bills. Refresh Earnings to check again.</p>}
     <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
       <div className="min-w-0 space-y-5">
         {showRegistered ? <PayoutRequestForm actorId={seller.userId} sellerId={sellerId}

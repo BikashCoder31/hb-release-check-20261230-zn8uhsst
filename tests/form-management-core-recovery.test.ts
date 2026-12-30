@@ -34,9 +34,11 @@ void test('stock adjustment without optional catalogue keeps quantity, ownership
       INSERT INTO products(id,seller_id,category_id,slug,sku,name_en,description_en,price_paisa,inventory_quantity,producer,country_of_origin,materials,return_eligible,status,created_at,updated_at)
       VALUES('core-product','maker','core-category','core-product','CORE-FIX','Fictional product','Fixture description',10000,10,'Maker','NP','Clay',1,'draft',1,1);`);
     const checked = await validateSellerFormSubmission(f.db, 'seller.inventory', 1, []);
-    const request = { productId: 'core-product', sellerId: 'maker', actorId: 'maker-user', quantity: 7, reason: 'Fictional stock count', now: f.now,
+    const request = { productId: 'core-product', sellerId: 'maker', actorId: 'maker-user', quantity: 7, expectedQuantity: 10, reason: 'Fictional stock count', now: f.now,
       form: { requestId: 'core-stock', versionId: checked.versionId, answers: checked.answers } };
     await assert.rejects(setProductInventory(f.db, { ...request, sellerId: 'registered' }), /not found/i);
+    await assert.rejects(setProductInventory(f.db, request), /shop access/i);
+    f.sqlite.exec("UPDATE seller_profiles SET status='approved' WHERE id='maker'; INSERT INTO user_roles(user_id,role,assigned_at) VALUES('maker-user','seller',1)");
     await setProductInventory(f.db, request); await setProductInventory(f.db, request);
     await assert.rejects(setProductInventory(f.db, { ...request, quantity: 8 }), /different content/);
     assert.equal(f.sqlite.prepare("SELECT inventory_quantity n FROM products WHERE id='core-product'").get()?.n, 7);

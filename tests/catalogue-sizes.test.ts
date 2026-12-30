@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { saveControl } from '../lib/control-centre/management';
+import { countPublishedProducts, listPublishedProducts, listPublishedSizes, readPublishedPage } from '../lib/db/repositories/products';
+import { publishedOfferFixture } from './helpers/public-offer-fixture';
+
+void test('size counts and prices use published choices on the same colour and size while ignoring pack sizes', async t=>{
+  const f=await publishedOfferFixture({colours:true,packSizes:true});
+  t.after(()=>f.dispose());
+  const db=f.db;
+  const sizes=async(query='',maximumPricePaisa?:number)=>(await listPublishedSizes(db,{query,maximumPricePaisa})).map(row=>row.label);
+  assert.deepEqual(await sizes(),['Large','Medium','Small']);
+  assert.deepEqual(await sizes('indigo'),['Medium']);
+  assert.deepEqual(await sizes('brick red',70000),['Small']);
+  const page=await readPublishedPage(db,{sizes:['Large'],sort:'price-low'});
+  assert.equal(page.total,1);
+  assert.equal(page.products[0].pricePaisa,100000);
+  assert.equal(page.products[0].inventoryQuantity,2);
+  assert.equal(page.products[0].matchedSizeOffer,'large');
+  assert.equal(page.products[0].primaryMediaId,'large-photo');
+  assert.equal(await countPublishedProducts(db,{sizes:['Large'],maximumPricePaisa:90000}),0);
+  assert.equal(await countPublishedProducts(db,{sizes:['Large'],query:'indigo'}),0);
+  assert.equal(await countPublishedProducts(db,{sizes:['Large','Medium'],query:'indigo'}),1);
+  assert.equal(await countPublishedProducts(db,{sizes:['Single item']}),0);
+  const soldOut=await listPublishedProducts(db,{sizes:['Small']});
+  assert.equal(soldOut[0].purchasable,false);
+  assert.equal(soldOut[0].inventoryQuantity,0);
+  assert.equal(soldOut[0].pricePaisa,60000);
+  assert.equal((await readPublishedPage(db,{sizes:['Large','Medium']})).products[0].inventoryQuantity,7);
+  await saveControl(db,'reviewer',{key:'sizeFilters',rule:{mode:'off',shops:[],checks:[]},reason:'Hide size filters',revision:null,currentStart:null,starts:null});
+  assert.deepEqual(await listPublishedSizes(db),[]);
+  assert.equal(await countPublishedProducts(db,{sizes:['Missing']}),1);
+  assert.equal((await readPublishedPage(db,{sizes:['Small']})).products[0].inventoryQuantity,7);
+});

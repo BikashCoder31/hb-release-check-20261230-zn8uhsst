@@ -6,18 +6,26 @@ import { Input } from '@/components/ui/input';
 import type { CategoryRow, OccasionRow } from '@/lib/db/repositories/products';
 import type { PublishedFormConfig } from '@/lib/forms/types';
 import { queryFieldPresentation } from '@/lib/catalog/shop-query';
+import { catalogueLabel, countLabel } from '@/lib/catalog/filter-labels';
 import { cn } from '@/lib/utils';
 
 interface CatalogueFiltersProps {
   query: string;
-  categories: readonly CategoryRow[];
-  occasions: readonly OccasionRow[];
+  categories: readonly (CategoryRow & { total?: number })[];
+  occasions: readonly (OccasionRow & { total?: number })[];
   selectedCategories: readonly string[];
   selectedOccasions: readonly string[];
+  sizes?: readonly {slug:string;nameEn:string}[];
+  selectedSizes?: readonly string[];
+  brands?: readonly {slug:string;nameEn:string}[];
+  selectedBrands?: readonly string[];
+  materials?: readonly {slug:string;nameEn:string}[];
+  selectedMaterials?: readonly string[];
+  discovery?: { verifiedOrigin: boolean; verifiedCount: number; readyCount: number };
   sort: string;
   config: PublishedFormConfig;
   minimumPriceNpr?: string;
-  shopperFilters?: { maximumPriceNpr?: string; readyToDispatch: boolean };
+  shopperFilters?: { maximumPriceNpr?: string; readyToDispatch: boolean; ordersOpen?: boolean };
   bannerId?: string;
   idPrefix?: string;
   unavailable?: boolean;
@@ -53,6 +61,12 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
     props.query ||
     props.selectedCategories.length ||
     props.selectedOccasions.length ||
+    props.selectedBrands?.length ||
+    props.selectedMaterials?.length ||
+    props.discovery?.verifiedOrigin ||
+    props.shopperFilters?.readyToDispatch ||
+    props.shopperFilters?.maximumPriceNpr ||
+    props.selectedSizes?.length ||
     props.minimumPriceNpr,
   );
   return (
@@ -62,6 +76,10 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
         props.query,
         props.selectedCategories,
         props.selectedOccasions,
+        props.selectedBrands,
+        props.selectedMaterials,
+        props.discovery?.verifiedOrigin,
+        props.selectedSizes,
         props.sort,
         props.minimumPriceNpr,
         props.shopperFilters,
@@ -88,7 +106,7 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
         {!inSheet ? (
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 font-heading text-2xl">
-              <SlidersHorizontal className="size-5 text-primary" /> Find a gift
+              <SlidersHorizontal className="size-5 text-primary" /> Filters
             </h2>
             {hasFilters ? (
               <Link
@@ -161,7 +179,12 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
             <label htmlFor={`${idPrefix}-maximum-price`} className="block text-sm font-semibold">Maximum price in NPR</label>
             <input id={`${idPrefix}-maximum-price`} name="maxPrice" type="number" inputMode="decimal" min="0" step="0.01" max="1000000000"
               defaultValue={props.shopperFilters.maximumPriceNpr ?? ''} className="min-h-11 w-full rounded-lg border bg-background px-3 text-sm" />
-            <FilterOption idPrefix={idPrefix} name="ready" value="1" label="Ready to dispatch" checked={props.shopperFilters.readyToDispatch} />
+            {props.shopperFilters.ordersOpen !== false && (
+              <FilterOption idPrefix={idPrefix} name="ready" value="1" label={countLabel('Ready to dispatch', props.discovery?.readyCount)} checked={props.shopperFilters.readyToDispatch} />
+            )}
+            {props.discovery && <FilterOption idPrefix={idPrefix} name="verifiedOrigin" value="1"
+              label={countLabel('Verified origin', props.discovery.verifiedCount)} checked={props.discovery.verifiedOrigin} />}
+            {props.discovery && <p className="text-sm text-muted-foreground">Each count keeps your choices in the other groups. Choose more than one in a group to see either.</p>}
           </div>
         ) : null}
 
@@ -204,6 +227,18 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
           </div>
         ) : null}
 
+        {props.materials?.length ? <FilterGroup legend="Checked material · जाँचिएको सामग्री">
+          {props.materials.map(item => <FilterOption key={item.slug} idPrefix={idPrefix} name="material" value={item.slug}
+            label={item.nameEn} checked={props.selectedMaterials?.includes(item.slug) ?? false}/>)}
+        </FilterGroup> : null}
+        {props.brands?.length ? <FilterGroup legend="Brand">
+          {props.brands.map(brand=><FilterOption key={brand.slug} idPrefix={idPrefix} name="brand" value={brand.slug}
+            label={brand.nameEn} checked={props.selectedBrands?.includes(brand.slug)??false}/>)}
+        </FilterGroup>:null}
+        {props.sizes?.length ? <FilterGroup legend="Size">
+          {props.sizes.map(size=><FilterOption key={size.slug} idPrefix={idPrefix} name="size" value={size.slug}
+            label={size.nameEn} checked={props.selectedSizes?.includes(size.slug)??false}/>)}
+        </FilterGroup>:null}
         <FilterGroup legend={occasion.label} helpText={occasion.helpText}>
           {props.occasions.map((occasion) => (
             <FilterOption
@@ -212,7 +247,7 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
               name="occasion"
               value={occasion.slug}
               checked={props.selectedOccasions.includes(occasion.slug)}
-              label={occasion.nameEn}
+              label={catalogueLabel(occasion)}
             />
           ))}
         </FilterGroup>
@@ -225,7 +260,7 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
               name="category"
               value={category.slug}
               checked={props.selectedCategories.includes(category.slug)}
-              label={category.nameEn}
+              label={catalogueLabel(category)}
             />
           ))}
         </FilterGroup>
@@ -291,7 +326,7 @@ function FilterOption({
   checked: boolean;
   label: string;
 }) {
-  const id = `${idPrefix}-filter-${name}-${value}`;
+  const id = `${idPrefix}-filter-${name}-${encodeURIComponent(value)}`;
   return (
     <label
       htmlFor={id}
@@ -305,7 +340,7 @@ function FilterOption({
         defaultChecked={checked}
         className="mt-1 size-4 rounded border-border accent-primary"
       />
-      <span className="min-w-0 text-sm font-medium leading-5">{label}</span>
+      <span className="min-w-0 wrap-anywhere text-sm font-medium leading-5">{label}</span>
     </label>
   );
 }

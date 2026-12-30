@@ -11,14 +11,16 @@ import {
   securityStore,
   staffSessionState,
   staffSessionIsVerified,
-  sellerSessionIsVerified,
+  optionalSessionIsVerified,
   passwordOnlyProofStatements,
 } from './session';
 import { handleBootstrap } from './bootstrap';
 import { markSecurityInitialized } from './runtime-policy';
+import { authorizeSetup, setupBlock } from './setup-policy';
 import {
   freshPassword,
   initializeForStaff,
+  isStaffActor,
   liveActorGuards,
   newSecuritySession,
   requiredStore,
@@ -30,6 +32,16 @@ import {
   securityResponse,
   text,
 } from './request';
+
+async function securityNotice(email: string, event: 'mfa_enabled' | 'mfa_replaced' | 'mfa_disabled') {
+  // Mail is sent only after commitment. Never retry a factor claim on mail failure.
+  try {
+    await sendAccountSecurityNotice(securityBindings(), { email, event });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export async function securityStatus(request: Request) {
   try {
@@ -69,6 +81,17 @@ export async function securityStatus(request: Request) {
     if (!actor.localTestStaffMfaSkipped && !verified && !passwordChallenge && !registrationRequired && actor.raw?.isStaff && actor.sessionHash &&
       await staffSessionState(db, actor.raw, actor.sessionHash, key, statusTime, false, initialized) === 'expired')
       throw new SecurityRequestError(SESSION_EXPIRED_MESSAGE, 401, 'SESSION_EXPIRED');
+    const setupBlocked = await setupBlock(db, actor, account?.value.status, Boolean(manifest), Boolean(key));
+    const maySeeHistory = verified || (
+      account && account.value.generation > 1 &&
+      (account.value.status === 'pending' || account.value.status === 'disabled') &&
+      actor.raw && actor.sessionHash && (!isStaffActor(actor) ||
+        await staffSessionIsVerified(db, actor.raw, actor.sessionHash, key, statusTime, false, initialized))
+    );
+    const history = maySeeHistory ? (await db.prepare(`SELECT action,created_at AS changedAt
+      FROM audit_logs WHERE actor_id=? AND subject_type='account_security' AND subject_id=?
+      AND action IN ('security.mfa.enabled','security.mfa.replaced','security.mfa.disabled')
+      ORDER BY created_at DESC,id DESC LIMIT 5`).bind(actor.id, actor.id).all()).results : [];
     const current=(await securityActor(request)).actor;
     if(current.id!==actor.id||current.authSubject!==actor.authSubject||current.role!==actor.role||current.sessionHash!==actor.sessionHash)throw new SecurityRequestError('The signed-in account or its security access changed.',403,'ACTOR_CHANGED');
     return securityResponse({
@@ -93,7 +116,10 @@ export async function securityStatus(request: Request) {
                   ? 'optional'
                   : 'pending',
       mfaRequired,
-      canDisable: actor.role !== 'admin' && account?.value.status === 'active',
+      canDisable: verified && account?.value.status === 'active',
+      setupBlocked: setupBlocked?.reason ?? null,
+      verifyEmail: Boolean(setupBlocked && 'verifyEmail' in setupBlocked && setupBlocked.verifyEmail),
+      history,
       needsPassword: !credential,
       passwordVerified: Boolean(passwordChallenge),
       ...(passwordChallenge ? {
@@ -122,17 +148,16 @@ export async function handleSecurityAction(
         action,
       ),
       store = requiredStore(db, key, initialized);
-    if (action === 'bootstrap' && actor.role === 'seller')
+    if (action === 'bootstrap' && !isStaffActor(actor))
       throw new SecurityRequestError(
         'Use registered-email password recovery to set your password.',
         422,
       );
     if (action === 'bootstrap')
       return await handleBootstrap(request, db, actor, store, data);
-    if (action === 'disable' && actor.role === 'admin')
-      throw new SecurityRequestError(
-        'Only Super Admin can disable their own MFA.',
-      );
+    const fallback = actor.role === 'customer' ? '/account' : actor.role === 'seller' ? '/seller' : '/admin';
+    if (action === 'disable' && (await store.readAccount(actor.id))?.value.status !== 'active')
+      throw new SecurityRequestError('Two-step sign-in is not active on your account.');
     const passwordChallenge =
       action === 'verify' && !text(data, 'password')
         ? await readPasswordChallenge(
@@ -152,7 +177,8 @@ export async function handleSecurityAction(
     const credential =
       passwordChallenge?.credential ??
       (await freshPassword(db, actor, text(data, 'password')));
-    await initializeForStaff(store, actor);
+    if (action === 'verify' && isStaffActor(actor))
+      await initializeForStaff(store, actor, () => liveActorGuards(db, actor, credential.hash));
     const service = new MfaService(store),
       now = Date.now();
     if (passwordChallenge && now - passwordChallenge.snapshot.value.verifiedAt > FRESH_PASSWORD_MS)
@@ -160,7 +186,7 @@ export async function handleSecurityAction(
     if (action === 'disable') {
       if (data.acknowledge !== true)
         throw new SecurityRequestError(
-          'Confirm that future sign-ins will use only your password.',
+          'Confirm that you want to sign in without an app code.',
           422,
         );
       if (!actor.sessionHash)
@@ -168,25 +194,17 @@ export async function handleSecurityAction(
           'Sign in again before disabling MFA.',
           401,
         );
-      const guard = randomUUID();
       await service.disable({
         userId: actor.id,
         sessionHash: actor.sessionHash,
         passwordVerifiedAt: now,
         code: text(data, 'code', 80),
         recovery: data.recovery === true,
-        optionalAccount: actor.role === 'seller',
+        // An optional opt-out must never exempt a later Super Admin promotion.
+        optionalAccount: actor.role !== 'super_admin',
         now,
         linkedStatements: [
           ...liveActorGuards(db, actor, credential.hash),
-          db
-            .prepare(
-              "INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM user_roles WHERE user_id=? AND role=?) AND (?='super_admin' OR NOT EXISTS(SELECT 1 FROM user_roles WHERE user_id=? AND role IN ('admin','super_admin'))) THEN 1 ELSE 0 END",
-            )
-            .bind(guard, actor.id, actor.role, actor.role, actor.id),
-          db
-            .prepare('DELETE FROM operation_transaction_guards WHERE id=?')
-            .bind(guard),
           db
             .prepare('DELETE FROM user_sessions WHERE user_id=?')
             .bind(actor.id),
@@ -204,17 +222,7 @@ export async function handleSecurityAction(
             ),
         ],
       });
-      let notificationSent = false;
-      try {
-        await sendAccountSecurityNotice(securityBindings(), {
-          email: actor.email,
-          event: 'mfa_disabled',
-        });
-        notificationSent = true;
-      } catch {
-        // The security change has committed. Never report it as failed or repeat
-        // the factor claim because its informational email could not be sent.
-      }
+      const notificationSent = await securityNotice(actor.email, 'mfa_disabled');
       return securityResponse(
         { ok: true, status: 'disabled', returnTo: '/login', notificationSent },
         200,
@@ -251,7 +259,7 @@ export async function handleSecurityAction(
           {
             ok: true,
             returnTo: safeRelativeReturnPath(
-              text(data, 'returnTo', 2000) || '/admin',
+              text(data, 'returnTo', 2000) || fallback,
             ),
           },
           200,
@@ -260,7 +268,13 @@ export async function handleSecurityAction(
       }
     }
     if (action === 'setup') {
+      const policy = await authorizeSetup(store, actor);
+      const setupGuards = () => [...liveActorGuards(db, actor, credential.hash), ...policy.guards()];
+      await initializeForStaff(store, actor, setupGuards);
       const account = await store.readAccount(actor.id);
+      // A first setup can create a record after the password check. Its update
+      // time must follow that registration, even across a clock tick.
+      const now = Date.now();
       let setup: { setupId: string; secret: string; expiresAt: number };
       let cookie: string | undefined;
       if (
@@ -271,8 +285,8 @@ export async function handleSecurityAction(
         actor.raw &&
         actor.sessionHash &&
         (await (
-          actor.role === 'seller'
-            ? sellerSessionIsVerified
+          !isStaffActor(actor)
+            ? optionalSessionIsVerified
             : staffSessionIsVerified
         )(db, actor.raw, actor.sessionHash, key, now, false, initialized))
       ) {
@@ -281,8 +295,9 @@ export async function handleSecurityAction(
         setup = await service.beginSetup({
           userId: actor.id,
           sessionHash: actor.sessionHash,
+          expectedStatus: policy.status,
           now,
-          linkedStatements: liveActorGuards(db, actor, credential.hash),
+          linkedStatements: setupGuards(),
         });
       } else if (
         account?.value.status === 'active' &&
@@ -296,8 +311,9 @@ export async function handleSecurityAction(
         setup = await service.beginSetup({
           userId: actor.id,
           sessionHash: actor.sessionHash,
+          expectedStatus: policy.status,
           now,
-          linkedStatements: liveActorGuards(db, actor, credential.hash),
+          linkedStatements: setupGuards(),
         });
       } else {
         const session = newSecuritySession(db, actor, credential.hash, now);
@@ -316,8 +332,9 @@ export async function handleSecurityAction(
             : await service.beginSetup({
                 userId: actor.id,
                 sessionHash: session.hash,
+                expectedStatus: policy.status,
                 now,
-                linkedStatements: session.statements,
+                linkedStatements: [...session.statements, ...policy.guards()],
               });
         cookie = session.cookie;
       }
@@ -334,6 +351,8 @@ export async function handleSecurityAction(
         401,
       );
     if (action === 'confirm') {
+      const policy = await authorizeSetup(store, actor);
+      const now = Date.now();
       const setupId = text(data, 'setupId', 100);
       if (data.acknowledge === true) {
         const session = newSecuritySession(
@@ -343,19 +362,29 @@ export async function handleSecurityAction(
           now,
           true,
         );
-        await markSecurityInitialized(securityBindings());
+        const replacing = policy.status === 'active';
         await service.activateSetup({
           userId: actor.id,
           sessionHash: actor.sessionHash!,
           targetSessionHash: session.hash,
+          expectedStatus: policy.status,
+          beforeActivation: initialized ? undefined : () => markSecurityInitialized(securityBindings()),
           setupId,
           recoverySaved: true,
           passwordVerifiedAt: now,
           now,
-          linkedStatements: session.statements,
+          linkedStatements: [
+            ...session.statements,
+            ...policy.guards(),
+            db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,previous_json,next_json,created_at)
+              VALUES (?,?,?,'account_security',?,'Owner confirmed password, app code and saved recovery codes',?,?,?)`)
+              .bind(randomUUID(), actor.id, replacing ? 'security.mfa.replaced' : 'security.mfa.enabled', actor.id,
+                JSON.stringify({ mfa: policy.status }), JSON.stringify({ mfa: 'active', sessionsRevoked: true }), now),
+          ],
         });
+        const notificationSent = await securityNotice(actor.email, replacing ? 'mfa_replaced' : 'mfa_enabled');
         return securityResponse(
-          { ok: true, status: 'active' },
+          { ok: true, status: 'active', notificationSent },
           200,
           session.cookie,
         );
@@ -363,10 +392,11 @@ export async function handleSecurityAction(
       const result = await service.confirmSetup({
         userId: actor.id,
         sessionHash: actor.sessionHash!,
+        expectedStatus: policy.status,
         setupId,
         code: text(data, 'code', 6),
         now,
-        linkedStatements: liveActorGuards(db, actor, credential.hash),
+        linkedStatements: [...liveActorGuards(db, actor, credential.hash), ...policy.guards()],
       });
       return securityResponse({
         setupId: result.setupId,
@@ -422,7 +452,7 @@ export async function handleSecurityAction(
     if (data.recovery === true) await service.verifyRecovery(options);
     else await service.verifyTotp(options);
     const destination = safeRelativeReturnPath(
-      text(data, 'returnTo', 2000) || '/admin',
+      text(data, 'returnTo', 2000) || fallback,
     );
     return securityResponse(
       { ok: true, returnTo: destination },
@@ -444,8 +474,8 @@ export async function securityActivity(request: Request) {
     const now = Date.now();
     if (
       !(await (
-        actor.role === 'seller'
-          ? sellerSessionIsVerified
+        !isStaffActor(actor)
+          ? optionalSessionIsVerified
           : staffSessionIsVerified
       )(
         db,

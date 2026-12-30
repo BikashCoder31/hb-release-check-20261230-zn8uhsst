@@ -1,3 +1,10 @@
+import { UpgradeHelp } from '@/components/admin/upgrade-help';
+import { UpgradeCheck } from '@/components/seller/upgrade-review';
+import { getUpgradeReview } from '@/lib/managed-commerce/upgrade-review';
+import { RegisteredConversion } from '@/components/seller/registered-conversion';
+import { conversionPanel } from '@/lib/managed-commerce/conversion';
+import { conversionStorage,conversionRuntime,upgradeEnvironment } from '@/lib/managed-commerce/upgrade-environment';
+import { staffUpgradeHelp } from '@/lib/managed-commerce/upgrade-assistance';
 import { RecordHistory } from '@/components/admin/record-history';
 import { ApplicationReview } from './application-review';
 import { readSellerApplicationSubmission } from '@/lib/admin/seller-application-review';
@@ -46,7 +53,7 @@ import {bankReviewSummary,bankReviewOptions} from '@/lib/sellers/bank-details';
 import {BankReveal} from '@/components/admin/bank-reveal';
 import {PublicProfileReview} from '@/components/admin/public-profile-review';
 import {getPublicProfileWorkspace} from '@/lib/sellers/public-profile';
-import {getSellerReadiness} from '@/lib/sellers/readiness';
+import {getStudioReadiness} from '@/lib/sellers/studio-readiness';
 import {SellerReadinessSummary} from '@/components/seller/readiness-summary';
 import {SellerOnboardingChecklist} from '@/components/seller/onboarding-checklist';
 import {getSellerOnboardingChecklist} from '@/lib/sellers/onboarding-checklist';
@@ -122,7 +129,7 @@ function Detail({
 async function readSellerReviewEvidence(database:D1Database,id:string,staff:import('@/lib/auth/staff').StaffUser,correctionId?:string){
   const observedAt=Date.now();
   const [readiness,evidence] = await Promise.all([
-    getSellerReadiness(database,id,observedAt).catch(()=>null),
+    getStudioReadiness(database,id,observedAt).catch(()=>null),
     getSellerApplicationForReview(database,id,staff.id)
       .then(application=>({kind:'read' as const,application}))
       .catch((error:unknown)=>{if(error instanceof ManagedMakerAuthorityError)return{kind:'restricted' as const};throw error;}),
@@ -168,12 +175,17 @@ export default async function SellerApplicationPage({
     readSellerReviewEvidence(database,id,staff,query?.correction),
   ]);
   const {observedAt,readiness}=evidence;
+  const upgradeHelp=staff.role==='admin'&&evidence.kind!=='missing'&&!overview
+    ?await staffUpgradeHelp(database,{actorId:staff.id,sellerId:id,environment:upgradeEnvironment(),now:observedAt}):null;
+  const conversion=conversionRuntime()&&evidence.kind!=='missing'&&!overview&&can(staff,'seller.application.review')
+    ?await conversionPanel(database,{storage:conversionStorage(),actorId:staff.id,sellerId:id,role:staff.role,environment:upgradeEnvironment(),now:observedAt}).catch(()=>null):null;
+  const upgradeForm=conversion?<RegisteredConversion audience={staff.role} actor={staff.id} sellerId={id} initial={conversion} key={conversion.revision}/>:upgradeHelp?<UpgradeHelp actor={staff.id} sellerId={id} help={upgradeHelp}/>:null;
   if (overview && evidence.kind === 'restricted') notFound();
   if(evidence.kind==='restricted'){
     const summary=await database.prepare('SELECT p.display_name AS name,s.application_reference AS reference FROM seller_profiles s JOIN seller_public_profile_states p ON p.seller_id=s.id WHERE s.id=?').bind(id).first<{name:string;reference:string|null}>();
     if(!summary)notFound();
     const publicWorkspace=await getPublicProfileWorkspace(database,id,staff.id,'staff',observedAt,query?.correction);
-    return <div className="space-y-6"><ReviewBackLink actorId={staff.id} returnTo={backHref}/><header><AdminPageTitle><h1 className="section-title">{summary.name||'Seller workspace'}</h1></AdminPageTitle><p className="mt-2 text-sm text-muted-foreground">{summary.reference}</p><p>Operational summary. Government identity, protected evidence and full bank comparison require their authorized reviewer.</p></header><SellerReadinessSummary readiness={readiness} audience="staff"/><SharedReviewQueue tasks={reviewTasks??[]} actorId={staff.id} unavailable={reviewTasks===null} observedAt={observedAt} sellerDirectoryAvailable sellerRole={staff.role}/><PublicProfileReview actorId={staff.id} sellerId={id} workspace={publicWorkspace} canReview={false}/></div>;
+    return <div className="space-y-6"><ReviewBackLink actorId={staff.id} returnTo={backHref}/><header><AdminPageTitle><h1 className="section-title">{summary.name||'Seller workspace'}</h1></AdminPageTitle><p className="mt-2 text-sm text-muted-foreground">{summary.reference}</p><p>Operational summary. Government identity, protected evidence and full bank comparison require their authorized reviewer.</p></header>{upgradeForm}<SellerReadinessSummary readiness={readiness} audience="staff"/><SharedReviewQueue tasks={reviewTasks??[]} actorId={staff.id} unavailable={reviewTasks===null} observedAt={observedAt} sellerDirectoryAvailable sellerRole={staff.role}/><PublicProfileReview actorId={staff.id} sellerId={id} workspace={publicWorkspace} canReview={false}/></div>;
   }
   if(evidence.kind==='missing')notFound();
   const {application,publicProfile,bank}=evidence;
@@ -188,6 +200,8 @@ export default async function SellerApplicationPage({
   const allowedFinance = independent && can(staff, 'payout.prepare');
   const allowedRestrictions = independent && can(staff, 'seller.suspend');
   const registered = application.participationRoute !== 'managed_maker';
+  const upgradeReview=staff.role==='super_admin'&&!registered&&application.userId!==staff.id
+    ?await getUpgradeReview(database,{sellerId:id,actorId:staff.id,staff:true,now:observedAt,environment:upgradeEnvironment()}).catch(()=>null):null;
   const canSetDocumentDeadline = registered && shopReview && independent && application.status==='under_review';
   const tabs = sellerRecordTabs.filter(([key]) => key === 'orders' ? allowedOrders : key === 'products' ? allowedProducts : true);
   const tab = tabs.find(([key]) => key === query?.tab)?.[0] ?? 'work';
@@ -199,10 +213,11 @@ export default async function SellerApplicationPage({
   const registrationReviewed = readiness?.checks.find(check => check.id === 'application')?.status === 'ready';
   const identityReviewed = readiness?.checks.find(check => check.id === 'identity')?.status === 'ready';
   const termsAccepted = readiness?.checks.some(check => check.id === 'terms' && (check.status === 'ready' || check.sourceId === 'registration_details'));
+  const orderPause = readiness?.checks.find(check => check.id === 'holiday' || check.id === 'ordersPaused');
   const applicationSteps: StepLineStep[] = [
     { id: 'registration', label: 'Registration', state: registrationReviewed ? 'complete' : 'current', detail: registrationReviewed ? 'Application approved' : 'Check the shop and contact details' },
     { id: 'documents', label: registered ? 'Documents' : 'Government ID', state: identityReviewed ? 'complete' : registrationReviewed ? 'current' : 'upcoming', detail: !registered && identityReviewed ? 'Identity checked' : application.documentCount ? application.documentCount + ' uploaded' : registered ? 'No documents yet' : 'Review the ID number' },
-    { id: 'agreement', label: 'Agreement & go live', state: readiness?.newOrders ? 'complete' : registrationReviewed && identityReviewed ? 'current' : 'upcoming', detail: readiness?.newOrders ? 'Can accept new orders' : termsAccepted ? 'Agreement accepted' : 'Check the seller agreement' },
+    { id: 'agreement', label: 'Agreement & go live', state: orderPause || readiness?.newOrders ? 'complete' : registrationReviewed && identityReviewed ? 'current' : 'upcoming', detail: orderPause ? orderPause.label : readiness?.newOrders ? 'Can accept new orders' : termsAccepted ? 'Agreement accepted' : 'Check the seller agreement' },
   ];
   const approvedForActivation = application.status === 'under_review' && application.applicationStage === 'approved_for_activation';
   const [
@@ -258,7 +273,7 @@ export default async function SellerApplicationPage({
     [application.locality, application.district].filter(Boolean).join(', '),
     since ? 'Seller since ' + sellerRecordDate.format(since) : application.applicationReference,
   ].filter((part): part is string => Boolean(part));
-  const status = restricted ? { label: 'New orders paused' }
+  const status = restricted || orderPause ? { label: 'New orders paused' }
     : readiness?.newOrders ? { label: 'Active', good: true }
     : { label: (approvedForActivation ? 'approved for activation' : application.status.replaceAll('_', ' ')).replace(/^./, letter => letter.toUpperCase()) };
   const work = [
@@ -466,6 +481,8 @@ export default async function SellerApplicationPage({
         {detailsAccess && independent && <Link className="section-link inline-flex min-h-12 items-center" href={'/admin/sellers?seller='+encodeURIComponent(id)}>Manage seller details</Link>}
         {canSeeOverview && <Link className="section-link inline-flex min-h-11 items-center" href={withAdminReturnTo(recordHref+'?tab=overview',backHref)}>Seller overview</Link>}
       </div>
+      {upgradeForm}
+      {upgradeReview&&<UpgradeCheck key={upgradeReview.revision} initial={upgradeReview} sellerId={id} actor={staff.id} staff/>}
       {!reviewing && requestedChanges}
       <SellerRecord
         name={submission?.tradingName || sellerName} avatar={publicPhoto ? '/api/profile-media/' + encodeURIComponent(publicPhoto.id) : undefined}
@@ -592,7 +609,7 @@ export default async function SellerApplicationPage({
               : <p>Current government ID and Managed Maker agreement acceptance have not been supplied. Request changes before approving activation.</p>}
           </CardContent></Card> : null}
           <div id="seller-managed-program" className="scroll-mt-28">
-            <ManagedProgramReview sellerId={application.id} workspace={managedProgram} canReviewPaymentTransfers={allowedFinance} canReviewPaymentHistory={can(staff, 'payout.approve') && independent} />
+            <ManagedProgramReview transitionReviewer={staff.role==='super_admin'&&application.userId!==staff.id?staff.id:null} sellerId={application.id} workspace={managedProgram} canReviewPaymentTransfers={allowedFinance} canReviewPaymentHistory={can(staff, 'payout.approve') && independent} />
           </div>
           <Card>
             <CardHeader>

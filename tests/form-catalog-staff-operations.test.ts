@@ -121,9 +121,9 @@ function fixture(fields: unknown[] = [{ id: 'context_note', key: 'context_note',
     CREATE TABLE seller_participation_profiles(seller_id TEXT PRIMARY KEY,participation_route TEXT,application_stage TEXT,commercial_model TEXT,
       legal_seller_reference TEXT,invoice_issuer_reference TEXT,payout_beneficiary_reference TEXT,managed_agreement_version TEXT,
       managed_agreement_language TEXT,managed_agreement_accepted_at INTEGER,version INTEGER,updated_at INTEGER);
-    CREATE TABLE shipping_jobs(id TEXT PRIMARY KEY,order_id TEXT,status TEXT);
+    CREATE TABLE shipping_jobs(id TEXT PRIMARY KEY,order_id TEXT,direction TEXT NOT NULL,status TEXT);
     CREATE TABLE parcel_cash_records(id TEXT PRIMARY KEY,shipping_job_id TEXT,status TEXT);
-    INSERT INTO shipping_jobs VALUES ('job-one','order-one','delivery_failed');
+    INSERT INTO shipping_jobs VALUES ('job-one','order-one','outbound','delivery_failed');
     INSERT INTO users VALUES ('admin','active','Administrator');
     INSERT INTO user_roles VALUES ('admin','super_admin');
     CREATE TABLE categories(id TEXT PRIMARY KEY,parent_id TEXT,slug TEXT UNIQUE,name_en TEXT,name_ne TEXT,is_active INTEGER,sort_order INTEGER,created_at INTEGER,updated_at INTEGER);

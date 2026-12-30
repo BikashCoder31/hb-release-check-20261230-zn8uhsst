@@ -1,3 +1,4 @@
+import { putSellerProof, sellerProofId } from '@/lib/sellers/proof-storage';
 import {registrationAddressIssue} from '@/lib/sellers/registration-address';
 import { env } from 'cloudflare:workers';
 import {protectedRegistrationFields} from '@/lib/sellers/registration-protection';
@@ -135,8 +136,8 @@ async function save(request: Request, update: boolean) {
       uploads.push({ field, kind, file });
     }
     for (const { field, kind, file } of uploads) {
-      const id = crypto.randomUUID(), objectKey = `private/seller-documents/${sellerId}/${id}`;
-      await requireMediaBucket(bindings).put(objectKey, file.stream(), { httpMetadata: { contentType: file.type }, customMetadata: { sellerId, documentKind: kind } });
+      const id = sellerProofId(bindings, crypto.randomUUID()), objectKey = `private/seller-documents/${sellerId}/${id}`;
+      await putSellerProof(bindings, requireMediaBucket(bindings), objectKey, file, { httpMetadata: { contentType: file.type }, customMetadata: { sellerId, documentKind: kind } });
       const document = { id, kind, objectKey, originalName: file.name.slice(0, 180), mimeType: file.type, sizeBytes: file.size };
       documents[field] = document; newDocuments.push(document);
     }

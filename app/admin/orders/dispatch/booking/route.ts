@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { requireStaffApi, StaffAuthorizationError } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
 import { safeCourierUrl } from '@/lib/delivery/validation';
+import { bulkBookingAccess } from '@/lib/delivery/bulk-booking';
 import { sendPendingOrderUpdates } from '@/lib/email/send-order-updates';
 import { FormRuntimeError } from '@/lib/forms/runtime';
 import {
@@ -36,6 +37,8 @@ export async function POST(request: Request) {
       request.headers.get(ACTOR_INTENT_HEADER) ?? undefined;
     const staff = await requireStaffApi('order.manage', { intendedActorId });
     const body = await readBoundedJsonObject(request);
+    if (body.batch !== undefined && (!intendedActorId || body.action !== 'assign'))
+      return reply({ error: 'Reopen Dispatch to book several pickups.' }, 403);
     const {
       orderId,
       sellerId,
@@ -139,6 +142,7 @@ export async function POST(request: Request) {
       .bind(requestId, orderId, sellerId, staff.id, action)
       .first<{ jobId: string }>();
     let targetId = prior?.jobId;
+    const batch = prior ? undefined : await bulkBookingAccess(db, staff.id, {orderId, sellerId}, body.batch);
     if (prior && jobId !== null && prior.jobId !== jobId) {
       return reply(
         { error: 'This request belongs to a different parcel.' },
@@ -166,7 +170,7 @@ export async function POST(request: Request) {
           actorId: staff.id,
           requestId: `${requestId}-prepare`,
           now: Date.now(),
-        });
+        }, batch?.guards);
       }
       const [prepared] =
         current.version === null
@@ -197,7 +201,7 @@ export async function POST(request: Request) {
       now: Date.now(),
       ...booking,
       form: { requestId, versionId: form.versionId, answers: form.answers },
-    });
+    }, undefined, batch?.guards);
     await sendPendingOrderUpdates({ orderId });
     return reply({ ok: true });
   } catch (error) {

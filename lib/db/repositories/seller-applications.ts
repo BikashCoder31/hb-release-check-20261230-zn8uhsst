@@ -1579,15 +1579,36 @@ export async function reviewSellerApplication(
   return { from: transition.from, to: transition.to };
 }
 
+const staffOnlyEvidence = `CASE WHEN d.kind='bank_verification' OR p.participation_route='managed_maker' OR (d.kind IN ('representative_identity','pan_certificate')
+      AND (EXISTS(SELECT 1 FROM managed_maker_application_details details WHERE details.seller_id=d.seller_id)
+        OR EXISTS(SELECT 1 FROM seller_route_transition_applications transition WHERE transition.seller_id=d.seller_id AND transition.from_route='managed_maker')))
+      THEN 1 ELSE 0 END`;
+
+// Never log bytes, private metadata, original names, object paths or payment details.
+export async function recordStaffDocumentAccess(database: D1Database, actorId: string, documentId: string,
+  document: { objectKey: string; originalName: string; mimeType: string }, type: 'payout' | 'original') {
+  const authority = await staffMutationGuard(database, actorId, 'seller.application.review', ManagedMakerAuthorityError);
+  const id = crypto.randomUUID();
+  await database.batch([
+    ...authority.statements,
+    database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(
+      SELECT 1 FROM seller_documents d LEFT JOIN seller_participation_profiles p ON p.seller_id=d.seller_id
+      WHERE d.id=? AND HEX(d.id)=HEX(?) AND HEX(d.object_key)=HEX(?) AND HEX(d.original_name)=HEX(?) AND HEX(d.mime_type)=HEX(?)
+      AND (?='super_admin' OR (${staffOnlyEvidence})=0)
+    ) THEN 1 ELSE 0 END`).bind(id, documentId, documentId, document.objectKey, document.originalName, document.mimeType, authority.role),
+    database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(id),
+    database.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,created_at)
+       VALUES (?,?,'seller_document.viewed','seller_document',?,?,?)`)
+      .bind(crypto.randomUUID(), actorId, documentId, type === 'payout' ? 'Viewed submitted payout details' : 'Opened original proof', Date.now()),
+  ]);
+}
+
 export async function getSellerDocumentForStaff(database: D1Database, documentId: string, actorId: string): Promise<{
   objectKey: string; originalName: string; mimeType: string;
 } | null> {
   const authority = await staffMutationGuard(database, actorId, 'seller.application.review', ManagedMakerAuthorityError);
   const document = await database.prepare(`SELECT d.object_key AS objectKey,d.original_name AS originalName,d.mime_type AS mimeType,
-    CASE WHEN d.kind='bank_verification' OR p.participation_route='managed_maker' OR (d.kind IN ('representative_identity','pan_certificate')
-      AND (EXISTS(SELECT 1 FROM managed_maker_application_details details WHERE details.seller_id=d.seller_id)
-        OR EXISTS(SELECT 1 FROM seller_route_transition_applications transition WHERE transition.seller_id=d.seller_id AND transition.from_route='managed_maker')))
-      THEN 1 ELSE 0 END AS managedPrivateEvidence
+    ${staffOnlyEvidence} AS managedPrivateEvidence
     FROM seller_documents d LEFT JOIN seller_participation_profiles p ON p.seller_id=d.seller_id WHERE d.id=? LIMIT 1`)
     .bind(documentId).first<{ objectKey: string; originalName: string; mimeType: string; managedPrivateEvidence: number }>();
   if (!document) return null;

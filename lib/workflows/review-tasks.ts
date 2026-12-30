@@ -1,3 +1,4 @@
+import {readControl} from '../control-centre/access';
 import { logDatabaseFailure } from '../db/safe-error';
 import {pendingCategoryReviewSql} from '../products/review-queue';
 import {applicationEvents,type ActivityFields} from '../admin/activity';
@@ -356,20 +357,198 @@ async function nativeReviewOwnerStatements(db:D1Database,row:TaskRow,context:{ac
  ...(row.sourceType==='order_response'?[db.prepare('UPDATE order_response_cases SET owner_id=?,revision=revision+1 WHERE id=?').bind(ownerId,row.sourceId)]:[]),
  ...(row.sourceType==='payment_exception'?[db.prepare('UPDATE manual_payment_exceptions SET owner_id=?,revision=revision+1,updated_at=? WHERE id=?').bind(ownerId,context.now,row.sourceId),...(context.actorId?[db.prepare('INSERT INTO manual_payment_exception_events(id,exception_id,revision,actor_id,owner_id,backup_id,state,note,next_update_at,created_at) SELECT ?,id,revision,?,owner_id,backup_id,state,?,next_update_at,? FROM manual_payment_exceptions WHERE id=?').bind(crypto.randomUUID(),context.actorId,'Shared task responsibility changed; original task receipt retains the reason',context.now,row.sourceId)]:[])]:[])];
 }
-export async function assignReviewTask(db:D1Database,context:CommandContext,input:{taskId:string;ownerId:string|null;reason:string}):Promise<void>{
- if(typeof input.reason!=='string'||input.reason.trim().length<10||input.reason.length>1000)throw new ReviewTaskConflict('Explain the assignment in 10 to 1000 characters.');
- const row=await db.prepare(`SELECT ${columns} FROM review_tasks WHERE id=?`).bind(input.taskId).first<TaskRow>();if(!row)throw new ReviewTaskConflict('Review task is unavailable.');
- if(row.sourceType==='product_priority')throw new ReviewTaskConflict('Use the priority case to confirm owner, backup and the next update together.');
- const current=await source(db,row.sourceType,row.sourceId,context.now);if(current.assigneeOnlyId&&input.ownerId!==current.assigneeOnlyId)throw new ReviewTaskConflict('A version-specific personal acknowledgment remains with its exact assigned reader.');
- const actor=await authority(db,context.actorId,current),assignee=input.ownerId?await authority(db,input.ownerId,current,row.sourceType!=='team_governance'):null;
- const identity={action:'review_task.assigned',subjectType:'review_task',subjectId:row.id},receipt=await commandReceipt(db,context,identity,input);if(receipt.replayed)return;
- if(context.expectedRevision!==String(row.revision)||current.revision!==row.sourceRevision||!needsReview(current))throw new ReviewTaskConflict('Review source or assignment changed; refresh the task.');
- const {teamUserAvailable,teamAvailabilityGuards}=await import('../operations/team-governance'),availability:D1PreparedStatement[]=[];
- for(const id of [...(actor.role!=='super_admin'?[context.actorId]:[]),...(input.ownerId?[input.ownerId]:[])]){if(!await teamUserAvailable(db,id,context.now))throw new ReviewTaskConflict('The selected responder is currently unavailable.');availability.push(...teamAvailabilityGuards(db,id));}
- const previousOwnerId=current.initialReviewerId??row.ownerId,changed=previousOwnerId!==input.ownerId,assignment={taskId:row.id,revision:row.revision+(changed?1:0),ownerId:input.ownerId,previousOwnerId,sourceRevision:row.sourceRevision},result={...assignment,sourceType:row.sourceType,sourceId:row.sourceId,reason:input.reason.trim()},helper=await import('../operations/review-task-assignment-notices'),key=await helper.reviewAssignmentKey(context.actorId,context.requestId,row.id);
- const statements=[...actor.statements,...(assignee?.statements??[]),...availability,...guard(db,current.predicate,current.values),...guard(db,"EXISTS(SELECT 1 FROM review_tasks WHERE id=? AND revision=? AND source_revision=? AND COALESCE(owner_id,'')=?)",[row.id,row.revision,row.sourceRevision,row.ownerId??'']),
- ...(changed?await nativeReviewOwnerStatements(db,row,context,input.ownerId):[]),...(changed?[db.prepare('UPDATE review_tasks SET owner_id=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?').bind(input.ownerId,context.now,row.id,row.revision)]:[]),receipt.insert(result),...(changed?await helper.reviewTaskAssignmentNoticeStatements(db,{key,actorId:context.actorId,now:context.now,assignment}):[])];
- try{await db.batch(statements);}catch(error){const replay=await commandReceipt(db,context,identity,input);if(replay.replayed)return;throw error;}
+export async function assignReviewTask(
+  db: D1Database,
+  context: CommandContext & { authSubject?: string },
+  input: {
+    taskId: string;
+    ownerId: string | null;
+    reason: string;
+    nextStep?: string;
+  },
+): Promise<void> {
+  if (
+    input.nextStep !== undefined &&
+    (typeof input.nextStep !== 'string' ||
+      input.nextStep.trim().length < 10 ||
+      input.nextStep.length > 400 ||
+      /[\p{Cc}]/u.test(input.nextStep))
+  )
+    throw new ReviewTaskConflict(
+      'Give the next step in 10 to 400 characters on one line.',
+    );
+  if (
+    typeof input.reason !== 'string' ||
+    input.reason.trim().length < 10 ||
+    input.reason.length > 1000
+  )
+    throw new ReviewTaskConflict(
+      'Explain the assignment in 10 to 1000 characters.',
+    );
+  const row = await db
+    .prepare(`SELECT ${columns} FROM review_tasks WHERE id=?`)
+    .bind(input.taskId)
+    .first<TaskRow>();
+  if (!row) throw new ReviewTaskConflict('Review task is unavailable.');
+  if (row.sourceType === 'product_priority')
+    throw new ReviewTaskConflict(
+      'Use the priority case to confirm owner, backup and the next update together.',
+    );
+  const current = await source(db, row.sourceType, row.sourceId, context.now);
+  if (current.assigneeOnlyId && input.ownerId !== current.assigneeOnlyId)
+    throw new ReviewTaskConflict(
+      'A version-specific personal acknowledgment remains with its exact assigned reader.',
+    );
+  const actor = await authority(db, context.actorId, current),
+    assignee = input.ownerId
+      ? await authority(
+          db,
+          input.ownerId,
+          current,
+          input.nextStep === undefined && row.sourceType !== 'team_governance',
+        )
+      : null;
+  const identity = {
+      action: 'review_task.assigned',
+      subjectType: 'review_task',
+      subjectId: row.id,
+    },
+    receipt = await commandReceipt(db, context, identity, input);
+  if (receipt.replayed) return;
+  if (
+    context.expectedRevision !== String(row.revision) ||
+    current.revision !== row.sourceRevision ||
+    !needsReview(current)
+  )
+    throw new ReviewTaskConflict(
+      'Review source or assignment changed; refresh the task.',
+    );
+  const delegated = !!input.ownerId && input.ownerId !== context.actorId;
+  const handover =
+    delegated && initialRoutingSources.has(row.sourceType)
+      ? await readControl(db, 'reviewHandovers')
+      : null;
+  // Keep the existing self-claim, release and specialized assignment paths. The
+  // native HTTP command supplies the authenticated subject on every handover.
+  if (handover && context.authSubject !== undefined && !input.nextStep)
+    throw new ReviewTaskConflict(
+      'Open the task and add the next step before handing it over.',
+    );
+  if (handover && !handover.enabled)
+    throw new ReviewTaskConflict(
+      'New handovers are paused. The current owner can still work on this task.',
+    );
+  if (input.nextStep !== undefined) {
+    if (
+      !handover ||
+      !input.ownerId ||
+      !canHandTo(
+        current,
+        input.ownerId,
+        context.actorId,
+        current.initialReviewerId ?? row.ownerId,
+      )
+    )
+      throw new ReviewTaskConflict(
+        'Choose a different teammate who can open this task.',
+      );
+    if (
+      actor.role !== 'super_admin' &&
+      (current.initialReviewerId ?? row.ownerId ?? context.actorId) !==
+        context.actorId
+    )
+      throw new ReviewTaskConflict(
+        'The current owner or a Super Admin can hand over this task.',
+      );
+  }
+  const { teamUserAvailable, teamAvailabilityGuards } =
+      await import('../operations/team-governance'),
+    availability: D1PreparedStatement[] = [];
+  for (const id of [
+    ...(actor.role !== 'super_admin' ? [context.actorId] : []),
+    ...(input.ownerId ? [input.ownerId] : []),
+  ]) {
+    if (!(await teamUserAvailable(db, id, context.now)))
+      throw new ReviewTaskConflict(
+        'The selected responder is currently unavailable.',
+      );
+    availability.push(...teamAvailabilityGuards(db, id));
+  }
+  const previousOwnerId = current.initialReviewerId ?? row.ownerId,
+    changed = previousOwnerId !== input.ownerId,
+    assignment = {
+      taskId: row.id,
+      revision: row.revision + (changed ? 1 : 0),
+      ownerId: input.ownerId,
+      previousOwnerId,
+      sourceRevision: row.sourceRevision,
+    },
+    result = {
+      ...assignment,
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
+      reason: input.reason.trim(),
+      ...(input.nextStep !== undefined
+        ? { nextStep: input.nextStep.trim() }
+        : {}),
+    },
+    helper = await import('../operations/review-task-assignment-notices'),
+    key = await helper.reviewAssignmentKey(
+      context.actorId,
+      context.requestId,
+      row.id,
+    );
+  const statements = [
+    ...actor.statements,
+    ...(assignee?.statements ?? []),
+    ...availability,
+    ...(context.authSubject
+      ? guard(
+          db,
+          'EXISTS(SELECT 1 FROM users WHERE id=? AND HEX(auth_subject)=HEX(?))',
+          [context.actorId, context.authSubject],
+        )
+      : []),
+    ...guard(db, current.predicate, current.values),
+    ...guard(
+      db,
+      "EXISTS(SELECT 1 FROM review_tasks WHERE id=? AND revision=? AND source_revision=? AND COALESCE(owner_id,'')=?)",
+      [row.id, row.revision, row.sourceRevision, row.ownerId ?? ''],
+    ),
+    ...(changed
+      ? await nativeReviewOwnerStatements(db, row, context, input.ownerId)
+      : []),
+    ...(changed
+      ? [
+          db
+            .prepare(
+              'UPDATE review_tasks SET owner_id=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?',
+            )
+            .bind(input.ownerId, context.now, row.id, row.revision),
+        ]
+      : []),
+    receipt.insert(result),
+    ...(changed
+      ? await helper.reviewTaskAssignmentNoticeStatements(db, {
+          key,
+          actorId: context.actorId,
+          now: context.now,
+          assignment,
+        })
+      : []),
+    ...(handover?.guards() ?? []),
+  ];
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    const replay = await commandReceipt(db, context, identity, input);
+    if (replay.replayed) return;
+    if (handover && /constraint|guard|conflict/i.test(String(error)))
+      throw new ReviewTaskConflict(
+        'The task, access or schedule changed. Refresh before handing it over.',
+      );
+    throw error;
+  }
 }
 
 export interface ReviewCoverageInput{taskId:string;formerOwnerId:string|null;now:number;requestId?:string;expectedSource?:{sourceType:string;sourceId:string;sourceRevision:string;startedAt:number;dueAt:number;calendarVersion:string};}
@@ -487,4 +666,245 @@ async function routeReviewTaskCoverage(db:D1Database,input:ReviewCoverageInput,i
  return{state:ownerId?'settled':'gap',ownerId,changed:true};
 }
 /** Read through native authority; maintenance never impersonates a financial actor. */
-export async function reviewTaskAssignmentHistory(db:D1Database,actorId:string,taskId:string){const row=await db.prepare(`SELECT ${columns} FROM review_tasks WHERE id=?`).bind(taskId).first<TaskRow>();if(!row)throw new ReviewTaskConflict('Review task is unavailable.');const current=await source(db,row.sourceType,row.sourceId);const allowed=await authority(db,actorId,current);const result=await db.prepare("SELECT id,actor_id actorId,action,command_result_json resultJson,created_at occurredAt FROM audit_logs WHERE subject_type='review_task' AND subject_id=? AND action IN('review_task.assigned','review_task.coverage_rerouted') ORDER BY created_at,id LIMIT 100").bind(taskId).all<{id:string;actorId:string|null;action:string;resultJson:string;occurredAt:number}>();await db.batch([...allowed.statements,...guard(db,current.predicate,current.values)]);return result.results.map(event=>{const result=JSON.parse(event.resultJson)as{ownerId?:string|null;previousOwnerId?:string|null;reason?:string;system?:boolean};return{id:event.id,actorId:event.actorId,system:event.actorId===null,action:event.action,ownerId:result.ownerId??null,previousOwnerId:result.previousOwnerId??null,reason:result.reason??'Assignment changed',occurredAt:event.occurredAt};});}
+export async function reviewTaskAssignmentHistory(
+  db: D1Database,
+  actorId: string,
+  taskId: string,
+  newestFirst = false,
+) {
+  const row = await db
+    .prepare(`SELECT ${columns} FROM review_tasks WHERE id=?`)
+    .bind(taskId)
+    .first<TaskRow>();
+  if (!row) throw new ReviewTaskConflict('Review task is unavailable.');
+  const current = await source(db, row.sourceType, row.sourceId);
+  const allowed = await authority(db, actorId, current);
+  const result = await db
+    .prepare(
+      "SELECT id,actor_id actorId,action,command_result_json resultJson,created_at occurredAt FROM audit_logs WHERE subject_type='review_task' AND subject_id=? AND action IN('review_task.assigned','review_task.coverage_rerouted') ORDER BY " +
+        (newestFirst ? 'created_at DESC,id DESC' : 'created_at,id') +
+        ' LIMIT 100',
+    )
+    .bind(taskId)
+    .all<{
+      id: string;
+      actorId: string | null;
+      action: string;
+      resultJson: string;
+      occurredAt: number;
+    }>();
+  await db.batch([
+    ...allowed.statements,
+    ...guard(db, current.predicate, current.values),
+  ]);
+  return result.results.map((event) => {
+    const result = JSON.parse(event.resultJson) as {
+      ownerId?: string | null;
+      previousOwnerId?: string | null;
+      reason?: string;
+      nextStep?: string;
+      system?: boolean;
+    };
+    return {
+      id: event.id,
+      actorId: event.actorId,
+      system: event.actorId === null,
+      action: event.action,
+      ownerId: result.ownerId ?? null,
+      previousOwnerId: result.previousOwnerId ?? null,
+      reason: result.reason ?? 'Assignment changed',
+      ...(result.nextStep ? { nextStep: result.nextStep } : {}),
+      occurredAt: event.occurredAt,
+    };
+  });
+}
+
+function canHandTo(
+  current: Source,
+  id: string,
+  actor: string,
+  owner: string | null,
+) {
+  return (
+    !current.assigneeOnlyId &&
+    id !== actor &&
+    id !== owner &&
+    id !== current.ownerId &&
+    id !== current.backupId &&
+    !current.conflictIds?.includes(id) &&
+    (!current.allowedStaffIds || current.allowedStaffIds.includes(id))
+  );
+}
+
+// Read a bounded list for the exact open task. Only existing staff access
+// qualifies. No personal contact details, profiles or role lists go to the page.
+export async function reviewHandoverDesk(
+  db: D1Database,
+  actorId: string,
+  taskId: string,
+  search = '',
+) {
+  const now = Date.now();
+  const sourceState = await reviewTaskReminderSource(db, taskId, now);
+  if (!sourceState || sourceState.task.id !== taskId)
+    throw new ReviewTaskConflict('Review task is unavailable.');
+  const { task, current, needsAction, hasDeadline } = sourceState;
+  const reader = await authority(db, actorId, current);
+  const ownerId = current.initialReviewerId ?? task.ownerId;
+  const owned =
+    !ownerId || ownerId === actorId || reader.role === 'super_admin';
+  const supported =
+    needsAction &&
+    !current.assigneeOnlyId &&
+    initialRoutingSources.has(task.sourceType);
+  const control = supported
+    ? await readControl(db, 'reviewHandovers').catch(() => null)
+    : null;
+  const guards = [
+    ...reader.statements,
+    ...guard(db, current.predicate, current.values),
+    ...guard(
+      db,
+      "EXISTS(SELECT 1 FROM review_tasks WHERE id=? AND revision=? AND source_revision=? AND COALESCE(owner_id,'')=?)",
+      [task.id, task.revision, task.sourceRevision, task.ownerId ?? ''],
+    ),
+  ];
+  const history = await reviewTaskAssignmentHistory(db, actorId, taskId, true);
+  const ids = [
+    ...new Set(
+      [
+        ownerId,
+        ...history.flatMap((event) => [
+          event.actorId,
+          event.ownerId,
+          event.previousOwnerId,
+        ]),
+      ].filter((id): id is string => !!id),
+    ),
+  ];
+  const names = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 80) {
+    const batch = ids.slice(i, i + 80);
+    const people = await db
+      .prepare(
+        'SELECT id,display_name AS name FROM users WHERE id IN (' +
+          batch.map(() => '?').join(',') +
+          ')',
+      )
+      .bind(...batch)
+      .all<{ id: string; name: string }>();
+    for (const person of people.results)
+      names.set(person.id, staffName(person.name));
+  }
+  const { teamUserAvailable, teamAvailabilityGuards } =
+    await import('../operations/team-governance');
+  const available =
+    !!control?.enabled &&
+    owned &&
+    (reader.role === 'super_admin' ||
+      (await teamUserAvailable(db, actorId, now)));
+  const options: Array<{ id: string; name: string }> = [];
+  const candidateGuards: D1PreparedStatement[] = [];
+  const query = search.trim().slice(0, 80);
+  let more = false;
+  if (control?.enabled && owned && available) {
+    const people = await db
+      .prepare(`SELECT u.id,u.display_name AS name FROM users u
+      WHERE u.status='active' AND u.id<>? AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role IN ('admin','super_admin'))
+        AND INSTR(LOWER(u.display_name),LOWER(?))>0
+        AND COALESCE((SELECT a.available FROM team_availability a WHERE a.user_id=u.id
+          AND a.starts_at<=? AND a.ends_at>? ORDER BY a.revision DESC LIMIT 1),1)=1
+      ORDER BY u.display_name,u.id LIMIT 21`)
+      .bind(actorId, query, now, now)
+      .all<{ id: string; name: string }>();
+    more = people.results.length > 20;
+    for (const person of people.results.slice(0, 20)) {
+      if (!canHandTo(current, person.id, actorId, ownerId)) continue;
+      try {
+        const recipient = await authority(db, person.id, current);
+        candidateGuards.push(
+          ...recipient.statements,
+          ...teamAvailabilityGuards(db, person.id),
+        );
+        options.push({ id: person.id, name: staffName(person.name) });
+      } catch (error) {
+        if (!(error instanceof ReviewTaskConflict)) throw error;
+      }
+    }
+    if (reader.role !== 'super_admin')
+      candidateGuards.push(...teamAvailabilityGuards(db, actorId));
+    candidateGuards.push(...control.guards());
+  }
+  let changed = false;
+  try {
+    await db.batch([...guards, ...candidateGuards]);
+  } catch (error) {
+    if (
+      !candidateGuards.length ||
+      !/constraint|guard|conflict/i.test(String(error))
+    )
+      throw error;
+    // A roster or control change can close the picker without hiding history.
+    await db.batch(guards);
+    changed = true;
+  }
+  const duplicateNames = new Set(
+    options
+      .filter(
+        (option, index) =>
+          options.findIndex((other) => other.name === option.name) !== index,
+      )
+      .map((option) => option.name),
+  );
+  if (duplicateNames.size) {
+    const { digestFormRequest } = await import('../forms/client-submission');
+    for (const option of options)
+      if (duplicateNames.has(option.name))
+        option.name +=
+          ' · ' + (await digestFormRequest([task.id, option.id])).slice(0, 6);
+  }
+  const name = (id: string | null) =>
+    id ? (names.get(id) ?? 'Former teammate') : 'Unassigned';
+  return {
+    sourceType: task.sourceType,
+    title: current.sellerName ?? current.recordTitle ?? null,
+    currentOwner: name(ownerId),
+    dueAt: hasDeadline ? task.dueAt : null,
+    form:
+      control?.enabled && owned && available && !changed
+        ? {
+            taskId: task.id,
+            revision: String(task.revision),
+            options,
+            query,
+            more,
+          }
+        : null,
+    blocked: !supported
+      ? null
+      : changed
+        ? 'The team or settings changed. Refresh the task before handing it over.'
+        : !control?.enabled
+          ? 'New handovers are paused. Existing assignments stay in place.'
+          : !owned
+            ? 'The current owner or a Super Admin can hand over this task.'
+            : !available
+              ? 'You are marked as away. Update your availability before handing over work.'
+              : null,
+    history: history.map((event) => ({
+      id: event.id,
+      occurredAt: event.occurredAt,
+      actor: event.system ? 'System' : name(event.actorId),
+      from: name(event.previousOwnerId),
+      to: name(event.ownerId),
+      reason: event.reason,
+      nextStep: event.nextStep ?? null,
+    })),
+  };
+}
+function staffName(raw: string | null) {
+  const name = raw?.trim();
+  return !name || name.includes('@') || /\d{7}/.test(name)
+    ? 'Staff member'
+    : name;
+}

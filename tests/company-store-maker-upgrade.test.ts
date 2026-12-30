@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { readFile, readdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
@@ -31,7 +31,9 @@ void test('upgrade refuses an occupied preview and never overwrites a backup', a
   const address=server.address();assert.ok(address&&typeof address==='object');
   try {await assert.rejects(assertReadinessPreviewStopped(address.port),/occupied/);}
   finally {await new Promise<void>((done,reject)=>server.close(error=>error?reject(error):done()));}
-  const directory=await mkdtemp(resolve(tmpdir(),'hastabazaar-upgrade-backup-'));
+  // macOS can expose its temporary directory through /var -> /private/var.
+  // Test exclusive backup creation against the actual directory.
+  const directory=await realpath(await mkdtemp(resolve(tmpdir(),'hastabazaar-upgrade-backup-')));
   const sqlite=await oldDatabase();
   try {
     const target=resolve(directory,'preserve.sqlite');await writeFile(target,'existing backup');

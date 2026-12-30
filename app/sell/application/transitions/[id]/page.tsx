@@ -1,3 +1,5 @@
+import {upgradeFeeText} from '@/lib/managed-commerce/upgrade-contract';
+import {fixedQuote} from '@/lib/managed-commerce/upgrade-receipt';
 import {env} from 'cloudflare:workers';
 import Link from 'next/link';
 import {notFound} from 'next/navigation';
@@ -11,6 +13,9 @@ export const dynamic='force-dynamic';
 export default async function TransitionHistory({params,searchParams}:{params:Promise<{id:string}>;searchParams?:Promise<{beforeAt?:string;beforeId?:string;auditAt?:string;auditId?:string}>}) {
   const {id}=await params;const customer=await requireCustomerPage(`/sell/application/transitions/${encodeURIComponent(id)}`);const db=requireDatabase(env as unknown as {DB?:D1Database});
   if(id.length>191||!await db.prepare(`SELECT 1 FROM seller_route_transition_applications t JOIN seller_profiles s ON s.id=t.seller_id WHERE t.id=? AND s.user_id=?`).bind(id,customer.userId).first())notFound();
+  const payment=await db.prepare(`SELECT created_at AS at,json_extract(next_json,'$.amount') AS amount FROM audit_logs
+    WHERE subject_type='seller_route_transition' AND subject_id=? AND actor_id=? AND action='seller.upgrade_fee.simulated' LIMIT 1`)
+    .bind(id,customer.userId).first<{at:number;amount:number}>();
   const query=await searchParams;
   function cursor(at?:string,key?:string){if(!at&&!key)return undefined;const createdAt=Number(at);if(!at||!key||!/^\d+$/.test(at)||!Number.isSafeInteger(createdAt)||key.length>191)notFound();return {createdAt,id:key};}
   const answerCursor=cursor(query?.beforeAt,query?.beforeId);const auditCursor=cursor(query?.auditAt,query?.auditId);
@@ -24,15 +29,18 @@ export default async function TransitionHistory({params,searchParams}:{params:Pr
   const link=(kind:'answer'|'audit',next:{id:string;createdAt:number})=>{const values=new URLSearchParams();if(query?.beforeAt&&query.beforeId){values.set('beforeAt',query.beforeAt);values.set('beforeId',query.beforeId);}if(query?.auditAt&&query.auditId){values.set('auditAt',query.auditAt);values.set('auditId',query.auditId);}values.set(kind==='answer'?'beforeAt':'auditAt',String(next.createdAt));values.set(kind==='answer'?'beforeId':'auditId',next.id);return `${base}?${values}`;};
   return <main className="shell min-w-0 space-y-6 py-10"><Link href="/sell/application#registered-transition" className="section-link">Back to application progress</Link>
     <h1 className="section-title">Your registration request history</h1><p>Original accepted agreements and saved review answers. A later correction keeps earlier records.</p>
+    {payment&&<p className="rounded-lg border p-3">Practice payment · NPR {(payment.amount/100).toFixed(2)} · {new Date(payment.at).toLocaleString('en-GB',{timeZone:'Asia/Kathmandu'})} Nepal time. No money moved.</p>}
     <section className="space-y-4"><h2 className="font-heading text-2xl">Accepted agreements</h2><p className="text-sm text-muted-foreground">Up to 50 submissions per page.</p>
       {audits.results.slice(0,50).map(row=>{
-        let terms:Record<string,unknown>|null=null;try{const parsed=JSON.parse(row.json);if(parsed.registeredTerms&&typeof parsed.registeredTerms==='object')terms=parsed.registeredTerms;}catch{/* Historical malformed evidence remains unavailable. */}
+        let fee='';let terms:Record<string,unknown>|null=null;try{const parsed=JSON.parse(row.json);if(parsed.registeredTerms&&typeof parsed.registeredTerms==='object')terms=parsed.registeredTerms;if(parsed.registeredTerms?.quote)fee=upgradeFeeText(fixedQuote(parsed.registeredTerms));}catch{/* Historical malformed evidence remains unavailable. */}
         return <article key={row.id} className="rounded-xl border p-4"><p>{new Date(row.createdAt).toLocaleString('en-GB',{timeZone:'Asia/Kathmandu'})} Nepal time</p>
+          {fee&&<p className="text-sm">Original practice fee · {fee}</p>}
           {terms&&typeof terms.document==='string'?<details className="mt-2"><summary className="cursor-pointer font-medium">Recorded English seller agreement · {typeof terms.commissionBps==='number'?`${terms.commissionBps/100}% commission`:'See original terms'}</summary><p className="mt-2 break-all text-xs">{typeof terms.agreementVersion==='string'?terms.agreementVersion:''}</p><div className="mt-3 whitespace-pre-wrap text-sm">{terms.document}</div></details>:<p>The original agreement needs review.</p>}</article>;
       })}
       {!audits.results.length?<p>No accepted agreement history on this page.</p>:null}
       {audits.results.length>50?<Link className="section-link" href={link('audit',audits.results[49])}>Older accepted agreements</Link>:null}
     </section>
+    {payment&&<p className="rounded-lg border p-3">Practice payment · NPR {(payment.amount/100).toFixed(2)} · {new Date(payment.at).toLocaleString('en-GB',{timeZone:'Asia/Kathmandu'})} Nepal time. No money moved.</p>}
     <section className="space-y-4"><h2 className="font-heading text-2xl">Saved form answers</h2>{answers.answers.map(answer=><AnswerDetails key={answer.id} answer={answer}/>)}{!answers.answers.length?<p>No saved form answers on this page.</p>:null}{answers.nextCursor?<Link className="section-link" href={link('answer',answers.nextCursor)}>Older form answers</Link>:null}</section>
   </main>;
 }

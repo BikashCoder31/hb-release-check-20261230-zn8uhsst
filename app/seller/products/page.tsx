@@ -1,3 +1,4 @@
+import { showControl } from '@/lib/control-centre/access';
 import { olderDraftSql } from '@/lib/products/draft-visibility';
 import { env } from 'cloudflare:workers';
 import Link from 'next/link';
@@ -13,7 +14,7 @@ import { getPublicMakerProfile } from '@/lib/db/repositories/customers';
 import { productClosureBlockers } from '@/lib/db/repositories/product-closure';
 import { listSellerProducts, type SellerProductRow } from '@/lib/db/repositories/products';
 import { loadQueryPresentationConfig, queryFieldPresentation } from '@/lib/catalog/shop-query';
-import { getSellerReadiness } from '@/lib/sellers/readiness';
+import { getStudioReadiness } from '@/lib/sellers/studio-readiness';
 import { variantPricingMode } from '@/lib/products/variant-pricing';
 import { publicProductEligibility, publicProductVisibility } from '@/lib/products/eligibility';
 import { publicCatalogueInventory } from '@/lib/products/public-catalogue-query';
@@ -37,6 +38,7 @@ function matchesStatus(product: CatalogueRow, status: string) {
   if (status === 'all') return true;
   if (status === 'hidden') return product.status === 'published' && Boolean(product.hiddenBy);
   if (status === 'published') return product.status === 'published' && !product.hiddenBy;
+  if (status === 'draft' && product.request === 'help') return false;
   if (status === 'pending') return ['submitted', 'under_review', 'approved'].includes(state);
   if (status === 'out_of_stock') return product.status === 'published' && product.inventoryQuantity === 0;
   return state === status;
@@ -54,6 +56,9 @@ export default async function SellerProductsPage({
   const activeStatus = tabs.some(([value]) => value === status) || legacyFilters.includes(status) ? status : 'all';
   const search = (q ?? '').trim().slice(0, 160);
   const database = requireDatabase(env as unknown as { DB?: D1Database });
+  const [priceRequests, templates] = await Promise.all([
+    showControl(database, 'prices', sellerId), showControl(database, 'listingTemplates', sellerId),
+  ]);
   const now = new Date().getTime();
   const { stock, pendingCounts } = publicCatalogueInventory(database);
   const [listings, presentation, publicShop, sales, workspaces, inventory, readiness, pricing] = await Promise.all([
@@ -82,7 +87,7 @@ export default async function SellerProductsPage({
       (EXISTS(SELECT 1 FROM product_publication_links l WHERE l.product_id=products.id) OR
        EXISTS(SELECT 1 FROM product_offer_heads h WHERE h.product_id=products.id AND h.inventory_mapped=1)) AS offerManaged
       FROM products WHERE products.seller_id=?`).bind(sellerId).all<{ id: string; quantity: number; offerManaged: number; pendingCounts: number; eligible: number; ownerPaused: number; visible: number; hiddenBy: 'seller' | 'staff' | null }>(),
-    getSellerReadiness(database, sellerId, now).catch(() => null),
+    getStudioReadiness(database, sellerId, now).catch(() => null),
     variantPricingMode(database).catch(() => null),
   ]);
   const searchField = queryFieldPresentation('seller.product-filter', presentation.config, 'q', {
@@ -113,7 +118,7 @@ export default async function SellerProductsPage({
     const state = product.status === 'archived' ? undefined : displayStatus(draft?.state);
     return {
       ...product,
-      priceDraftId: product.status === 'published' ? draft?.id : undefined,
+      priceDraftId: priceRequests && product.status === 'published' ? draft?.id : undefined,
       displayStatus: state,
       hiddenBy: availableStock.get(product.id)?.hiddenBy,
       ownerPaused: Boolean(availableStock.get(product.id)?.ownerPaused),
@@ -164,6 +169,7 @@ export default async function SellerProductsPage({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/seller/products/intakes?view=drafts" className="section-link inline-flex min-h-11 items-center">Manage drafts</Link>
+          <Link href="/seller/products/intakes?view=help" className="section-link inline-flex min-h-11 items-center">Help requests</Link>
           <Link href="/seller/analytics" className="section-link">Sales &amp; inventory</Link>
           {publicShop ? <Link className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold hover:bg-[#EBE2D0]" href={`/makers/${publicShop.id}`}><Eye className="size-4" /> View shop</Link> : null}
           <Button nativeButton={false} className="hidden min-h-11 bg-[#A8232E] text-white hover:bg-[#8D1D27] md:inline-flex" render={<Link href="/seller/products/new" />}><PackagePlus /> Add product</Button>
@@ -192,7 +198,7 @@ export default async function SellerProductsPage({
       </div>
       {searchField.helpText ? <p id="seller-product-search-help" className="text-sm text-muted-foreground">{searchField.helpText}</p> : null}
       {presentation.unavailable ? <output className="block text-sm text-muted-foreground">Search presentation is unavailable. Standard search remains available.</output> : null}
-      {rows.length ? <ProductCatalogue key={JSON.stringify([seller.userId, activeStatus, search])} rows={rows} ownerId={seller.userId} pricing={pricing} /> : (
+      {rows.length ? <ProductCatalogue key={JSON.stringify([seller.userId, activeStatus, search])} rows={rows} ownerId={seller.userId} pricing={pricing} templates={templates} /> : (
         <SellerEmpty icon={PackagePlus}
           title={search || activeStatus !== 'all' ? 'No products match this view' : 'Add your first product'}
           description={search || activeStatus !== 'all' ? 'Change the search or status filter to see other listings.' : 'Add photos, price and details, then send your product for review.'}

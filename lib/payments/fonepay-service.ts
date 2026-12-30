@@ -38,7 +38,9 @@ export function checkoutFonepay(
   };
 }
 
-export async function paymentClient(
+// Local service checks use only this branch. An unavailable simulator can
+// never fall back to merchant settings or open a network connection.
+export function localPaymentClient(
   db: D1Database,
   target: FonepayTarget,
   simulate = false,
@@ -64,6 +66,16 @@ export async function paymentClient(
       },
     };
   }
+  return null;
+}
+
+export async function paymentClient(
+  db: D1Database,
+  target: FonepayTarget,
+  simulate = false,
+) {
+  const local = localPaymentClient(db, target, simulate);
+  if (local) return local;
   const config = readMerchant(process.env, true);
   if (simulate || !config || target.terminalId !== config.terminalId ||
       target.deliverySellerId !== config.deliverySellerId ||

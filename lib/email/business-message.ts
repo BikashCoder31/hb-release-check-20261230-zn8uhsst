@@ -1,5 +1,6 @@
 import { emailDate, emailMoney, type EmailActor, type EmailFact, type EmailLayout } from './message-layout';
 import { MANUAL_BANK_TRANSFER_WINDOW_MS } from '../payments/manual-payment-deadline';
+import { bankAccountReviewNotice } from '../payments/issued-bank-account';
 import { BANK_TRANSFER_CONFIRMATION_NOTICE, BANK_TRANSFER_REPORT_REQUIREMENTS, ONE_HOUR_BANK_TRANSFER_NOTICE } from '../commerce/order-presentation';
 import { bankTransferSubjects, reviewMessages } from '../operations/message-event-catalog';
 
@@ -21,6 +22,7 @@ export interface BusinessEmailData {
   amountPaisa?: number;
   receivedPaisa?: number;
   awaitingBankVerification?: boolean;
+  requiresAccountReview?: boolean;
   issuedAt?: number;
   deadlineAt?: number;
   paidAt?: number;
@@ -104,6 +106,11 @@ export function businessEmailLayout(data: BusinessEmailData, link: URL): EmailLa
 
   const oneHourWindow = data.deadlineAt != null && data.issuedAt != null &&
     data.deadlineAt - data.issuedAt === MANUAL_BANK_TRANSFER_WINDOW_MS;
+  if (customer && data.requiresAccountReview && (data.template === 'business.payment.reminder' ||
+    data.template === 'business.payment.order' && data.subject === bankTransferSubjects.issued)) {
+    return layout('Hastabazaar', 'Bank details need review', 'Check your payment status',
+      bankAccountReviewNotice, 'Open payment page', { navy: true });
+  }
   if (customer && data.template === 'business.payment.reminder') {
     return layout('Your turn', 'Bank transfer reminder', 'Your bank transfer is due',
       (oneHourWindow ? 'Complete the transfer and report it before the order’s payment deadline.'

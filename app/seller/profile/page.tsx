@@ -3,6 +3,9 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { LockKeyhole } from 'lucide-react';
 import { SellerProfileForm } from '@/components/seller/seller-profile-form';
+import { ShopHoliday } from '@/components/seller/shop-holiday';
+import { showControl } from '@/lib/control-centre/access';
+import { holidayEditor } from '@/lib/sellers/holiday-mode';
 import {PublicProfileEditor} from '@/components/seller/public-profile-editor';
 import {getPublicProfileWorkspace} from '@/lib/sellers/public-profile';
 import {PublicProfileError} from '@/lib/sellers/public-profile-types';
@@ -42,7 +45,11 @@ export default async function SellerProfilePage({ searchParams }: {
   const allowed = await Promise.all(answers.map((answer) =>
     authorizeFormAnswerRead(db, { id: seller.userId, role: 'seller' }, answer)));
   if (allowed.some((value) => !value)) notFound();
-  const publicShop = await getPublicMakerProfile(db, seller.sellerId);
+  const [publicShop,stories] = await Promise.all([
+    getPublicMakerProfile(db, seller.sellerId),
+    showControl(db, 'shopStories', seller.sellerId),
+  ]);
+  const holiday = await holidayEditor(db, { ...seller, sellerId: seller.sellerId });
   return (
     <div>
       <SellerHeading
@@ -56,6 +63,8 @@ export default async function SellerProfilePage({ searchParams }: {
           </Link>
         ) : null}
       </SellerHeading>
+      {holiday && <ShopHoliday key={seller.sellerId + ':' + holiday.state.revision}
+        sellerId={seller.sellerId} actorId={seller.userId} {...holiday} />}
       <div className="mt-6 flex items-start gap-3 rounded-xl border bg-secondary/70 p-4 text-sm leading-6">
         <LockKeyhole className="mt-1 size-5 shrink-0 text-primary" />
         <p>
@@ -63,7 +72,9 @@ export default async function SellerProfilePage({ searchParams }: {
         </p>
       </div>
       <h2 className="mt-5 font-semibold">What needs your attention</h2>
-      <p className="mb-4 text-sm">{publicShop ? 'Your shop profile is public. Open a section below to update it.' : 'Your shop profile isn’t public yet. Check your details below.'}</p>
+      <p className="mb-4 text-sm">{!publicShop ? 'Your shop profile isn’t public yet. Check your details below.' :
+        stories ? 'Your shop profile is public. Open a section below to update it.' :
+        'Your shop is public. Your story and workshop are hidden for now. You can still send changes for review. A Super Admin can show the story again.'}</p>
       <PublicProfileEditor key={`${seller.sellerId}:${seller.userId}`} sellerId={seller.sellerId} workspace={workspace}/>
       <details className="mt-4 rounded-xl border bg-white p-4"><summary className="min-h-11 cursor-pointer content-center font-semibold">Contact details and addresses</summary>
       <ProfileContactLocations key={`contacts:${seller.sellerId}:${seller.userId}`} sellerId={seller.sellerId} ownerId={seller.userId} workspace={contacts}/>

@@ -1,3 +1,5 @@
+import { ApprovalCentre } from '@/components/admin/approval-centre';
+import { showControl } from '@/lib/control-centre/access';
 import { AdminPageTitle } from '@/components/admin/page-help';
 import {SharedReviewQueue} from '@/components/admin/shared-review-queue';
 import {OverviewOrdersByStage,OverviewWorkSummaries,TodayWorkSummaries} from '@/components/admin/overview-work-summaries';
@@ -35,7 +37,6 @@ import {
   LifeBuoy,
   Undo2,
   Wallet,
-  ShieldCheck,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -66,6 +67,7 @@ export default async function AdminDashboardPage({ searchParams }: {
   staff={...staff,role:reader.role,permissions:reader.permissions};
   const bindings=env as unknown as Record<string,string|undefined>,scope={...formHealthRuntimeScope(bindings),now},email=readEmailHealthRuntimeConfig(bindings,now),rawExpected=bindings.SYSTEM_HEALTH_EXPECTED_SINCE,expected=rawExpected&&/^\d+$/.test(rawExpected)?Number(rawExpected):NaN;
   const financeAllowed=can(staff,'payout.prepare')||can(staff,'refund.approve.standard');
+  const showApprovals = staff.role === 'super_admin' && await showControl(database, 'approvalCentre');
   const {stats,reviewTasks,finance,workItems,today: jobs}=await readAdminJobs(database,staff,returnTo,bindings,await headers());
   const marketplace=staff.role === 'super_admin' ? await getSuperAdminMarketplaceSummary(database, staff.role, now, period).catch(()=>null) : null;
   const health=can(staff,'system.health.view')?await readSystemHealthWorkspace(database,staff.id,{...scope,expectedSince:email.expectedSince,systemExpectedSince:Number.isSafeInteger(expected)&&expected>0&&expected<=now?expected:null}).catch(()=>null):undefined;
@@ -182,7 +184,7 @@ export default async function AdminDashboardPage({ searchParams }: {
             <p id="marketplace-period-description">{range.description}</p>
             <p>Approval and review counts show the current status of sellers who signed up in this period.</p>
           </div>
-          <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <dl className="dashboard-columns grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               { label: 'Users registered', value: marketplace.users.total, detail: 'Accounts signed up in this period' },
               { label: 'Seller sign-ups', value: marketplace.sellers.total, detail: 'All stages, including Managed Makers' },
@@ -214,7 +216,7 @@ export default async function AdminDashboardPage({ searchParams }: {
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold tabular-nums" aria-label={`Rank ${index + 1}`}>{index + 1}</span>
                       <span className="min-w-0 pt-1 font-semibold [overflow-wrap:anywhere]">{seller.sellerName}</span>
                     </div>
-                    <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 text-sm sm:min-w-80">
+                    <dl className="dashboard-columns dashboard-pairs grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 text-sm sm:min-w-80">
                       <div className="min-w-0"><dt className="text-xs text-muted-foreground">Delivered sales</dt><dd className="mt-1 font-semibold tabular-nums [overflow-wrap:anywhere]">{money.format(seller.salesPaisa / 100)}</dd></div>
                       <div className="min-w-0"><dt className="text-xs text-muted-foreground">Orders</dt><dd className="mt-1 tabular-nums [overflow-wrap:anywhere]">{count.format(seller.orderCount)}</dd></div>
                       <div className="min-w-0"><dt className="text-xs text-muted-foreground">Items</dt><dd className="mt-1 tabular-nums [overflow-wrap:anywhere]">{count.format(seller.unitsDelivered)}</dd></div>
@@ -261,56 +263,14 @@ export default async function AdminDashboardPage({ searchParams }: {
           ))}
         </div>
       </section>
-      {stats?.approvals ? (
-        <section
-          className="rounded-3xl border border-primary/20 bg-secondary/60 p-6"
-          aria-labelledby="approval-heading"
-        >
-          <h2
-            id="approval-heading"
-            className="flex items-center gap-2 font-heading text-2xl"
-          >
-            <ShieldCheck className="size-5" />
-            Pending confirmations
-          </h2>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Review Admin requests and existing pending records. Your Super Admin
-            decisions apply directly, subject to validation and effective dates.
-          </p>
-          <div className="mt-5 grid gap-3 md:grid-cols-3">
-            {[
-              {
-                label: 'Payout approvals',
-                value: stats.approvals.payouts,
-                href: '/admin/payouts',
-              },
-              {
-                label: 'High-value refunds',
-                value: stats.approvals.highValueRefunds,
-                href: '/admin/cases',
-              },
-              {
-                label: 'Promotion approvals',
-                value: stats.approvals.promotions,
-                href: '/admin/governance',
-              },
-            ].map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                className="flex items-center justify-between gap-4 rounded-xl border bg-card p-4 text-sm font-semibold hover:border-primary/40"
-              >
-                <span>{item.label}</span>
-                <span className="text-xl tabular-nums">{item.value}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
+      {staff.role === 'super_admin' ? (
+        <ApprovalCentre approvals={stats?.approvals ?? null} report />
       ) : (
         <p className="rounded-2xl border bg-card p-5 text-sm leading-6 text-muted-foreground">
-          <strong className="text-foreground">Your Admin access:</strong> your available queues reflect the effective permissions assigned to you.
-          High-value refund decisions, payout approvals, and staff access remain
-          with Super Admins.
+          <strong className="text-foreground">Your access</strong> shows the tasks you can handle.
+          Super Admins manage team access. Staff with the Refunds or Payouts job
+          can review those requests. Ask another reviewer to decide a request
+          you prepared.
         </p>
       )}
       <details className="rounded-2xl border bg-card p-5">
@@ -367,6 +327,7 @@ export default async function AdminDashboardPage({ searchParams }: {
           {ncmWarning && <NcmHealthWarningCard warning={ncmWarning} superAdmin={staff.role === 'super_admin'} />}
         </>}
         sidebar={<aside className="today-sidebar" aria-label="Operations updates">
+          {showApprovals && <ApprovalCentre approvals={stats?.approvals ?? null} />}
           {bankTransfers === null || bankTransfers ? <section className="today-panel today-side-panel" aria-labelledby="today-bank-transfer-heading">
             <div className="today-side-heading">
               <h2 id="today-bank-transfer-heading">Bank transfers</h2>

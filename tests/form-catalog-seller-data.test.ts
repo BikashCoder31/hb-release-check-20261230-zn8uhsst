@@ -38,8 +38,8 @@ declare global {
 }
 globalThis.sellerCatalogReact=createElement;
 registerHooks({ resolve(specifier, context, nextResolve) {
-  if (specifier === 'cloudflare:workers') return { url: 'data:text/javascript,export const env={get DB(){return globalThis.sellerCatalogDb},get MEDIA(){return globalThis.sellerCatalogMedia}}', shortCircuit: true };
-  if(specifier==='@/lib/auth/seller-center')return{url:`data:text/javascript,export class SellerCenterAuthorizationError extends Error{constructor(message,status){super(message);this.status=status}};export async function requireSellerCenterApi(){if(!globalThis.sellerCatalogActor)throw new SellerCenterAuthorizationError('Sign in',401);return globalThis.sellerCatalogActor};export async function requireSellerCenterPage(){if(!globalThis.sellerCatalogActor)throw new Error('Not found');return {...globalThis.sellerCatalogActor,approvedSeller:true}}`,shortCircuit:true};
+  if (specifier === 'cloudflare:workers') return { url: 'data:text/javascript,export const env={HASTABAZAAR_RUNTIME_ENV:"test",get DB(){return globalThis.sellerCatalogDb},get MEDIA(){return globalThis.sellerCatalogMedia}}', shortCircuit: true };
+  if(specifier==='@/lib/auth/seller-center')return{url:`data:text/javascript,export class SellerCenterAuthorizationError extends Error{constructor(message,status){super(message);this.status=status}};export async function requireSellerCenterApi(){if(!globalThis.sellerCatalogActor)throw new SellerCenterAuthorizationError('Sign in',401);return globalThis.sellerCatalogActor};export async function requireSellerCenterPage(){if(!globalThis.sellerCatalogActor)throw new Error('Not found');return {...globalThis.sellerCatalogActor,authSubject:'test:'+globalThis.sellerCatalogActor.userId,approvedSeller:true}}`,shortCircuit:true};
   if (specifier === '@/lib/auth/seller') return { url: `data:text/javascript,
     export class SellerAuthorizationError extends Error{constructor(message,status){super(message);this.status=status}}
     export async function requireSellerApi(){if(!globalThis.sellerCatalogActor)throw new SellerAuthorizationError('Authentication is required.',401);return globalThis.sellerCatalogActor}
@@ -376,12 +376,18 @@ void test('maker and approved seller profile edits link one versioned answer to 
   } finally { sqlite.close(); }
 });
 
+function seedInventory(sqlite: DatabaseSync) {
+  sqlite.prepare("UPDATE seller_profiles SET status='approved' WHERE id='seller-one'").run();
+  sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES ('seller-user','seller',1)").run();
+  seed(sqlite, 'seller.inventory');
+}
+
 void test('product draft and submitted listing retain distinct answer snapshots, while inventory links to the exact product', async () => {
   const { sqlite, database } = await fixture();
   try {
     await createSeller(database);
     seed(sqlite, 'seller.product-submission');
-    seed(sqlite, 'seller.inventory');
+    seedInventory(sqlite);
     for (const [productId, intent] of [['draft-product', 'draft'], ['submitted-product', 'submit']] as const) {
       await createProductSubmission(database, { productId, sellerId: 'seller-one', actorId: 'seller-user',
         slug: productId, input: productInput, images: [], intent, now: 1_800_000_000_300,
@@ -393,7 +399,7 @@ void test('product draft and submitted listing retain distinct answer snapshots,
       assert.equal(history[0].actorId, 'seller-user');
     }
     await setProductInventory(database, { productId: 'draft-product', sellerId: 'seller-one', actorId: 'seller-user',
-      quantity: 6, reason: 'Fictional stock count', now: 1_800_000_000_400,
+      quantity: 6, expectedQuantity: 4, reason: 'Fictional stock count', now: 1_800_000_000_400,
       form: formLink('seller.inventory', 'inventory-one') } as Parameters<typeof setProductInventory>[1]);
     const history = await listFormAnswersForSubject(database, 'product', 'draft-product');
     assert.deepEqual(history.map((item) => item.formId), ['seller.product-submission', 'seller.inventory']);
@@ -406,11 +412,11 @@ void test('foreign seller cannot change product inventory or attach a custom ans
   try {
     await createSeller(database);
     seed(sqlite, 'seller.product-submission');
-    seed(sqlite, 'seller.inventory');
+    seedInventory(sqlite);
     await createProductSubmission(database, { productId: 'owned-product', sellerId: 'seller-one', actorId: 'seller-user',
       slug: 'owned-product', input: productInput, images: [], intent: 'draft', now: 1_800_000_000_300 });
     await assert.rejects(setProductInventory(database, { productId: 'owned-product', sellerId: 'other-seller', actorId: 'other-user',
-      quantity: 8, reason: 'Foreign attempt', now: 1_800_000_000_400,
+      quantity: 8, expectedQuantity: 4, reason: 'Foreign attempt', now: 1_800_000_000_400,
       form: formLink('seller.inventory', 'foreign-inventory') } as Parameters<typeof setProductInventory>[1]));
     assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM form_answer_sets WHERE request_id='foreign-inventory'").get() as { count: number }).count, 0);
     assert.equal((sqlite.prepare("SELECT inventory_quantity AS quantity FROM products WHERE id='owned-product'").get() as { quantity: number }).quantity, 4);
@@ -421,10 +427,10 @@ void test('exact inventory request retry is one domain action and changed-body r
   const { sqlite, database } = await fixture();
   try {
     await createSeller(database);
-    seed(sqlite, 'seller.inventory');
+    seedInventory(sqlite);
     await createProductSubmission(database, { productId: 'retry-product', sellerId: 'seller-one', actorId: 'seller-user',
       slug: 'retry-product', input: productInput, images: [], intent: 'draft', now: 1_800_000_000_300 });
-    const request = { productId: 'retry-product', sellerId: 'seller-one', actorId: 'seller-user', quantity: 6,
+    const request = { productId: 'retry-product', sellerId: 'seller-one', actorId: 'seller-user', quantity: 6, expectedQuantity: 4,
       reason: 'Fictional count', now: 1_800_000_000_400, form: formLink('seller.inventory', 'inventory-retry') };
     await setProductInventory(database, request as Parameters<typeof setProductInventory>[1]);
     await setProductInventory(database, request as Parameters<typeof setProductInventory>[1]);
@@ -436,29 +442,49 @@ void test('exact inventory request retry is one domain action and changed-body r
 });
 
 void test('inventory route enforces current required custom answers, stale version, unknown field, and exact retry', async () => {
-  const { sqlite, database } = await fixture();
+  const { sqlite, database, db } = await fixture();
   try {
     await createSeller(database);
-    seed(sqlite, 'seller.inventory');
+    seedInventory(sqlite);
     await createProductSubmission(database, { productId: 'route-product', sellerId: 'seller-one', actorId: 'seller-user',
       slug: 'route-product', input: productInput, images: [], intent: 'draft', now: 1_800_000_000_300 });
     const { PATCH } = await import('../app/api/seller/products/[id]/inventory/route');
     const send = (body: unknown) => PATCH(new Request('http://localhost:3000/api/seller/products/route-product/inventory', {
       method: 'PATCH', headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' }, body: JSON.stringify(body),
     }), { params: Promise.resolve({ id: 'route-product' }) });
-    const body = { quantity: 7, reason: 'Fictional stock count', requestId: 'route-inventory', formVersion: 1,
+    const body = { quantity: 7, expectedQuantity: 3, reason: 'Fictional stock count', requestId: 'route-inventory', formVersion: 1,
       customAnswers: [{ fieldId: field.id, value: 'Fictional answer' }] };
     assert.equal((await send({ ...body, requestId: 'missing-answer', customAnswers: [] })).status, 400);
     assert.equal((await send({ ...body, requestId: 'stale-version', formVersion: 2 })).status, 409);
     assert.equal((await send({ ...body, requestId: 'unknown-answer', customAnswers: [{ fieldId: 'unknown', value: 'x' }] })).status, 400);
+    assert.equal((await send({ ...body, expectedQuantity: undefined, requestId: 'missing-stock' })).status, 409);
+    assert.equal((await send({ ...body, expectedQuantity: '4', requestId: 'text-stock' })).status, 400);
+    assert.equal((await send({ ...body, requestId: 'stale-stock' })).status, 409);
+    db.beforeBatch = () => { sqlite.prepare("UPDATE products SET inventory_quantity=3 WHERE id='route-product'").run(); };
+    assert.equal((await send({ ...body, expectedQuantity: 4, requestId: 'concurrent-stock' })).status, 409);
+    assert.equal(sqlite.prepare("SELECT inventory_quantity AS n FROM products WHERE id='route-product'").get()?.n, 3);
+    db.beforeBatch = () => { sqlite.prepare("UPDATE seller_profiles SET status='suspended' WHERE id='seller-one'").run(); };
+    assert.equal((await send({ ...body, requestId: 'suspended-stock' })).status, 409);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM form_answer_sets WHERE form_id='seller.inventory'").get()?.n, 0);
+    assert.equal(sqlite.prepare("SELECT inventory_quantity AS n FROM products WHERE id='route-product'").get()?.n, 3);
+    sqlite.prepare("UPDATE seller_profiles SET status='approved' WHERE id='seller-one'").run();
     assert.equal((await send(body)).status, 200);
     assert.equal((await send(body)).status, 200);
+    assert.equal((await send({ ...body, expectedQuantity: 7 })).status, 409);
     assert.equal((await send({ ...body, quantity: 8 })).status, 409);
+    assert.equal((await send({ ...body, quantity: 9, requestId: 'old-tab-stock' })).status, 409);
     sqlite.prepare(`INSERT INTO form_config_versions(id,form_id,version,revision,status,config_json,reason,created_by,created_at,updated_by,updated_at,published_by,published_at,last_request_id)
       VALUES ('seller.inventory-v2','seller.inventory',2,1,'published',?,'Archive','admin',2,'admin',2,'admin',2,'seed-inventory-v2')`)
       .run(JSON.stringify({ formId: 'seller.inventory', fields: [{ ...field, status: 'archived' }] }));
     const afterPublication = await send(body);
     assert.equal(afterPublication.status, 200, JSON.stringify(await afterPublication.json()));
+    db.beforeBatch = () => {
+      sqlite.prepare("INSERT INTO product_offer_heads(product_id,revision,inventory_mapped,updated_at) VALUES('route-product',0,1,5)").run();
+    };
+    const changedToOptions = await send({ ...body, quantity: 9, expectedQuantity: 7, requestId: 'option-stock', formVersion: 2, customAnswers: [] });
+    assert.equal(changedToOptions.status, 409);
+    assert.match(await changedToOptions.text(), /workspace/);
+    assert.equal((await send(body)).status, 200);
     assert.equal((await send({ ...body, quantity: 8 })).status, 409);
     assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM form_answer_sets WHERE request_id='route-inventory'").get() as { count: number }).count, 1);
     assert.equal((sqlite.prepare("SELECT inventory_quantity AS quantity FROM products WHERE id='route-product'").get() as { quantity: number }).quantity, 7);
@@ -989,10 +1015,10 @@ void test('inventory audit-key race replays only the exact winning write', async
   const { sqlite, db, database } = await fixture();
   try {
     await createSeller(database);
-    seed(sqlite, 'seller.inventory');
+    seedInventory(sqlite);
     await createProductSubmission(database, { productId: 'inventory-race', sellerId: 'seller-one', actorId: 'seller-user',
       slug: 'inventory-race', input: productInput, images: [], intent: 'draft', now: 1_800_000_000_300 });
-    const request = { productId: 'inventory-race', sellerId: 'seller-one', actorId: 'seller-user', quantity: 6,
+    const request = { productId: 'inventory-race', sellerId: 'seller-one', actorId: 'seller-user', quantity: 6, expectedQuantity: 4,
       reason: 'Fictional count', now: 1_800_000_000_400, form: formLink('seller.inventory', 'inventory-race-key') };
     db.beforeBatch = () => setProductInventory(database, request as Parameters<typeof setProductInventory>[1]);
     await setProductInventory(database, request as Parameters<typeof setProductInventory>[1]);

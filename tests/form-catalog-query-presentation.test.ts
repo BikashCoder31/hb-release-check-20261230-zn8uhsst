@@ -43,6 +43,9 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     '@/components/admin/homepage-occasion-manager': 'export function HomepageOccasionManager(){return null}',
     '@/lib/db/repositories/customers': 'export async function getPublicMakerProfile(){return null}',
     '@/lib/db/repositories/products': `export async function listPublicDiscoveryCategories(){return []};export async function listActiveCategories(){return []};export async function listActiveOccasions(){return []};
+      export async function listDiscoveryCounts(db,filters){globalThis.queryFixtures.productQueries.push(filters);return undefined};
+      export async function listPublishedBrands(db,filters){globalThis.queryFixtures.productQueries.push(filters);return []};
+      export async function listPublishedSizes(db,filters){globalThis.queryFixtures.productQueries.push(filters);return []};
       export async function countPublishedProducts(db,filters){globalThis.queryFixtures.productQueries.push(filters);return 0};
       export async function readPublishedPage(db,filters){globalThis.queryFixtures.productQueries.push(filters);return {total:0,products:[]}};
       export async function listPublishedProducts(db,filters){globalThis.queryFixtures.productQueries.push(filters);return []};

@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import Image from 'next/image';
 import Link from 'next/link';
 import { CalendarDays, Check, Package } from 'lucide-react';
+import { QuestionInbox } from '@/components/commerce/product-questions';
 import { InventoryEditor } from '@/components/seller/inventory-editor';
 import { SellerAgreementAcceptance } from '@/components/seller/seller-agreement-acceptance';
 import { SellerManagedProgramWorkspace } from '@/components/seller/managed-program-workspace';
@@ -27,7 +28,7 @@ import { sellerMoney } from '@/lib/seller/presentation';
 import { sellerTaskTimestamp } from '@/lib/seller/task-presentation';
 import { assertSellerWorkspaceViewer, readSellerWorkspaceTasks, type SellerWorkspaceTask } from '@/lib/seller/workspace-tasks';
 import { getSellerChecklist, sellerChecklistView } from '@/lib/sellers/shop-checklist';
-import { getSellerReadiness } from '@/lib/sellers/readiness';
+import { getStudioReadiness } from '@/lib/sellers/studio-readiness';
 import { isSellerOrderTurn, readSellerOrderQueue, type SellerQueueOrder } from './orders/order-queue';
 
 export const dynamic = 'force-dynamic';
@@ -83,7 +84,7 @@ export default async function SellerDashboardPage() {
   if (!seller.approvedSeller || !seller.sellerId) return <SellerRegistrationApplicationOverview db={db} viewer={seller} />;
   const now = sellerDashboardObservedAt();
   const [readiness, commission, program] = await Promise.all([
-    getSellerReadiness(db, seller.sellerId, now).catch(() => null),
+    getStudioReadiness(db, seller.sellerId, now).catch(() => null),
     getRegisteredSellerTerms(db, now).catch(error => { if (error instanceof CommissionRateUnavailableError) return null; throw error; }),
     getManagedProgramWorkspace(db, seller.sellerId),
   ]);
@@ -212,7 +213,13 @@ export default async function SellerDashboardPage() {
       </div>
       <p className="mt-2 text-sm text-muted-foreground">{localDay.format(now)} · <strong className="text-[#14213D]">{required.length} {required.length === 1 ? 'thing needs' : 'things need'} you</strong> · {waiting.length} {waiting.length === 1 ? 'is' : 'are'} with Hastabazaar</p>
     </header>
+    {readiness?.checks.some(check => check.id === 'holiday') &&
+      <p className="rounded-xl bg-[#FFF6E4] p-3 text-sm">Holiday Mode is on. Keep looking after existing orders.{' '}
+        <Link href="/seller/profile#holiday-heading" className="font-semibold underline">Manage your break</Link></p>}
+    {readiness?.checks.some(check => check.id === 'ordersPaused') &&
+      <p className="rounded-xl bg-[#FFF6E4] p-3 text-sm">Hastabazaar has paused new orders across all shops. Keep looking after existing orders.</p>}
     <SellerActionOverview first={first} remaining={remaining} waiting={waiting} unavailable={!work || work.unavailableFamilies.length > 0} />
+    <QuestionInbox key={seller.userId} actor={seller.userId} audience="seller" />
     <SellerPayoutFixes fixes={payoutFixes} place="today" canSell={checklist.canSell} />
     {!payoutFixes.length && bankStatus && bankStatus !== 'verified' ? <section aria-labelledby="seller-finish-bank"
       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3">
@@ -230,7 +237,7 @@ export default async function SellerDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="seller-today-money" className="font-semibold">Your money</h2>
           <Link href="/seller/finance" className="section-link min-h-11">Earnings</Link>
         </div>
-        <dl className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+        <dl className="dashboard-columns grid gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
           <div className="min-w-0"><dt className="text-xs text-muted-foreground">{pendingPayout ? `Payout ${pendingPayout.payoutNumber}` : pendingRequest ? 'Payout requested' : managed ? 'Ready for payment' : checkPayout ? 'Balance' : 'Available for payout'}</dt>
             <dd className="mt-1 break-words font-heading text-xl">{sellerMoney(pendingPayout?.amountPaisa ?? pendingRequest?.availableAmountSnapshotPaisa ?? balance)}</dd>
             {managed && !pendingPayout && !pendingRequest ? <p className="mt-1 text-xs text-muted-foreground">Hastabazaar arranges your payment.</p> : null}
@@ -262,7 +269,7 @@ export default async function SellerDashboardPage() {
               <p className="mt-0.5 text-xs text-[#78551F]">{quantity === 0 && pendingCounts > 0 ? 'Confirm stock by option' : quantity === 0 ? 'Out of stock' : quantity === 1 ? 'Last one' : `${quantity} left`}</p></div>
           </div>
           {offerManaged ? <Link className="section-link min-h-11" href={`/seller/products/${encodeURIComponent(product.id)}/availability`}>Update stock</Link> :
-            <InventoryEditor productId={product.id} productName={product.nameEn} quantity={quantity} compact />}
+            <InventoryEditor key={`${product.id}:${quantity}`} productId={product.id} productName={product.nameEn} quantity={quantity} compact />}
         </li>)}</ul> : <p className="text-sm text-muted-foreground">{stock && products ? 'No products are running low.' : 'Stock could not be loaded. Open Products for your saved listings.'}</p>}
       </section>
     </div>

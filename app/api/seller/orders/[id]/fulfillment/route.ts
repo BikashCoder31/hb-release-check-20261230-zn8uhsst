@@ -37,7 +37,7 @@ export async function POST(
     if(hasActorIntentMismatch(request,seller.userId))throw new SellerAuthorizationError('The signed-in seller changed. Reopen this order.',403);
     const { id } = await context.params;
     const body = await readBoundedJsonObject(request);
-    if(Object.keys(body).some(k=>!['action','note','requestId','itemIds','packedParcelWeightGrams'].includes(k))||typeof body.requestId!=='string'||!/^[a-zA-Z0-9:_-]{1,150}$/.test(body.requestId)||!Array.isArray(body.itemIds)||body.itemIds.some(id=>typeof id!=='string'))return json({error:'Refresh and keep the exact selected items and request reference.'},400);
+    if(Object.keys(body).some(k=>!['action','note','requestId','itemIds','packedParcelWeightGrams','checklist'].includes(k))||typeof body.requestId!=='string'||!/^[a-zA-Z0-9:_-]{1,150}$/.test(body.requestId)||!Array.isArray(body.itemIds)||body.itemIds.some(id=>typeof id!=='string'))return json({error:'Refresh and keep the exact selected items and request reference.'},400);
     const action = body.action as SellerFulfillmentAction;
     if (!['start_packing', 'ready_for_pickup'].includes(action)) return json({ error: 'Invalid fulfilment action.' }, 400);
     const note = typeof body.note === 'string' ? body.note.trim() : '';
@@ -59,6 +59,7 @@ export async function POST(
         requestId: body.requestId,
         itemIds:body.itemIds as string[],
         packedParcelWeightGrams: body.packedParcelWeightGrams,
+        checklist: body.checklist,
         automaticPickup: Boolean(automaticPickupActor(env)),
         pickupPolicyRevision: revision,
         now: Date.now(), originalProof:original.atomic,

@@ -1,4 +1,5 @@
 'use client';
+import { catalogueLabel } from '@/lib/catalog/filter-labels';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import { FormGuide } from '@/components/forms/form-guide';
 import Link from 'next/link';
@@ -108,7 +109,7 @@ export function ProductClassificationForm({
             </option>
             {categories.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.nameEn}
+                {catalogueLabel(item)}
               </option>
             ))}
           </select>
@@ -130,7 +131,7 @@ export function ProductClassificationForm({
                   defaultChecked={occasionIds.includes(item.id)}
                   className="size-4 shrink-0 accent-primary"
                 />
-                <span>{item.nameEn}</span>
+                <span>{catalogueLabel(item)}</span>
               </label>
             ))}
           </div>

@@ -13,7 +13,7 @@ export interface OrderTracking {
   estimatedMinDays: number;
   estimatedMaxDays: number;
   events: { status: string; occurredAt: number }[];
-  parcels?: Pick<CustomerParcelCardData, 'status' | 'companyHandled' | 'courierName' | 'trackingReference' | 'trackingUrl' | 'stageTimes'>[];
+  parcels?: Pick<CustomerParcelCardData, 'status' | 'companyHandled' | 'combinedShipping' | 'courierName' | 'trackingReference' | 'trackingUrl' | 'stageTimes'>[];
 }
 // Deliberately excludes names, email, phone, address, item details and internal staff notes.
 export async function findOrderTracking(
@@ -43,9 +43,10 @@ export async function findOrderTracking(
   return {
     ...safe,
     status: codPending ? 'awaiting_cod_confirmation' : safe.status,
-    parcels: (parcels.get(order.id) ?? []).map(({ status, companyHandled, courierName, trackingReference, trackingUrl, stageTimes }) => ({
+    parcels: (parcels.get(order.id) ?? []).map(({ status, companyHandled, combinedShipping, courierName, trackingReference, trackingUrl, stageTimes }) => ({
       status: codPending && status !== 'cancelled' ? 'awaiting_cod_confirmation' : status,
       ...(companyHandled && (status === 'confirmed' || status === 'packing') ? { companyHandled } : {}),
+      ...(combinedShipping ? { combinedShipping } : {}),
       courierName, trackingReference, trackingUrl, stageTimes,
     })),
     events: events.results.map((event) => ({

@@ -13,6 +13,7 @@ export type CustomerParcelCardData = {
   trackingUrl: string | null;
   failureReason?: string | null;
   companyHandled?: boolean;
+  combinedShipping?: boolean;
   codPaisa?: number | null;
   collectedPaisa?: number | null;
   stageTimes?: Partial<Record<CustomerParcelStage, number>>;
@@ -39,6 +40,7 @@ export function CustomerParcelCard({ id, title, parcel, state, detail, children 
         </div>
         <CustomerActingChip actor={state.actor} yourTurn={state.actor === 'you'} />
       </div>
+      {parcel.combinedShipping ? <p className="rounded-xl bg-[#e1eee8] p-3 text-sm font-semibold text-[#205544]">Both shops’ parcels share one package and one tracking number. Your delivery charge stays the same.</p> : null}
       {detail ? <p className="text-sm text-[#465573]">{detail}</p> : null}
       {parcel.status === 'delivery_failed' && parcel.failureReason !== undefined ? (
         <p className="rounded-xl bg-[#F8E9E9] p-3 text-sm font-medium text-[#872731]">{customerDeliveryProblem(parcel.failureReason)}</p>

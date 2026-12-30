@@ -1,4 +1,9 @@
 'use client';
+import { catalogueLabel } from '@/lib/catalog/filter-labels';
+import { nepaliTaxonomyName } from '@/lib/catalog/taxonomy-names';
+import { GiftSeasonFields, GiftSeasonOverview, type GiftTools } from './gift-seasons';
+import { ACTOR_INTENT_HEADER } from '@/lib/http/actor-intent';
+import { emptySeason, readSeasonChange, seasonFields, seasonWindow, type SeasonInput } from '@/lib/catalog/season-settings';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import { FormGuide } from '@/components/forms/form-guide';
 import Link from 'next/link';
@@ -51,6 +56,7 @@ export function CatalogManager({
   categories,
   occasions,
   occasionImagesAvailable,
+  giftTools,
   initialTab = 'categories',
   canManageParents = false,
   canSetDefaults = canManageParents,
@@ -60,6 +66,7 @@ export function CatalogManager({
   categories: readonly ManagedTaxonomyRow[];
   occasions: readonly ManagedTaxonomyRow[];
   occasionImagesAvailable: boolean;
+  giftTools?: GiftTools;
   initialTab?: 'categories' | 'occasions';
   canManageParents?: boolean;
   canSetDefaults?: boolean;
@@ -100,6 +107,7 @@ export function CatalogManager({
       <TabsContent value="occasions">
         <TaxonomySection
           kind="occasion"
+          giftTools={giftTools}
           title="Gift occasions"
           rows={occasions}
           imagesAvailable={occasionImagesAvailable}
@@ -299,6 +307,7 @@ function CategoryDefaults({
 
 function TaxonomySection({
   kind,
+  giftTools,
   title,
   rows,
   imagesAvailable,
@@ -308,6 +317,7 @@ function TaxonomySection({
   basicChecksEnabled = false,
 }: {
   kind: 'category' | 'occasion';
+  giftTools?: GiftTools;
   title: string;
   rows: readonly ManagedTaxonomyRow[];
   imagesAvailable: boolean;
@@ -334,6 +344,8 @@ function TaxonomySection({
   const catalog = usePublishedFormConfig('staff.catalog');
   const fieldId = useId();
   const [editing, setEditing] = useState<ManagedTaxonomyRow | null>(null);
+  const seasons = giftTools?.settings?.seasons ?? [];
+  const season = seasons.find(row => row.id === editing?.id) ?? emptySeason;
   const [newMode, setNewMode] = useState(false);
   const [message, setMessage] = useState('');
   const [imageDraft, setImageDraft] = useState<string | null | undefined>(
@@ -386,7 +398,7 @@ function TaxonomySection({
       setRetryPending(true);
       const response = await fetch('/api/admin/catalog', {
         method: remove ? 'DELETE' : 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...(giftTools ? { [ACTOR_INTENT_HEADER]: giftTools.actorId } : {}) },
         body: JSON.stringify({ ...body, idempotencyKey }),
       });
       const result = (await response.json().catch(() => null)) as {
@@ -483,7 +495,7 @@ function TaxonomySection({
         ? needsRules(row)
         : true) &&
     (!term ||
-      [row.nameEn, row.slug].some((text) => text.toLowerCase().includes(term)));
+      [row.nameEn, row.nameNe ?? '', row.slug].some((text) => text.toLowerCase().includes(term)));
   const savedPhoto =
     editing &&
     (kind === 'category'
@@ -498,6 +510,7 @@ function TaxonomySection({
     : 'Add ' + kind;
   return (
     <section className="admin-catalog rounded-2xl border bg-card p-4 sm:p-6">
+      {giftTools && <GiftSeasonOverview {...giftTools} />}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="font-heading text-2xl max-sm:sr-only">{title}</h2>
         <input
@@ -637,14 +650,14 @@ function TaxonomySection({
             {visible.map((row) => (
               <li key={row.id}>
                 {surface === 'Seller form' ? (
-                  <span className="block px-3 py-2">{row.nameEn}</span>
+                  <span className="block px-3 py-2">{row.nameEn}{nepaliTaxonomyName(row) && <span lang="ne"> · {row.nameNe}</span>}</span>
                 ) : (
                   <Link
                     href={`/shop?${kind}=${encodeURIComponent(row.slug)}`}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    {row.nameEn}
+                    {row.nameEn}{nepaliTaxonomyName(row) && <span lang="ne"> · {row.nameNe}</span>}
                     <ArrowUpRight size={16} aria-hidden />
                   </Link>
                 )}
@@ -743,9 +756,35 @@ function TaxonomySection({
                   )))
               )
                 return;
+              let change: SeasonInput | undefined;
+              if (!remove && !imageOnly && giftTools?.settings?.enabled) {
+                const textField = (name: string) => {
+                  const value = data.get(name);
+                  return typeof value === 'string' ? value : '';
+                };
+                const previous = seasonFields(season);
+                const fields = Object.keys(previous) as (keyof typeof previous)[];
+                const input = Object.fromEntries(fields.map(key => [key, textField('season.' + key)])) as typeof previous;
+                if (fields.some(key => input[key] !== previous[key])) {
+                  change = { ...input, reason: textField('season.reason') };
+                  try {
+                    const { next } = readSeasonChange(change, season);
+                    const label = [textField('nameEn'), textField('nameNe')].filter(Boolean).join(' · ');
+                    const preview = [label, (next.groupName || 'No group') + ' · Order ' + next.groupOrder, seasonWindow(next),
+                      data.has('isActive') ? 'Shoppers see this group now. The highlight follows the dates above.'
+                        : 'This occasion is hidden. These settings apply when you show it again.'];
+                    if (!await askBeforeChange(preview.join('\n'), 'Save gift season')) return;
+                  } catch (error) {
+                    setMessage(error instanceof Error ? error.message : 'Check the group and dates.');
+                    return;
+                  }
+                }
+              }
               void save(
                 {
                   kind,
+                  ...(change ? { season: change } : {}),
+                  ...(data.has('nameNe') && data.get('nameNe') !== (editing?.nameNe ?? '') ? { nameNe: data.get('nameNe') } : {}),
                   id: editing?.id,
                   expectedUpdatedAt: editing?.updatedAt,
                   slug: data.get('slug'),
@@ -807,6 +846,11 @@ function TaxonomySection({
                     maxLength={100}
                   />
                 </label>
+                {!imageOnly && (
+                  <label htmlFor={fieldId + '-nameNe'} className="grid gap-2 text-sm font-medium">Nepali name
+                    <Input id={fieldId + '-nameNe'} lang="ne" name="nameNe" className="min-h-11" maxLength={100} defaultValue={editing?.nameNe ?? ''} />
+                  </label>
+                )}
                 <label
                   htmlFor={fieldId + '-slug'}
                   className="grid gap-2 text-sm font-medium"
@@ -860,13 +904,17 @@ function TaxonomySection({
                           .filter((row) => row.id !== active.id)
                           .map((row) => (
                             <option key={row.id} value={row.id}>
-                              {row.nameEn}
+                              {catalogueLabel(row)}
                             </option>
                           ))}
                       </select>
                     </span>
                   </label>
                 ) : null}
+                {giftTools?.settings?.enabled && !imageOnly && (
+                  <GiftSeasonFields season={season} listId={fieldId + '-groups'}
+                    suggestions={[...new Set(seasons.map(item => seasonFields(item).english).filter(Boolean))]} />
+                )}
                 <label className="flex min-h-11 items-center gap-3 text-sm">
                   <input
                     name="isActive"
@@ -1052,6 +1100,10 @@ function TaxonomySection({
               )}
               <div className="min-w-0 [overflow-wrap:anywhere]">
                 <h3 className="text-base font-semibold">{row.nameEn}</h3>
+                {nepaliTaxonomyName(row) && <p lang="ne">{row.nameNe}</p>}
+                {seasons.filter(item => item.id === row.id).map(item => <p key={item.id} className="text-sm">
+                  {item.groupName || 'No group'} · {seasonWindow(item)}
+                </p>)}
                 <p className="text-muted-foreground">
                   {row.isFallback
                     ? 'Always last'

@@ -1,8 +1,10 @@
+import { readCartLimits, checkCartQuantity, checkNewLine } from '../../cart/limits';
+import { holidayMessage, readShopHolidays } from '../../sellers/holiday-mode';
 import {listOfferCartLines,updateOfferCartLine,type CartSelectedOffer,type UpdateOfferCartChoice} from '../../cart/offer-cart';
 import {publicCatalogueQuery} from '../../products/public-catalogue-query';
 import {publicProductVisibility} from '../../products/eligibility';
 import {sellerOrderReadinessGuards} from '../../sellers/order-readiness-guards';
-import {CartConflictError,MAX_ITEM_QUANTITY,MAX_CART_LINES,writeCart,cartGuard,findCart,getOrCreateCart} from '../../cart/storage';
+import {CartConflictError,MAX_ITEM_QUANTITY,writeCart,cartGuard,findCart,getOrCreateCart} from '../../cart/storage';
 export {CartConflictError} from '../../cart/storage';
 import {currentProductMediaSql,currentProductMediaOrder} from '../../products/publication-media';
 import { publicProductEligibility } from '@/lib/products/eligibility';
@@ -33,6 +35,7 @@ export interface CartItemRow extends Partial<PublicSellingIdentity> {
 }
 
 export interface CartView {
+  limits?: { cartLines: number; itemQuantity: number };
   items: readonly CartItemRow[];
   itemSubtotalPaisa: number;
   itemCount: number;
@@ -44,6 +47,20 @@ export async function getCart(
   tokenHash: string,
   buyerId?: string | null,
 ): Promise<CartView> {
+  const [cart, { limits }] = await Promise.all([readBasket(database, tokenHash, buyerId), readCartLimits(database)]);
+  const { states } = await readShopHolidays(database, cart.items.map(line => line.sellerId));
+  const items = cart.items.map(line => states.get(line.sellerId)?.paused
+    ? { ...line, productStatus: 'paused', unavailableReason: holidayMessage } : line);
+  return { ...cart, limits, items, hasUnavailableItems: cart.hasUnavailableItems || items.some(line => line.productStatus === 'paused') };
+}
+
+// Only the existing bank-payment resolution workflow may use an unpaused
+// basket. It still revalidates the original order, buyer, stock and totals.
+export function getCartForReplacement(database: D1Database, tokenHash: string, buyerId?: string | null) {
+  return readBasket(database, tokenHash, buyerId);
+}
+
+async function readBasket(database: D1Database, tokenHash: string, buyerId?: string | null): Promise<CartView> {
   const cart = await findCart(database, tokenHash);
   if (!cart)
     return {
@@ -63,7 +80,7 @@ export async function getCart(
         products.inventory_quantity AS inventoryQuantity,
         products.preparation_days AS preparationDays,
         CASE WHEN ${publicProductVisibility('products',catalogue.now)} THEN products.made_to_order ELSE NULL END AS madeToOrder,
-        CASE WHEN ${catalogue.purchasable()} AND NOT (${catalogue.mapped()}) THEN 'published' ELSE 'archived' END AS productStatus,
+        CASE WHEN ${catalogue.orderingAllowed('products')} AND NOT (${catalogue.mapped()}) THEN 'published' ELSE 'archived' END AS productStatus,
         (SELECT product_media.id FROM product_media
           WHERE product_media.product_id = products.id AND ${currentProductMediaSql('product_media')}
           ORDER BY ${currentProductMediaOrder('product_media')} ASC LIMIT 1) AS primaryMediaId
@@ -130,7 +147,13 @@ export async function addCartItem(
   now: number,
 ): Promise<CartView> {
   const productGuards = await prepareProductCartGuards(database, productId, quantity, now);
+  const { limits, guards } = await readCartLimits(database);
+  checkCartQuantity(limits.itemQuantity, quantity);
   const cart = await getOrCreateCart(database, tokenHash, now);
+  const prior = await database.prepare('SELECT quantity FROM cart_items WHERE cart_id=? AND product_id=?')
+    .bind(cart.id, productId).first<{ quantity: number }>();
+  if (!prior) await checkNewLine(database, cart.id, limits.cartLines);
+  else checkCartQuantity(limits.itemQuantity, prior.quantity + quantity);
   const guard = cartGuard(
     database,
     `
@@ -150,12 +173,12 @@ export async function addCartItem(
       cart.id,
       productId,
       quantity,
-      MAX_ITEM_QUANTITY,
+      limits.itemQuantity,
       cart.id,
       productId,
       cart.id,
       cart.id,
-      MAX_CART_LINES,
+      limits.cartLines,
     ],
   );
   await writeCart(database, cart.id, now, [
@@ -180,6 +203,7 @@ export async function addCartItem(
         productId,
       ),
     guard[1],
+    ...guards(),
   ]);
   return getCart(database, tokenHash);
 }
@@ -209,6 +233,8 @@ export async function updateCartItem(
   }
   const selected=await database.prepare('SELECT 1 FROM cart_offer_lines WHERE id=? AND cart_id=?').bind(itemId,cart.id).first();
   if(selected){if(!offerUpdate)throw new CartConflictError('Review the current saved option before changing its quantity.');await updateOfferCartLine(database,tokenHash,{...offerUpdate,itemId,quantity},now,buyerId);return getCart(database,tokenHash,buyerId);}
+  const { limits, guards } = await readCartLimits(database);
+  checkCartQuantity(limits.itemQuantity, quantity);
   const item = await database
     .prepare(
       `SELECT products.inventory_quantity AS inventoryQuantity, products.status,products.seller_id AS sellerId,products.id AS productId
@@ -240,6 +266,7 @@ export async function updateCartItem(
       )
       .bind(quantity, now, itemId, cart.id),
     guard[1],
+    ...guards(),
   ]);
   return getCart(database, tokenHash, buyerId);
 }

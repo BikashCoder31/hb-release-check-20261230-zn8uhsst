@@ -1,5 +1,10 @@
 'use client';
+import { cartLimitIssue, cartDefaults } from '@/lib/cart/control-options';
+import { SplitCartActions } from './split-checkout';
+import type { SplitChoice } from '@/lib/cart/split-checkout';
 import { SellerDisclosure } from './seller-disclosure';
+import { CartOfferSavings } from './cart-offer-savings';
+import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { CustomerServiceFeeBreakdown } from './customer-service-fee-breakdown';
 
 import Image from 'next/image';
@@ -22,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {notifyPublicCartStorage,usePublicCartStorage} from '@/hooks/use-public-cart-storage';
+import { cartSelection, checkoutPath, selectedCartTotals } from '@/lib/cart/checkout-scope';
 import { type PlatformServiceFeeSnapshot } from '@/lib/checkout/platform-service-fee';
 
 import { Button } from '@/components/ui/button';
@@ -55,6 +61,8 @@ interface CartItem {
   storeName?: string | null;
   legalSellerName?: string | null;
   pricePaisa: number|null;
+  offerVersionId?: string;
+  publicVersionId?: string | null;
   offerId?:string;revision?:number;selectedOffer?:CartSelectedOffer;unavailableReason?:string|null;
   currentChoice?:{versionId:string;publicVersionId:string|null;pricePaisa:number;orderable:boolean}|null;
   quantity: number;
@@ -64,6 +72,7 @@ interface CartItem {
 }
 
 interface CartData {
+  limits?: typeof cartDefaults.cartLimits;
   items: CartItem[];
   itemSubtotalPaisa: number;
   itemCount: number;
@@ -82,6 +91,7 @@ function readPendingCartEdit(raw:string|null|undefined):PendingCartEdit|null{
 
 type SavedBagProduct = Pick<WishlistProductRow, 'id' | 'slug' | 'nameEn' | 'pricePaisa' | 'tradingName' | 'primaryMediaId'> & {
   choice?: Omit<OfferCartChoice, 'requestId' | 'quantity' | 'productId'>;
+  compareAtPricePaisa?: number | null;
   priceFrom?: boolean;
 };
 
@@ -94,13 +104,22 @@ function readSavedMove(key: string, productId: string): OfferCartChoice | undefi
   } catch { /* Use the in-memory attempt when session storage is unavailable. */ }
 }
 
-export function CartView({ serviceFee, customerId, savedProducts = [], walletBalancePaisa = 0 }: {
+export function CartView({ selectionEnabled = true, ordersOpen=true, splitEnabled=false, splitChoices=[], serviceFee, customerId, savedProducts = [], walletBalancePaisa = 0 }: {
+  selectionEnabled?: boolean;
+  splitEnabled?: boolean;
+  splitChoices?: readonly SplitChoice[];
+  ordersOpen?: boolean;
   serviceFee?: PlatformServiceFeeSnapshot;
   customerId?: string;
   savedProducts?: readonly SavedBagProduct[];
   walletBalancePaisa?: number;
 } = {}) {
   const [cart, setCart] = useState<CartData | null>(null);
+  // The anonymous cart follows its cookie through sign-in. Save only the
+  // skipped opaque line IDs so returning to the cart keeps that choice.
+  const selectionKey = 'hb:cart-later';
+  const storedLater = usePublicCartStorage(selectionEnabled ? selectionKey : null);
+  const [later, setLater] = useState<string>();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -109,12 +128,16 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
   const wishlistAction = useRef(false);
   const moveAttempts = useRef(new Map<string, OfferCartChoice>());
   const currentCustomer = useRef(customerId);
+  const [accountChanged, setAccountChanged] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     currentCustomer.current = customerId;
     mounted.current = true;
     const revoke = (event: Event) => {
-      if ((event as CustomEvent<{ actorId?: string }>).detail?.actorId === customerId) currentCustomer.current = undefined;
+      if ((event as CustomEvent<{ actorId?: string }>).detail?.actorId === customerId) {
+        currentCustomer.current = undefined;
+        setAccountChanged(true);
+      }
     };
     window.addEventListener('hb:account-access-denied', revoke);
     return () => { mounted.current = false; window.removeEventListener('hb:account-access-denied', revoke); };
@@ -250,15 +273,48 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
     </div>
   );
 
-  const parcels = groupCheckoutParcels(cart.items);
-  const unavailable = cart.hasUnavailableItems || cart.items.some(bagNeedsReview);
-  const priceChanged = cart.items.some(item => item.currentChoice?.orderable && item.pricePaisa !== item.currentChoice.pricePaisa);
+  const allItems = cart.items;
+  const parcels = groupCheckoutParcels(allItems);
+  const skipped = new Set(selectionEnabled ? (later ?? storedLater ?? '').split(',') : []);
+  const chosen = cart.items.filter(item => !skipped.has(item.id));
+  const partial = chosen.length < cart.items.length;
+  const selection = partial ? cartSelection(chosen) : undefined;
+  const summary = partial ? selectedCartTotals(chosen) : cart;
+  const selectedParcels = partial ? groupCheckoutParcels(chosen) : parcels;
+  const unavailable = summary.hasUnavailableItems || chosen.some(bagNeedsReview);
+  const priceChanged = chosen.some(item => item.productStatus !== 'paused' && item.currentChoice?.orderable && item.pricePaisa !== item.currentChoice.pricePaisa);
   const busyAny = busy !== null || saving !== null || Boolean(pending);
-  const displaySubtotal = cart.items.some(item => item.pricePaisa === null) ? 'Review unpriced items' : money(cart.itemSubtotalPaisa);
+  const unpriced = chosen.some(item => item.pricePaisa === null);
+  const displaySubtotal = unpriced ? 'Review unpriced items' : money(summary.itemSubtotalPaisa);
   const returns = phaseOneMarketplacePolicy.value.returns;
-  const checkoutBlocked = unavailable || busyAny;
+  const limits = cart.limits ?? cartDefaults.cartLimits;
+  const limitIssue = cartLimitIssue(chosen, limits);
+  const checkoutBlocked = Boolean(limitIssue) || !ordersOpen || !chosen.length || unavailable || busyAny;
+  const splitProps = { userId: accountChanged ? undefined : customerId, choices: accountChanged ? [] : splitChoices,
+    shops: selectedParcels, skipped, busy: busyAny,
+    blocked: checkoutBlocked, enabled: splitEnabled && selectionEnabled && ordersOpen && !accountChanged };
   const card = 'rounded-2xl border border-[#e3d6c3] bg-[#fdfaf5]';
   const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold text-[#14213d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14213d]';
+
+  function choose(lines: CartItem[], label: string, text: string) {
+    if (!selectionEnabled) return null;
+    const count = lines.filter(item => !skipped.has(item.id)).length;
+    return <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
+      <input type="checkbox" aria-label={label} className="size-5 shrink-0 accent-[#a8232e]"
+        checked={count === lines.length} disabled={busyAny}
+        ref={input => { if (input) input.indeterminate = count > 0 && count < lines.length; }}
+        onChange={event => {
+          const ids = new Set(lines.map(item => item.id));
+          const next = cartSelection(allItems.filter(item => ids.has(item.id) ? !event.target.checked : skipped.has(item.id)));
+          setLater(next);
+          try {
+            sessionStorage.setItem(selectionKey, next);
+            notifyPublicCartStorage(selectionKey);
+          } catch { /* The current page can keep the choice in memory. */ }
+        }} />
+      {text}
+    </label>;
+  }
 
   return (
     <>
@@ -268,25 +324,41 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
       </div>
       <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,31.65%)] lg:gap-10">
         <div className="min-w-0 space-y-5">
+          {limits.cartLines < 20 || limits.itemQuantity < 10 ? <p className="mb-3 text-sm">Choose up to {limits.cartLines} different {limits.cartLines === 1 ? 'item' : 'items'} and up to {limits.itemQuantity} of each.</p> : null}
+          {selectionEnabled && cart.items.length > 1 ? (
+            <div className="flex flex-wrap items-center gap-x-5 text-sm">
+              {choose(cart.items, 'Select all items', 'Select all')}
+              <p className="text-[#465573]">Items you leave out will stay in your cart.</p>
+            </div>
+          ) : null}
           {!cart.items.length ? (
             <div className={`${card} px-6 py-12 text-center`}>
               <PackageOpen className="mx-auto size-10 text-primary" aria-hidden="true" />
               <h2 className="mt-4 font-heading text-3xl">Your cart is empty</h2>
+              <SplitCartActions {...splitProps} />
               <p className="mt-2 text-muted-foreground">Explore the collection to find something you love.</p>
               <Button nativeButton={false} render={<Link href="/shop" />} className="mt-5 min-h-11 rounded-lg">Explore the collection</Button>
             </div>
           ) : null}
-          {parcels.map((parcel, index) => (
+          {parcels.map((parcel, index) => {
+            const selectedParcel = selectedParcels.find(row => row.sellerId === parcel.sellerId);
+            const parcelTotals = selectedParcel && selectedCartTotals(selectedParcel.items);
+            return (
             <section key={parcel.sellerId} className={card} aria-labelledby={`bag-parcel-${index}`}>
               <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[#e3d6c3] px-4 py-4 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f1e4c5] text-[#704d15]"><Package className="size-4" aria-hidden="true" /></span>
                   <div className="min-w-0 wrap-anywhere">
-                    <h2 id={`bag-parcel-${index}`} className="font-semibold text-[#14213d]">Parcel {index + 1} · from {parcel.sellerName}</h2>
-                    {!parcel.items.some(bagNeedsReview) && parcel.preparationDays !== null ? <p className="text-sm text-[#655848]">{parcelPreparationLabel(parcel)}</p> : null}
+                    <h2 id={`bag-parcel-${index}`} className="font-semibold text-[#14213d]">{partial ? 'From' : `Parcel ${index + 1} · from`} {parcel.sellerName}</h2>
+                    {partial && <p className="text-sm text-[#465573]">{!parcelTotals ? 'Stays in your cart'
+                      : parcelTotals.hasUnavailableItems ? 'Check your choices'
+                        : `${parcelTotals.itemCount} selected · ${money(parcelTotals.itemSubtotalPaisa)}`}</p>}
+                    {selectedParcel && !selectedParcel.items.some(bagNeedsReview) && selectedParcel.preparationDays !== null ? <p className="text-sm text-[#655848]">{parcelPreparationLabel(selectedParcel)}</p> : null}
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3d6c3] bg-white px-2.5 py-1 text-xs font-semibold text-[#344766]"><Truck className="size-3.5" aria-hidden="true" /> Delivery worked out at checkout</span>
+                {selectionEnabled && cart.items.length > 1
+                  ? choose(parcel.items, `Select all from ${parcel.sellerName}`, 'Select shop')
+                  : <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3d6c3] bg-white px-2.5 py-1 text-xs font-semibold text-[#344766]"><Truck className="size-3.5" aria-hidden="true" /> Delivery worked out at checkout</span>}
               </header>
               <div className="divide-y divide-[#e3d6c3]">
                 {parcel.items.map(item => {
@@ -294,15 +366,18 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
                   const itemLabel = [item.nameEn, ...options].join(' · ');
                   const needsReview = bagNeedsReview(item);
                   const preparation = needsReview ? null : cartPreparationLabel(item);
-                  const current = item.currentChoice;
+                  const current = item.productStatus === 'paused' ? null : item.currentChoice;
                   const itemHref = `/products/${item.slug}${item.offerId ? `?offer=${encodeURIComponent(item.offerId)}` : ''}`;
                   return (
                     <article key={item.id} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-4 px-4 py-5 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:px-5">
-                      <Link href={itemHref} aria-label={`View ${item.nameEn}`} className={mediaFrameClass('cover', 'aspect-square rounded-xl border border-[#e3d6c3] bg-white')}>
-                        {item.primaryMediaId ? (
-                          <Image src={`/api/product-media/${item.primaryMediaId}`} alt="" width={240} height={240} unoptimized data-media-mode="cover" sizes={mediaSizes.cartThumbnail} className={mediaObjectClass('cover')} />
-                        ) : <Package className="absolute left-1/2 top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />}
-                      </Link>
+                      <div className="min-w-0">
+                        <Link href={itemHref} aria-label={`View ${item.nameEn}`} className={mediaFrameClass('cover', 'block aspect-square rounded-xl border border-[#e3d6c3] bg-white')}>
+                          {item.primaryMediaId ? (
+                            <Image src={`/api/product-media/${item.primaryMediaId}`} alt="" width={240} height={240} unoptimized data-media-mode="cover" sizes={mediaSizes.cartThumbnail} className={mediaObjectClass('cover')} />
+                          ) : <Package className="absolute left-1/2 top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />}
+                        </Link>
+                        {choose([item], `Select ${itemLabel}`, 'Select')}
+                      </div>
                       <div className="min-w-0 space-y-2 wrap-anywhere">
                         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
                           <div>
@@ -316,13 +391,15 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
                           </div>
                           <p className="shrink-0 font-bold text-[#14213d]">{money(item.pricePaisa === null ? null : item.pricePaisa * item.quantity)}</p>
                         </div>
+                        <CartOfferSavings item={item} />
                         {item.quantity > 1 && item.pricePaisa !== null ? <p className="text-sm text-[#655848]">{money(item.pricePaisa)} each</p> : null}
+                        {item.quantity > limits.itemQuantity ? <p className="text-sm text-[#614319]">The limit is now {limits.itemQuantity}. {needsReview && current?.orderable ? 'Confirming the new price will also lower the quantity.' : 'Use the minus button to lower the quantity to this limit.'}</p> : null}
                         {needsReview && current?.orderable ? (
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f5e7c4] p-3 text-sm text-[#614319]">
                             <div className="flex min-w-0 items-start gap-2"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                               <p>{item.pricePaisa !== current.pricePaisa ? <>The price changed from <s>{money(item.pricePaisa)}</s> to <strong>{money(current.pricePaisa)}</strong> since you added it.</> : 'The saved option changed. Review and confirm the current details.'}</p>
                             </div>
-                            <Button type="button" className="min-h-11 shrink-0 rounded-lg bg-[#14213d] text-white" disabled={busyAny || item.quantity > item.inventoryQuantity} onClick={() => void mutate(item.id, item.quantity, true)}>
+                            <Button type="button" className="min-h-11 shrink-0 rounded-lg bg-[#14213d] text-white" disabled={busyAny || Math.min(limits.itemQuantity, item.quantity) > item.inventoryQuantity} onClick={() => void mutate(item.id, Math.min(limits.itemQuantity, item.quantity), true)}>
                               Confirm current option and price
                             </Button>
                           </div>
@@ -339,11 +416,11 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
                           ) : null}
                           <div className="flex flex-wrap items-center gap-1">
                             <div className="inline-flex shrink-0 items-center rounded-lg border border-[#d5c1a5] bg-white">
-                              <button type="button" className={`${action} min-w-11 px-2.5 disabled:opacity-45`} aria-label={`Decrease ${itemLabel} quantity`} disabled={busyAny || item.quantity <= 1} onClick={() => void mutate(item.id, item.quantity - 1)}>
+                              <button type="button" className={`${action} min-w-11 px-2.5 disabled:opacity-45`} aria-label={`Decrease ${itemLabel} quantity`} disabled={busyAny || item.quantity <= 1} onClick={() => void mutate(item.id, Math.min(limits.itemQuantity, item.quantity - 1))}>
                                 <Minus className="size-4" aria-hidden="true" />
                               </button>
                               <span className="min-w-5 text-center text-sm font-bold" aria-label={`Quantity ${item.quantity}`}>{item.quantity}</span>
-                              <button type="button" className={`${action} min-w-11 px-2.5 disabled:opacity-45`} aria-label={`Increase ${itemLabel} quantity`} disabled={busyAny || item.quantity >= Math.min(10, item.inventoryQuantity)} onClick={() => void mutate(item.id, item.quantity + 1)}>
+                              <button type="button" className={`${action} min-w-11 px-2.5 disabled:opacity-45`} aria-label={`Increase ${itemLabel} quantity`} disabled={busyAny || item.quantity >= Math.min(limits.itemQuantity, item.inventoryQuantity)} onClick={() => void mutate(item.id, item.quantity + 1)}>
                                 <Plus className="size-4" aria-hidden="true" />
                               </button>
                             </div>
@@ -367,7 +444,8 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
                 })}
               </div>
             </section>
-          ))}
+            );
+          })}
           {pending ? <div className="rounded-xl border bg-secondary/30 p-4 text-sm"><output className="block">Saved action: {pending.label}. Confirm its result before making another change.</output><Button type="button" className="mt-3 min-h-11" disabled={busy !== null} onClick={() => void run(pending)}>Retry exact cart action</Button></div> : null}
           {message ? <output className="block rounded-xl border bg-white p-4 text-sm">{message}</output> : null}
           {error ? <p role="alert" className="rounded-xl bg-destructive/10 p-4 text-sm font-medium text-destructive">{error}</p> : null}
@@ -382,7 +460,10 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
                     ) : null}
                     <div className="min-w-24 flex-1 wrap-anywhere">
                       <Link href={`/products/${item.slug}`} className="text-sm font-semibold hover:underline">{item.nameEn}</Link>
-                      <p className="text-sm text-[#655848]">{item.priceFrom ? 'From ' : ''}{money(item.pricePaisa)} · {item.tradingName}</p>
+                      <p className="text-sm text-[#655848]">{item.tradingName}</p>
+                      {item.pricePaisa === null ? 'Price unavailable' : (
+                        <StorefrontPrice pricePaisa={item.pricePaisa} originalPaisa={item.compareAtPricePaisa} from={item.priceFrom} />
+                      )}
                     </div>
                     {item.choice ? (
                       <button type="button" className={`${action} border border-[#d5c1a5] disabled:opacity-45`} disabled={busyAny} onClick={() => void moveToBag(item)}>Move to cart</button>
@@ -399,12 +480,13 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
           <div className="min-w-0 space-y-3">
             <aside className={`${card} p-5 sm:p-6`}>
               <h2 className="text-lg font-semibold">Order summary</h2>
-              <dl className="mt-5 space-y-3 text-sm">
-                <div className="flex flex-wrap justify-between gap-x-3"><dt className="text-[#465573]">Items ({cart.itemCount})</dt><dd>{displaySubtotal}</dd></div>
+              <SplitCartActions {...splitProps}>
+              <dl aria-live="polite" className="mt-5 space-y-3 text-sm">
+                <div className="flex flex-wrap justify-between gap-x-3"><dt className="text-[#465573]">{partial ? 'Selected items' : 'Items'} ({summary.itemCount})</dt><dd>{displaySubtotal}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-[#465573]">Delivery</dt><dd>At checkout</dd></div>
               </dl>
-              <p className="mt-3 text-sm leading-5 text-[#465573]">{explainShopDelivery(parcels.length)}</p>
-              {serviceFee ? (
+              <p className="mt-3 text-sm leading-5 text-[#465573]">{explainShopDelivery(selectedParcels.length)}</p>
+              {serviceFee && chosen.length ? (
                 <CustomerServiceFeeBreakdown className="mt-3"
                   standardPaisa={'standardPaisa' in serviceFee ? serviceFee.standardPaisa : serviceFee.chargedPaisa}
                   waivedPaisa={'waivedPaisa' in serviceFee ? serviceFee.waivedPaisa : 0}
@@ -415,17 +497,21 @@ export function CartView({ serviceFee, customerId, savedProducts = [], walletBal
               ) : null}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#e3d6c3] pt-4 font-semibold">
                 <span>Subtotal</span>
-                <span className="text-2xl">{cart.items.some(item => item.pricePaisa === null) ? 'Review unpriced items' : money(cart.itemSubtotalPaisa + (serviceFee?.chargedPaisa ?? 0))}</span>
+                <span className="text-2xl">{unpriced ? 'Review unpriced items' : money(summary.itemSubtotalPaisa + (chosen.length ? serviceFee?.chargedPaisa ?? 0 : 0))}</span>
               </div>
-              {unavailable ? <p className="mt-4 flex gap-2 rounded-lg bg-[#f5e7c4] p-3 text-sm text-[#614319]"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{priceChanged ? 'Confirm the current prices before checkout.' : 'Review unavailable items before checkout.'}</p> : null}
+              {!chosen.length ? <output className="mt-4 block text-sm font-semibold">Choose an item or shop to check out.</output> : null}
+              {!ordersOpen ? <output className="mt-4 block text-sm font-semibold">New orders are paused. Your cart is saved. Try again later.</output> : null}
+              {limitIssue ? <p role="alert" className="mt-3 rounded-lg bg-[#f5e7c4] p-3 text-sm text-[#614319]">{limitIssue}{!selectionEnabled && chosen.length > limits.cartLines ? ' Remove extra items to continue.' : ''}</p> : null}
+              {unavailable ? <p className="mt-4 flex gap-2 rounded-lg bg-[#f5e7c4] p-3 text-sm text-[#614319]"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><span>{priceChanged ? 'Confirm the current prices before checkout.' : 'Review unavailable items before checkout.'}{selectionEnabled && cart.items.length > 1 ? ' You can uncheck these items and buy the rest.' : ''}</span></p> : null}
               <Button
                 nativeButton={checkoutBlocked}
-                render={checkoutBlocked ? undefined : <Link href="/checkout" />}
+                render={checkoutBlocked ? undefined : <Link href={checkoutPath('/checkout', undefined, selection)} />}
                 disabled={checkoutBlocked}
                 className="mt-4 min-h-12 w-full rounded-lg bg-[#a8232e] text-base text-white hover:bg-[#8d1b25]"
               >
                 Go to checkout <ArrowRight className="size-4" aria-hidden="true" />
               </Button>
+              </SplitCartActions>
               <ul className="mt-5 space-y-3 border-t border-[#e3d6c3] pt-4 text-sm text-[#344766]">
                 <li className="flex items-start gap-2"><Banknote className="mt-0.5 size-4 shrink-0 text-[#205d42]" aria-hidden="true" /><span><strong>Pay when it arrives.</strong> Cash on delivery for each parcel, or bank transfer when available.</span></li>
                 <li className="flex items-start gap-2"><Undo2 className="mt-0.5 size-4 shrink-0 text-[#205d42]" aria-hidden="true" /><span><strong>{returns.generalRequestWindowDays} days to ask for a return</strong> on eligible items, {returns.sealedGoodsWindowDays} for sealed goods.</span></li>

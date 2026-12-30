@@ -3,16 +3,19 @@ import { env } from 'cloudflare:workers';
 import Link from 'next/link';
 import {can} from '@/lib/marketplace/permissions';
 import { GovernanceConsole } from '@/components/admin/governance-console';
+import { pendingDecisionBlock } from '@/lib/admin/pending-decision';
 import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
 import { getGovernanceOverview } from '@/lib/db/repositories/operations';
 export const dynamic = 'force-dynamic';
-export default async function GovernancePage() {
+export default async function GovernancePage({searchParams}: {
+  searchParams?: Promise<{view?: string}>;
+} = {}) {
   const staff = await requireStaffPage('/admin/governance', 'catalog.manage');
-  const data = await getGovernanceOverview(
-    requireDatabase(env as unknown as { DB?: D1Database }),
-    staff.role,
-  );
+  const db = requireDatabase(env as unknown as { DB?: D1Database });
+  const data = await getGovernanceOverview(db, staff.role);
+  const ownProposal = data.promotions.find(item =>
+    item.status === 'pending_approval' && item.createdBy === staff.id);
   return (
     <div className="min-w-0 space-y-6 [overflow-wrap:anywhere] [&_[data-slot=tabs-list]]:h-auto [&_[data-slot=tabs-list]]:max-w-full [&_[data-slot=tabs-list]]:flex-wrap [&_[data-slot=tabs-list]]:justify-start [&_[data-slot=tabs-trigger]]:min-h-11 [&_[data-slot=tabs-trigger]]:flex-none">
       <div>
@@ -23,6 +26,10 @@ export default async function GovernancePage() {
         resilience controls are reserved for Super Admins.
       </p>
       <GovernanceConsole
+        key={staff.id}
+        initialSection={(await searchParams)?.view === 'promotions' ? 'promotions' : 'rules'}
+        ownDecisionBlock={staff.role === 'super_admin' && ownProposal
+          ? pendingDecisionBlock(db, staff.id, ownProposal.createdBy) : null}
         data={data}
         superAdmin={staff.role === 'super_admin'}
         actorId={staff.id}

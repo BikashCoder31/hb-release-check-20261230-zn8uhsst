@@ -1,10 +1,13 @@
+import { ConversionQueue } from '@/components/admin/conversion-queue';
+import { conversionQueue } from '@/lib/managed-commerce/conversion-queue';
+import { conversionRuntime } from '@/lib/managed-commerce/upgrade-environment';
 import { can } from '@/lib/marketplace/permissions';
 import { SellerDetails } from './seller-details';
 import { AdminPageTitle } from '@/components/admin/page-help';
 import { SellerApplicationQueue } from '@/components/admin/seller-application-queue';
 import {SharedReviewQueue} from '@/components/admin/shared-review-queue';
 import {listReviewTasks} from '@/lib/workflows/review-tasks';
-import {getSellerReadiness} from '@/lib/sellers/readiness';
+import {getStudioReadiness} from '@/lib/sellers/studio-readiness';
 import { AdminQueueFields } from '@/components/admin/admin-queue-fields';
 import { Button } from '@/components/ui/button';
 import { loadQueryPresentationConfig, queryFieldPresentation } from '@/lib/catalog/shop-query';
@@ -46,7 +49,7 @@ function normalizedPage(value: string | undefined): number {
 export default async function SellerRegistryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ seller?:string; bank?:string; page?: string; q?: string; status?: string; workspace?:string;liveActivation?:string;reviewType?:string;appPage?:string;appSort?:string }>;
+  searchParams: Promise<{ seller?:string; bank?:string; page?: string; q?: string; status?: string; workspace?:string;liveActivation?:string;reviewType?:string;appPage?:string;appSort?:string;conversionPage?:string }>;
 }) {
   const staff=await requireStaffPage('/admin/sellers', 'seller.application.review');
   const database = requireDatabase(env as unknown as { DB?: D1Database });
@@ -70,18 +73,23 @@ export default async function SellerRegistryPage({
   const appPage = Math.min(1000000, normalizedPage(params.appPage));
   const oldest = params.appSort === 'oldest';
   const observedAt = new Date().getTime();
-  const [counts, matchingCounts, presentation, reviewTasks, applications] = await Promise.all([
+  const showConversions = !directory && !params.reviewType;
+  const native = conversionRuntime();
+  const [counts, matchingCounts, presentation, reviewTasks, applications, conversions] = await Promise.all([
     directory ? getSellerRegistryCounts(database) : null,
     directory ? getSellerRegistryCounts(database, filters) : null,
     loadQueryPresentationConfig(database, 'staff.seller-registry-filter'),
     overview ? [] : listReviewTasks(database,staff.id).catch(()=>null),
     showApplications ? listSellerApplicationsForReview(database,20,appPage,oldest,filters.q) : [],
+    showConversions && native ? conversionQueue(database,{
+      role:staff.role,actorId:staff.id,page:Math.min(1000000, normalizedPage(params.conversionPage)),now:observedAt,
+    }).catch(()=>null) : null,
   ]);
   const pageCount = Math.max(1, Math.ceil((matchingCounts?.total ?? 0) / pageSize));
   const page = Math.min(normalizedPage(params.page), pageCount);
   const sellers = directory ? await listSellerRegistry(database, page, pageSize, filters) : [];
   const readiness = new Map(await Promise.all(sellers.map(async seller => [
-    seller.id, await getSellerReadiness(database, seller.id, observedAt).catch(() => null),
+    seller.id, await getStudioReadiness(database, seller.id, observedAt).catch(() => null),
   ] as const)));
   const returnTo = directoryHref(queuePageHref('/admin/sellers', filters, page));
   const summaries = counts ? [
@@ -114,6 +122,7 @@ export default async function SellerRegistryPage({
           {directory ? 'Return to review tasks' : 'Open the seller directory'} →
         </Link>
       </div>
+      {showConversions ? <ConversionQueue native={native} data={conversions}/> : null}
       {overview && <p>Choose a shop to see what’s missing, what it sells and what changed recently.</p>}
       {!directory && showApplications && <p className="text-sm">This list includes shops waiting for a seller to reply. Open a review to see whose turn it is.</p>}
       {directory || showApplications ? <section id="seller-directory" className="scroll-mt-28 rounded-2xl border bg-card p-5">

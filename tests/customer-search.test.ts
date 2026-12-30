@@ -46,3 +46,20 @@ void test('ready and maximum price constraints agree between the shop count and 
     fixture.dispose();
   }
 });
+
+void test('a match beyond the first ten categories and first eleven occasions still counts', async () => {
+  const fixture = await catalogueFixture();
+  try {
+    fixture.sqlite.exec(`INSERT INTO occasions(id,slug,name_en,is_active,sort_order,created_at,updated_at)
+      VALUES ('last-gift','last-gift','Last gift',1,20,1,1);
+      INSERT INTO product_occasions (product_id, occasion_id, created_at) VALUES ('ready-ceramic','last-gift',1);`);
+    const slugs = Array.from({length: 30}, (_,i) => 'earlier-' + i);
+    const filters = { categorySlugs: [...slugs,'fictional-cups'], occasionSlugs: [...slugs,'last-gift'] };
+    assert.equal(await countPublishedProducts(fixture.db, filters), 1);
+    assert.deepEqual((await listPublishedProducts(fixture.db,filters)).map(p => p.id), ['ready-ceramic']);
+    fixture.sqlite.exec("UPDATE occasions SET is_active=0 WHERE id='last-gift'");
+    assert.equal(await countPublishedProducts(fixture.db, filters), 0);
+  } finally {
+    fixture.dispose();
+  }
+});

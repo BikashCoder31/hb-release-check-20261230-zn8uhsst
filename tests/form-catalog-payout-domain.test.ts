@@ -139,7 +139,7 @@ void test('approval schema upgrade preserves rows, dependent entries, indexes an
   } finally {sqlite.close();}
 });
 
-void test('managed payout approvals accept their active Super Admin preparer and deny ordinary or suspended actors', async () => {
+void test('managed payout approvals require a different active Super Admin', async () => {
   const f=await earnedMaker();
   const {sqlite,db}=f;
   try {
@@ -150,13 +150,15 @@ void test('managed payout approvals accept their active Super Admin preparer and
     sqlite.prepare(`INSERT INTO managed_payouts(id,seller_id,payout_number,amount_paisa,status,destination_reference,simulation_label,prepared_by,scheduled_for,request_id,created_at,updated_at)
       VALUES('managed-one','maker','SIM-MANAGED-ONE',91000,'prepared',?,'SIMULATED','sa1',1,'managed-one',1,1)`).run(f.context.destinationReference);
     sqlite.prepare("INSERT INTO managed_payout_entries(payout_id,settlement_entry_id) SELECT 'managed-one',id FROM managed_settlement_entries WHERE entitlement_id=?").run(f.entitlementId);
-    const approval={payoutId:'managed-one',actorId:'sa1',action:'approve' as const,requestId:'managed-approved',now,environment:f.context.environment};
+    const approval={payoutId:'managed-one',actorId:'sa2',action:'approve' as const,requestId:'managed-approved',now,environment:f.context.environment};
     await assert.rejects(transitionManagedPayout(db,{...approval,actorId:'admin1'}),/permission|Super Admin/i);
+    await assert.rejects(transitionManagedPayout(db,{...approval,actorId:'sa1'}),/another Super Admin/);
     await transitionManagedPayout(db,approval);
-    assert.deepEqual({...sqlite.prepare("SELECT status,approved_by AS approvedBy FROM managed_payouts WHERE id='managed-one'").get() as object},{status:'approved',approvedBy:'sa1'});
+    assert.deepEqual({...sqlite.prepare("SELECT status,approved_by AS approvedBy FROM managed_payouts WHERE id='managed-one'").get() as object},{status:'approved',approvedBy:'sa2'});
     await transitionManagedPayout(db,approval);
-    sqlite.exec("UPDATE users SET status='suspended' WHERE id='sa1'");
+    sqlite.exec("UPDATE users SET status='suspended' WHERE id='sa2'");
     await assert.rejects(transitionManagedPayout(db,approval),/permission|Super Admin/i);
+    sqlite.exec("UPDATE users SET status='active' WHERE id='sa2'; UPDATE users SET status='suspended' WHERE id='sa1'");
     await assert.rejects(transitionManagedPayout(db,{...approval,actorId:'sa2',action:'mark_paid',requestId:'managed-paid',providerReference:'SIM-MANAGED-PAID'}),/original verified|execution packet/i);
     const execution=await cataloguePayoutPacket(f,{actorId:'sa2',model:'managed',payoutId:'managed-one',
       accountVersionId:f.payoutSources.accountVersionId,amountPaisa:91000,environment:f.context.environment});
@@ -297,7 +299,7 @@ void test('payout action status or permission race and answer failure leave zero
   }
 });
 
-void test('the sole Super Admin can decide a payout they prepared as an Admin and read the audited decision', async () => {
+void test('the sole Super Admin must wait for a separate payout decision with its audited form', async () => {
   for (const action of ['approve', 'reject'] as const) {
     const { sqlite, db } = fixture();
     try {
@@ -317,22 +319,25 @@ void test('the sole Super Admin can decide a payout they prepared as an Admin an
       sqlite.exec("DELETE FROM user_roles WHERE role='super_admin'");
       sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES ('sa2','admin',?)").run(now);
       sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='admin1'");
-      await operatePayout(db, { ...decision, actorRole: 'super_admin' });
+      await assert.rejects(operatePayout(db, { ...decision, actorRole: 'super_admin' }),/another Super Admin/);
+      assert.equal(count(sqlite,'form_answer_sets'), 0);
+      sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES ('sa1','super_admin',?)").run(now);
+      await operatePayout(db,{...decision,actorId:'sa1',actorRole:'super_admin'});
 
       const event = sqlite.prepare(`SELECT event.actor_id AS actorId, audit.actor_id AS auditActorId
         FROM payout_events event JOIN audit_logs audit ON audit.request_id=event.request_id
         WHERE event.payout_id=? AND event.request_id=? AND audit.action=?`)
         .get(payout.id, requestId, `payout.${action}`);
-      assert.deepEqual({ ...event }, { actorId: 'admin1', auditActorId: 'admin1' });
+      assert.deepEqual({ ...event }, { actorId: 'sa1', auditActorId: 'sa1' });
       const answerId = String(sqlite.prepare('SELECT id FROM form_answer_sets WHERE request_id=?').get(requestId)?.id);
       const answer = await getFormAnswerById(db, answerId);
       assert.ok(answer);
-      const superAdmin = { id: 'admin1', role: 'super_admin' as const };
+      const superAdmin = { id: 'sa1', role: 'super_admin' as const };
       assert.equal(await authorizeFormAnswerRead(db, superAdmin, answer), true, action);
       assert.equal(await authorizeFormAnswerRead(db, superAdmin, { ...answer, requestId: 'other-decision' }), false);
       assert.ok(await readStaffFormHistoryAnswer(db, superAdmin, 'payout-action', payout.id, answerId));
       assert.equal(await authorizeFormAnswerRead(db, { id: 'sa2', role: 'admin' }, answer), false);
-      sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='admin1'");
+      sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='sa1'");
       assert.equal(await authorizeFormAnswerRead(db, superAdmin, answer), false);
     } finally {
       sqlite.close();

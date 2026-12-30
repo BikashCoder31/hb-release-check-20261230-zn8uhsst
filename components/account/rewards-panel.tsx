@@ -153,6 +153,10 @@ function validRedemption(value: unknown): value is RedemptionResult {
     integer(value.walletBalancePaisa)
   );
 }
+function historyId(entry: RewardHistoryEntry) {
+  if (entry.kind==='review_reward') return entry.result.awardId;
+  return entry.kind==='daily_claim'?entry.result.claimId:entry.result.redemptionId;
+}
 function validHistory(value: unknown): value is RewardHistoryEntry {
   return (
     object(value) &&
@@ -160,6 +164,8 @@ function validHistory(value: unknown): value is RewardHistoryEntry {
     value.createdAt <= 253402300799999 &&
     (value.kind === 'daily_claim'
       ? validClaim(value.result)
+      : value.kind === 'review_reward' ? object(value.result) && identifier(value.result.awardId)
+        && integer(value.result.awardedPoints,1) && integer(value.result.balancePoints)
       : value.kind === 'redemption' && validRedemption(value.result))
   );
 }
@@ -369,12 +375,7 @@ export function RewardsPanel({
             (entry, index, all) =>
               all.findIndex(
                 (other) =>
-                  (other.kind === 'daily_claim'
-                    ? other.result.claimId
-                    : other.result.redemptionId) ===
-                  (entry.kind === 'daily_claim'
-                    ? entry.result.claimId
-                    : entry.result.redemptionId),
+                  other.kind===entry.kind && historyId(other)===historyId(entry),
               ) === index,
           )
         : data.history,
@@ -898,16 +899,13 @@ export function RewardsPanel({
           <ul className="divide-y">
             {view.history.map((entry) => (
               <li
-                key={
-                  entry.kind === 'daily_claim'
-                    ? entry.result.claimId
-                    : entry.result.redemptionId
-                }
+                key={entry.kind+'-'+historyId(entry)}
                 className="py-3"
               >
                 <p>
                   {entry.kind === 'daily_claim'
                     ? `Daily claim: +${entry.result.awardedPoints} points`
+                    : entry.kind==='review_reward' ? `Review reward · +${entry.result.awardedPoints} points`
                     : `Exchange: −${entry.result.points} points · ${formatPaisaExact(entry.result.creditPaisa)}`}
                 </p>
                 <p className="mt-1 text-sm text-muted-foreground">

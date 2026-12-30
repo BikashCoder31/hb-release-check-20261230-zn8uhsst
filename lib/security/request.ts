@@ -15,6 +15,7 @@ import { isTrustedMutationRequest } from '../http/request-security';
 import { consumeAuthenticationRateLimit } from '../http/rate-limit';
 import {hasActorIntentMismatch} from '../http/actor-intent';
 import { requireDatabase } from '../db/d1';
+import { checkoutCommitClock } from '../checkout/commit-policy-guards';
 import { ADMIN_ABSOLUTE_MS } from './model';
 import { SecurityStateError } from './crypto';
 import { SecurityStore } from './store';
@@ -48,12 +49,19 @@ export type SecurityActor = {
   authSubject: string;
   email: string;
   displayName: string;
-  role: 'admin' | 'super_admin' | 'seller';
+  role: 'admin' | 'super_admin' | 'seller' | 'customer';
   sessionHash: string | null;
   raw: Awaited<ReturnType<typeof readHostedSession>>;
   localSimulation: boolean;
   localTestStaffMfaSkipped: boolean;
 };
+export function isStaffActor(actor: SecurityActor) {
+  return actor.role === 'admin' || actor.role === 'super_admin';
+}
+// Keep the same role priority when we authorize the request and when it commits.
+const securityRole = `SELECT r.role FROM user_roles r WHERE r.user_id=u.id
+  AND r.role IN ('admin','super_admin','seller','customer')
+  ORDER BY CASE r.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 WHEN 'seller' THEN 2 ELSE 3 END LIMIT 1`;
 export function text(data: Record<string, unknown>, key: string, max = 256) {
   const value = data[key];
   return typeof value === 'string' && value.length <= max ? value : '';
@@ -82,13 +90,14 @@ export async function securityActor(
   }
   const row = await db
     .prepare(
-      `SELECT u.id,u.auth_subject AS authSubject,u.email,u.display_name AS displayName,r.role FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.auth_subject=? AND u.status='active' AND r.role IN ('admin','super_admin','seller') ORDER BY CASE r.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END LIMIT 1`,
+      `SELECT u.id,u.auth_subject AS authSubject,u.email,u.display_name AS displayName,(${securityRole}) AS role
+       FROM users u WHERE u.auth_subject=? AND u.status='active' LIMIT 1`,
     )
     .bind(subject)
     .first<Omit<SecurityActor, 'sessionHash' | 'raw' | 'localSimulation' | 'localTestStaffMfaSkipped'>>();
-  if (!row)
+  if (!row?.role)
     throw new SecurityRequestError(
-      'An existing seller or staff account is required.',
+      'Use your shopping, seller or staff account to open security.',
     );
   if(hasActorIntentMismatch(request,row.id))throw new SecurityRequestError('The signed-in account changed. Reload security for the current account.',403,'ACTOR_CHANGED');
   const host = new URL(request.url).hostname;
@@ -122,6 +131,7 @@ export function requiredStore(
 export async function initializeForStaff(
   store: SecurityStore,
   actor: SecurityActor,
+  guards: () => D1PreparedStatement[] = () => liveActorGuards(store.database, actor),
 ) {
   let manifest = await store.readManifest();
   if (!manifest) {
@@ -135,14 +145,14 @@ export async function initializeForStaff(
         'Account security must first be initialized by the owner.',
         503,
       );
-    await store.initialize(rows.results.map((r) => r.id));
+    await store.initialize(rows.results.map((r) => r.id), Date.now(), guards());
     manifest = await store.readManifest();
   }
   if (!manifest?.value.userIds.includes(actor.id))
     await store.registerStaff(
       actor.id,
       Date.now(),
-      liveActorGuards(store.database, actor),
+      guards(),
     );
 }
 export async function securityMutation(request: Request, scope: string) {
@@ -214,17 +224,26 @@ export function liveActorGuards(
   return [
     db
       .prepare(
-        `INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.auth_subject=? AND u.status='active' AND r.role IN ('admin','super_admin','seller')) AND (? IS NULL OR EXISTS(SELECT 1 FROM user_credentials WHERE user_id=? AND password_hash=?)) AND (?=0 OR NOT EXISTS(SELECT 1 FROM user_credentials WHERE user_id=?)) THEN 1 ELSE 0 END`,
+        `INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(
+          SELECT 1 FROM users u WHERE u.id=? AND HEX(u.auth_subject)=HEX(?) AND HEX(u.email)=HEX(?)
+          AND u.status='active' AND (${securityRole})=?
+          AND (? IS NULL OR EXISTS(SELECT 1 FROM user_sessions s WHERE s.user_id=u.id
+            AND s.token_hash=? AND s.expires_at>${checkoutCommitClock(db)}))
+          AND (? IS NULL OR EXISTS(SELECT 1 FROM user_credentials WHERE user_id=u.id AND HEX(password_hash)=HEX(?)))
+          AND (?=0 OR NOT EXISTS(SELECT 1 FROM user_credentials WHERE user_id=u.id))
+        ) THEN 1 ELSE 0 END`,
       )
       .bind(
         guard,
         actor.id,
         actor.authSubject,
+        actor.email,
+        actor.role,
+        actor.sessionHash,
+        actor.sessionHash,
         passwordHash ?? null,
-        actor.id,
         passwordHash ?? null,
         requireNoPassword ? 1 : 0,
-        actor.id,
       ),
     db
       .prepare('DELETE FROM operation_transaction_guards WHERE id=?')

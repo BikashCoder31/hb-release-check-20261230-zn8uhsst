@@ -141,6 +141,7 @@ function AvailabilityControls({view,scope,refresh,standalone}:{standalone:boolea
    {offer.reserved>0&&<span>{offer.reserved} set aside for orders will stay reserved.</span>}
    {available===0&&<span> Customers won’t be able to order this option.</span>}
   </p>}
+  {canUpdate&&<p className="text-sm">Leave out warehouse packs and packs held for orders. After dispatch, count what is still with you. Check returns before adding them.</p>}
   {startingCount||canUpdate?<details key={countingKey}>
    <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere">Reason · {stockReason.length>48?'Your own reason':stockReason||'Pick a reason'} · <span className="underline">Edit</span></summary>
    {reasonFields}

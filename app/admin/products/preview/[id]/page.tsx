@@ -47,6 +47,7 @@ export default async function ProductPreviewPage({ params, searchParams }: {
   if (source !== 'draft') mediaQuery.set('source', source);
   const product = {
     ...preview.product,
+    ...(preview.chartId ? {sizeChartSrc: `/admin/products/preview/${safeId}/media/${encodeURIComponent(preview.chartId)}?${mediaQuery}`} : {}),
     media: preview.product.media.map(file => ({
       ...file, src: `/admin/products/preview/${safeId}/media/${encodeURIComponent(file.id)}?${mediaQuery}`,
     })),

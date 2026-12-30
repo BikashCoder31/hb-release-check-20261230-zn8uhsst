@@ -1,15 +1,18 @@
 import Link from 'next/link';
 import Image from 'next/image';
-import { Clock3, Landmark, Package, Search, Star } from 'lucide-react';
+import { Clock3, Landmark, Package, Search } from 'lucide-react';
+import type { Translation } from '@/lib/reviews/options';
+import { ReviewReminder } from '@/components/commerce/review-tools';
 import { CustomerActingChip } from '@/components/storefront/customer-acting-chip';
 import { CustomerParcelProgress } from '@/components/storefront/customer-parcel-progress';
 import { CustomerYourTurnCard } from '@/components/storefront/customer-your-turn-card';
 import { BANK_TRANSFER_REPORT_REQUIREMENTS } from '@/lib/commerce/order-presentation';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
 import {
-  customerOrderTabs,
+  visibleOrderTabs,
   selectCustomerOrders,
   type CustomerOrderSummary,
+  type CustomerOrderPage,
   type CustomerOrderTab,
 } from '@/lib/orders/customer-order-list';
 import { parcelCashLeft, customerDate, customerDateTime, customerParcelState } from '@/lib/orders/customer-parcel-state';
@@ -26,22 +29,35 @@ function reviewPath(order: CustomerOrderSummary) {
   return '/account/reviews/' + encodeURIComponent(order.orderNumber);
 }
 
-function paymentPath(order: CustomerOrderSummary) {
+function paymentPath(order: Pick<CustomerOrderSummary, 'id'>) {
   return '/account/payments/' + encodeURIComponent(order.id);
 }
 
-export function CustomerOrderList({ orders, tab, query }: {
+export function CustomerOrderList({ orders, tab, query, extraFilters=false, reminders, history }: {
+  history?: CustomerOrderPage;
+  reminders?: {days?: number; heading?: Translation; actorId: string; previous: ReadonlyMap<string, string | null>};
+  extraFilters?: boolean;
   orders: readonly CustomerOrderSummary[];
   tab: CustomerOrderTab;
   query: string;
 }) {
-  const questions = orders.flatMap(order => order.questions);
-  const payments = orders.filter(order => order.bankAction);
-  const reviews = orders.filter(order => order.parcels.some(parcel => parcel.items.some(item => item.reviewable)));
+  const questions = history?.questions ?? orders.flatMap(order => order.questions);
+  const payments = history?.payments ?? orders.filter(order => order.bankAction);
+  const reviews = history && reminders ? [...reminders.previous.keys()].flatMap(id => {
+    const orderNumber = history.numbers.get(id);
+    return orderNumber ? [{id, orderNumber}] : [];
+  }).slice(0, 3) : orders.filter(order => reminders?.previous.has(order.id) &&
+    order.parcels.some(parcel => parcel.items.some(item => item.reviewable))).slice(0, 3);
   const needsAction = questions.length + payments.length;
-  const visible = selectCustomerOrders(orders, tab, query);
+  const visible = history?.orders ?? selectCustomerOrders(orders, tab, query);
+  const countAll = history?.total ?? orders.length;
+  function pageLink(page: number) {
+    const search = new URLSearchParams({tab, page: String(page)});
+    if (query) search.set('q', query);
+    return '/account/orders?' + search;
+  }
   return (
-    <div className="min-w-0 space-y-7 text-[#14213D]">
+    <div className="min-w-0 wrap-anywhere space-y-7 text-[#14213D]">
       {needsAction ? (
         <section aria-labelledby="orders-your-turn" className="space-y-2.5">
           <h2 id="orders-your-turn" className="flex flex-wrap items-center gap-2.5 text-lg font-semibold">
@@ -64,20 +80,22 @@ export function CustomerOrderList({ orders, tab, query }: {
       ) : null}
       <section aria-label="Order list" className="min-w-0 space-y-4">
         <nav aria-label="Order status filters" className="grid grid-cols-2 border-b border-[#E3D6C3] sm:flex sm:flex-wrap">
-          {customerOrderTabs.map(([key, label]) => {
+          {visibleOrderTabs(extraFilters).map(([key, label]) => {
             const active = tab === key;
-            const count = selectCustomerOrders(orders, key, '').length;
+            const count = history ? history.counts.get(key) ?? 0 : selectCustomerOrders(orders, key, query).length;
             const search = new URLSearchParams({ tab: key });
             if (query) search.set('q', query);
             return (
               <Link key={key} href={`/account/orders?${search}`} aria-current={active ? 'page' : undefined}
-                className={`flex min-h-11 items-center gap-2 border-b-2 px-2 py-2 text-sm sm:px-3.5 ${active ? 'border-[#A8232E] font-bold' : 'border-transparent text-[#465573] hover:text-[#A8232E]'}`}>
+                className={`flex min-h-11 min-w-0 flex-wrap items-center gap-2 border-b-2 px-2 py-2 text-sm sm:px-3.5 ${active ? 'border-[#A8232E] font-bold' : 'border-transparent text-[#465573] hover:text-[#A8232E]'}`}>
                 {label}
                 {count > 0 ? <span className={`rounded-full px-1.5 text-xs font-bold ${active ? 'bg-[#14213D] text-white' : 'bg-[#EBE2D3]'}`}>{count}</span> : null}
               </Link>
             );
           })}
         </nav>
+        {tab==='payments' && <p className="text-sm text-[#465573]">Bank transfers and Fonepay payments that need your attention or are being checked.</p>}
+        {tab==='parcels' && <p className="text-sm text-[#465573]">Each shop packs its own parcel. Check the delivery date and amount due for each one.</p>}
         <form data-form-id="account.order-search" action="/account/orders" method="get" className="account-surface flex min-w-0 items-center gap-2 rounded-[10px] border border-[#D4C1A6] bg-white px-3 focus-within:outline-2 focus-within:outline-[#14213D]">
           <input type="hidden" name="tab" value={tab} />
           <Search className="size-4 shrink-0 text-[#655848]" aria-hidden="true" />
@@ -92,19 +110,25 @@ export function CustomerOrderList({ orders, tab, query }: {
         ) : null}
         {visible.length ? visible.map(order => <OrderCard key={order.id} order={order} />) : (
           <div className="account-surface rounded-[15px] border border-[#E3D6C3] bg-[#FDFAF5] p-5">
-            <p className="font-semibold">{query ? 'No orders match that search.' : !orders.length ? 'Your orders will appear here.' : 'There are no orders in this view.'}</p>
-            <p className="mt-1 text-sm text-[#465573]">{query ? 'Try a different order number, item or seller.' : !orders.length ? 'Check out while signed in to follow each parcel here.' : 'Choose another tab to see your other orders.'}</p>
-            {!orders.length ? <Link href="/shop" className={`${outline} mt-3`}>Explore the shop</Link> : null}
+            <p className="font-semibold">{query ? 'No orders match that search.' : !countAll ? 'Your orders will appear here.' : 'There are no orders in this view.'}</p>
+            <p className="mt-1 text-sm text-[#465573]">{query ? 'Try a different order number, item or seller.' : !countAll ? 'Check out while signed in to follow each parcel here.' : 'Choose another tab to see your other orders.'}</p>
+            {!countAll ? <Link href="/shop" className={`${outline} mt-3`}>Explore the shop</Link> : null}
           </div>
         )}
+        {history && history.pages > 1 && (
+          <nav aria-label="Order pages" className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            {history.current > 1 && <Link className={outline} rel="prev" href={pageLink(history.current - 1)}>Newer orders</Link>}
+            <span>Page {history.current} of {history.pages}</span>
+            {history.current < history.pages && <Link className={outline} rel="next" href={pageLink(history.current + 1)}>Older orders</Link>}
+          </nav>
+        )}
       </section>
-      {reviews.length > 0 && (
+      {reminders && reviews.length > 0 && (
         <section className="space-y-2.5" aria-labelledby="optional-reviews">
           <h2 id="optional-reviews" className="font-heading text-2xl">Rate past orders · Optional</h2>
           {reviews.map(order => (
-            <CustomerYourTurnCard key={order.id} icon={<Star className="size-5" />} title="How were your items?"
-              description={`${order.orderNumber} · Share a review with other shoppers and the makers.`}
-              action={<Link href={reviewPath(order)} className={outline}>Rate items</Link>} />
+            <ReviewReminder key={order.id} orderId={order.id} orderNumber={order.orderNumber}
+              days={reminders.days} heading={reminders.heading} actorId={reminders.actorId} previous={reminders.previous.get(order.id) ?? null}/>
           ))}
         </section>
       )}
@@ -125,10 +149,13 @@ function OrderCard({ order }: { order: CustomerOrderSummary }) {
         <p className="text-[#465573]">{formatPaisaExact(order.grandTotalPaisa)} · {order.fonepay ? 'Fonepay' : order.paymentMode === 'prepaid' ? 'Bank transfer' : 'Cash on delivery'}</p>
         <Link href={base} className="ml-auto inline-flex min-h-11 items-center font-semibold text-[#A8232E] underline underline-offset-4">Order details</Link>
       </header>
+      {order.parcels.some((parcel) => parcel.combinedShipping) && (
+        <p className="px-4 pt-3 text-sm font-semibold text-[#205544] sm:px-5">Both parcels share one package and one tracking number.</p>
+      )}
       <ul className="divide-y divide-[#E3D6C3]">
         {order.parcels.map(parcel => {
           const question = order.questions.find(value => value.sellerId === parcel.sellerId);
-          const state = customerParcelState({ status: parcel.status, companyHandled: parcel.companyHandled, bankDue: order.bankAction || fonepayPending, bankReview: order.bankReview, codPending: order.firstCodPending, proposedDate: Boolean(question) });
+          const state = customerParcelState({ status: parcel.status, companyHandled: parcel.companyHandled, combinedShipping: parcel.combinedShipping, bankDue: order.bankAction || fonepayPending, bankReview: order.bankReview, codPending: order.firstCodPending, proposedDate: Boolean(question) });
           const preview = parcel.items.find(item => item.mediaId) ?? parcel.items[0];
           const parcelPath = `${base}#parcel-${encodeURIComponent(parcel.sellerId)}`;
           const mayCancel = !fonepayPending && !fonepayReview && !question && !order.bankAction && !order.bankReview &&

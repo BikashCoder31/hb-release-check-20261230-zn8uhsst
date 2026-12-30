@@ -1,4 +1,5 @@
 'use client';
+import { isSizeChart } from '@/lib/products/size-chart';
 
 import { useEffect, useRef, useState } from 'react';
 import { detailText, type ProductDetailAnswers, type ProductDetailKey } from '@/lib/products/category-fields';
@@ -46,7 +47,7 @@ export function RequestedProductChanges({work,categories,blocked,send}:{
  const saved=work.snapshot;
  const model=work.categoryModel;
  const titles=new Map(model.groups.flatMap(group=>group.fields).map(f=>[f.key,f.label]));
- const photos=saved.mediaIds.flatMap(id=>work.uploads.filter(file=>file.id===id&&file.mimeType.startsWith('image/')));
+ const photos=saved.mediaIds.filter(id=>!isSizeChart(id)).flatMap(id=>work.uploads.filter(file=>file.id===id&&file.mimeType.startsWith('image/')));
  const rows:Field[]=[
   {id:'category',group:'Product',label:'Category',value:saved.categoryId??''},
   {id:'policy',group:'Returns and cover',label:'Returns and exchanges',value:''},

@@ -1,3 +1,7 @@
+import { upgradeOptions } from './upgrade-assistance';
+import { fixedQuote, readySql } from './upgrade-receipt';
+import type { UpgradeQuote } from './upgrade-contract';
+import { readControl } from '@/lib/control-centre/access';
 import { routeNewSellerDocuments } from '../workflows/review-tasks';
 import type { RuntimeEnvironment } from '@/lib/staging/environment';
 import { currentFormVersionGuards } from '@/lib/forms/native-version';
@@ -19,10 +23,10 @@ export interface RegisteredTransitionInput {
   sellerId:string;actorId:string;legalName:string;registrationAuthority:string;registrationNumber:string;
   taxMode:'PAN'|'VAT'|'BOTH';taxRegistrationNumber:string;evidenceReferences:readonly string[];
   agreementVersion:string;agreementLanguage:'en'|'ne';agreementAcceptedAt:number;registeredTermsContext?:string;
-  requestId:string;now:number;environment:RuntimeEnvironment;form?:TransitionForm;documents?:readonly SellerApplicationDocument[];payoutAccountReference?:string;
+  quoteKey?:string;requestId:string;now:number;environment:RuntimeEnvironment;form?:TransitionForm;documents?:readonly SellerApplicationDocument[];payoutAccountReference?:string;
 }
 interface Evidence {id:string;kind:string;objectKey:string;uploadedAt:number;sizeBytes:number}
-interface TermsSnapshot {schema:1;context:string;agreementVersion:string;commissionSettingVersionId:string|null;commissionBps:number;
+interface TermsSnapshot {schema:1|2;quote?:UpgradeQuote;context:string;agreementVersion:string;commissionSettingVersionId:string|null;commissionBps:number;
   document:Awaited<ReturnType<typeof getRegisteredSellerTerms>>['document'];language:'en';acceptedAt:number;acceptedBy:string;evidence:Evidence[];payoutAccountReference:string;settlementTermsReference:string}
 interface TransitionRow {
   id:string;sellerId:string;requestedBy:string;reviewedBy:string|null;status:string;version:number;legalName:string;
@@ -106,15 +110,16 @@ export async function validateRegisteredTransitionInput(db:D1Database,input:Regi
 function snapshot(row:TransitionRow):TermsSnapshot {
   try {
     const value=JSON.parse(row.snapshotJson??'null') as TermsSnapshot|null;
-    if(!value||value.schema!==1||value.acceptedBy!==row.requestedBy||value.acceptedAt!==row.agreementAcceptedAt||value.agreementVersion!==row.agreementVersion||
+    if(!value||![1,2].includes(value.schema)||value.acceptedBy!==row.requestedBy||value.acceptedAt!==row.agreementAcceptedAt||value.agreementVersion!==row.agreementVersion||
       value.language!==row.agreementLanguage||!Array.isArray(value.evidence)||!value.context||
       required('Receiving-account reference',value.payoutAccountReference,4,200)!==value.payoutAccountReference||value.settlementTermsReference!==`registered-seller-agreement:${value.context}`)throw new Error();
+    fixedQuote(value);
     return value;
   } catch {throw new RouteTransitionError('The original registration documents and accepted seller terms need renewed review.');}
 }
 function digestInput(input:RegisteredTransitionInput,applicationId?:string,expectedVersion?:number) {
   if(input.form?.digest)return Promise.resolve(input.form.digest);
-  return digestFormRequest({sellerId:input.sellerId,legalName:input.legalName,registrationAuthority:input.registrationAuthority,registrationNumber:input.registrationNumber,
+  return digestFormRequest({sellerId:input.sellerId,quoteKey:input.quoteKey,legalName:input.legalName,registrationAuthority:input.registrationAuthority,registrationNumber:input.registrationNumber,
     taxMode:input.taxMode,taxRegistrationNumber:input.taxRegistrationNumber,evidenceReferences:input.evidenceReferences,agreementVersion:input.agreementVersion,
     agreementLanguage:input.agreementLanguage,registeredTermsContext:input.registeredTermsContext,payoutAccountReference:input.payoutAccountReference,applicationId,expectedVersion,
     versionId:input.form?.versionId??null,answers:input.form?.answers??null});
@@ -137,11 +142,28 @@ async function submit(db:D1Database,input:RegisteredTransitionInput,correction?:
   const action=correction?'seller.route_transition.resubmitted':'seller.route_transition.requested';
   const digest=await digestInput(input,correction?.applicationId,correction?.expectedVersion);
   const previous=await replaySubmission(db,input,digest,action);if(previous)return previous;
+  const requests=correction?null:await readControl(db,'makerRequests',input.sellerId);
+  if(requests&&!requests.enabled)throw new RouteTransitionError('New practice requests are paused. Your shop and earlier requests stay saved.');
   const accepted=await validateRegisteredTransitionInput(db,input);
+  const feeGuards:D1PreparedStatement[]=[];
+  const commitGuards:D1PreparedStatement[]=[...(requests?.guards()??[])];
+  if(correction){
+    const before=await db.prepare(`${selectRow} WHERE id=? AND seller_id=? AND requested_by=? AND status='changes_requested' AND version=?`)
+      .bind(correction.applicationId,input.sellerId,input.actorId,correction.expectedVersion).first<TransitionRow>();
+    if(!before)throw new RouteTransitionError('Refresh to see the current request and fee.');
+    accepted.quote=fixedQuote(snapshot(before));
+    feeGuards.push(...guard(db,'EXISTS(SELECT 1 FROM seller_route_transition_applications WHERE id=? AND HEX(registered_terms_snapshot_json)=HEX(?))',[before.id,before.snapshotJson]));
+  }else{
+    const current=await upgradeOptions(db,input);
+    accepted.quote=current.options.quote;
+    feeGuards.push(...current.submission(input.quoteKey));
+    commitGuards.push(...current.priceGuards());
+  }
+  accepted.schema=2;
   const values=[required('Legal name',input.legalName),required('Registration authority',input.registrationAuthority),required('Registration number',input.registrationNumber),input.taxMode,
     required('Tax registration number',input.taxRegistrationNumber),JSON.stringify(accepted.evidence.map(item=>item.id)),accepted.agreementVersion,accepted.language,accepted.acceptedAt,JSON.stringify(accepted)];
   const id=correction?.applicationId??crypto.randomUUID();
-  const statements:D1PreparedStatement[]=[...activeMakerGuards(db,input)];
+  const statements:D1PreparedStatement[]=[...activeMakerGuards(db,input),...feeGuards];
   if(input.documents?.some(document=>!accepted.evidence.some(item=>item.id===document.id)))throw new RouteTransitionError('Unexpected registration document upload.');
   for(const document of input.documents??[])statements.push(db.prepare(`INSERT INTO seller_documents(id,seller_id,kind,object_key,original_name,mime_type,size_bytes,status,uploaded_at)
     VALUES(?,?,?,?,?,?,?,'pending',?)`).bind(document.id,input.sellerId,document.kind,document.objectKey,document.originalName,document.mimeType,document.sizeBytes,input.now));
@@ -162,6 +184,7 @@ async function submit(db:D1Database,input:RegisteredTransitionInput,correction?:
       legalName:input.legalName,registrationAuthority:input.registrationAuthority,registrationNumber:input.registrationNumber,taxMode:input.taxMode,
       taxRegistrationNumber:input.taxRegistrationNumber,simulationLabel:SIMULATED_RECORD_LABEL}),input.requestId,input.now));
   if(input.form)statements.push(buildFormAnswerInsert(db,{formId:'seller.managed-transition-request',requestId:input.requestId,versionId:input.form.versionId,subjectType:'seller_route_transition',subjectId:id,actorId:input.actorId,answers:input.form.answers,now:input.now}));
+  statements.push(...commitGuards);
   try {await db.batch(statements);}catch(error){const prior=await replaySubmission(db,input,digest,action);if(prior)return prior;throw error;}
   await routeNewSellerDocuments(db,input.documents??[],input.now);
   return id;
@@ -169,23 +192,26 @@ async function submit(db:D1Database,input:RegisteredTransitionInput,correction?:
 export async function submitRegisteredSellerTransition(db:D1Database,input:RegisteredTransitionInput):Promise<string>{return submit(db,input);}
 export async function resubmitRegisteredSellerTransition(db:D1Database,input:RegisteredTransitionInput & {applicationId:string;expectedVersion:number}):Promise<string>{return submit(db,input,input);}
 
-export async function reviewRouteTransition(db:D1Database,input:{applicationId:string;actorId:string;action:'approve'|'reject'|'request_changes';reason:string;effectiveAt?:number;requestId:string;now:number;environment:RuntimeEnvironment;form?:TransitionForm}):Promise<void> {
+export async function reviewRouteTransition(db:D1Database,input:{applicationId:string;expectedVersion?:number;actorId:string;action:'approve'|'reject'|'request_changes';reason:string;effectiveAt?:number|'now';requestId:string;now:number;environment:RuntimeEnvironment;form?:TransitionForm}):Promise<void> {
   assertSimulationAllowed(input.environment);
   if(!['approve','reject','request_changes'].includes(input.action))throw new RangeError('Choose a supported transition decision.');
   const authority=await staffMutationGuard(db,input.actorId,'seller.application.review',RouteTransitionError,'super_admin');
   const status=input.action==='approve'?'scheduled':input.action==='reject'?'rejected':'changes_requested';
-  const digest=await digestFormRequest({applicationId:input.applicationId,action:input.action,reason:input.reason,effectiveAt:input.effectiveAt,versionId:input.form?.versionId??null,answers:input.form?.answers??null});
+  const digest=await digestFormRequest({applicationId:input.applicationId,expectedVersion:input.expectedVersion,action:input.action,reason:input.reason,effectiveAt:input.effectiveAt,versionId:input.form?.versionId??null,answers:input.form?.answers??null});
   if(input.form&&await decisionFormReplay(db,{formId:'staff.managed-transition-decision',requestId:input.requestId,actorId:input.actorId,action:`seller_route_transition.${status}`,subjectType:'seller_route_transition',subjectId:input.applicationId,versionId:input.form.versionId,digest}))return;
   const row=await db.prepare(`${selectRow} WHERE id=?`).bind(input.applicationId).first<TransitionRow>();
   if(!row)throw new RouteTransitionError('Transition not found.');
   if(!input.form){const prior=await db.prepare('SELECT next_json AS json,actor_id AS actorId FROM audit_logs WHERE request_id=? AND subject_id=? AND action=?').bind(input.requestId,row.id,`seller_route_transition.${status}`).first<{json:string;actorId:string}>();
     if(prior){if(prior.actorId===input.actorId&&JSON.parse(prior.json).catalogDigest===digest)return;throw new FormRequestConflictError('The recorded transition decision differs.');}}
-  if(row.status!=='submitted')throw new RouteTransitionError('Only a current submitted transition can be reviewed.');
-  const reason=required('Review reason',input.reason,10,1000);const effectiveAt=input.action==='approve'?input.effectiveAt:null;
+  if(row.status!=='submitted'||input.expectedVersion!==undefined&&row.version!==input.expectedVersion)throw new RouteTransitionError('Only a current submitted transition can be reviewed.');
+  const reason=required('Review reason',input.reason,10,1000);const effectiveAt=input.action==='approve'?(input.effectiveAt==='now'?input.now:input.effectiveAt):null;
   if(input.action==='approve'&&(!Number.isSafeInteger(effectiveAt)||Number(effectiveAt)<input.now))throw new RouteTransitionError('Approved transitions require a future or current effective time.');
   const statements:D1PreparedStatement[]=[...authority.statements,...guard(db,`EXISTS(SELECT 1 FROM seller_route_transition_applications WHERE id=? AND version=? AND status='submitted' AND requested_by=?)`,[row.id,row.version,row.requestedBy])];
   if(input.action==='approve') {
     const original=snapshot(row);const terms=await getRegisteredSellerTerms(db,input.now);
+    if(row.requestedBy===input.actorId||original.quote?.helperId===input.actorId)
+      throw new RouteTransitionError('A different active Super Admin must approve this request.');
+    statements.push(...guard(db,'EXISTS(SELECT 1 FROM seller_route_transition_applications WHERE id=? AND HEX(registered_terms_snapshot_json)=HEX(?))',[row.id,row.snapshotJson]));
     if(!await retainedRegisteredSellerTerms(terms,original))throw new RouteTransitionError('Seller terms changed. Request corrections and ask the maker to accept the current terms.');
     const current=await evidence(db,row.sellerId,original.evidence.map(item=>item.id),row.taxMode,input.now);
     if(JSON.stringify(current)!==JSON.stringify(original.evidence))throw new RouteTransitionError('Private evidence changed. Request corrections before approval.');
@@ -216,7 +242,7 @@ async function applyOne(db:D1Database,row:TransitionRow,now:number,invocation?:A
   await owner(db,row.sellerId,row.requestedBy,now);
   const current=await evidence(db,row.sellerId,original.evidence.map(item=>item.id),row.taxMode,now);
   if(JSON.stringify(current)!==JSON.stringify(original.evidence))throw new RouteTransitionError('Registration or tax evidence changed. Renew the private evidence review.');
-  if(!row.reviewedBy)throw new RouteTransitionError('This transition requires a recorded Super Admin decision.');
+  if(!row.reviewedBy||row.reviewedBy===row.requestedBy||row.reviewedBy===original.quote?.helperId)throw new RouteTransitionError('This transition requires a recorded Super Admin decision.');
   const reviewer=await staffMutationGuard(db,row.reviewedBy,'seller.application.review',RouteTransitionError,'super_admin');
   const requestId=`route-transition-apply:${row.id}`;
   const acceptance=await prepareSellerCommissionAcceptance(db,{sellerId:row.sellerId,actorId:row.requestedBy,context:original.context,requestId,
@@ -224,7 +250,7 @@ async function applyOne(db:D1Database,row:TransitionRow,now:number,invocation?:A
   await db.batch([...reviewer.statements,...activeMakerGuards(db,{sellerId:row.sellerId,actorId:row.requestedBy,now}),
     ...evidenceGuards(db,row.sellerId,original.evidence,now,true),...termsGuard(db,original,now),
     ...guard(db,`EXISTS(SELECT 1 FROM seller_route_transition_applications WHERE id=? AND version=? AND status='scheduled' AND effective_at<=?
-      AND reviewed_by=? AND registered_terms_snapshot_json=?)`,[row.id,row.version,now,row.reviewedBy,row.snapshotJson]),
+      AND reviewed_by=? AND HEX(registered_terms_snapshot_json)=HEX(?) AND ${readySql})`,[row.id,row.version,now,row.reviewedBy,row.snapshotJson]),
     db.prepare(`UPDATE seller_route_transition_applications SET status='applied',applied_at=?,version=version+1,updated_at=? WHERE id=? AND status='scheduled' AND version=?`).bind(now,now,row.id,row.version),
     db.prepare(`UPDATE seller_profiles SET legal_name=?,registration_authority=?,registration_number=?,tax_mode=?,tax_registration_number=?,
       seller_agreement_version=?,seller_agreement_accepted_at=?,payout_account_reference=?,settlement_terms_reference=?,status='approved',approved_at=COALESCE(approved_at,?),updated_at=? WHERE id=?`)
@@ -244,7 +270,7 @@ async function applyOne(db:D1Database,row:TransitionRow,now:number,invocation?:A
 }
 export async function applyDueRouteTransitions(db:D1Database,now:number,environment:RuntimeEnvironment,applicationId?:string,invocation?:ApplyInvocation):Promise<number> {
   assertSimulationAllowed(environment);if(!Number.isSafeInteger(now)||now<0)throw new RangeError('Choose a valid transition processing time.');
-  const due=await db.prepare(`${selectRow} WHERE status='scheduled' AND effective_at<=? ${applicationId?'AND id=?':''} ORDER BY effective_at,id LIMIT 100`).bind(now,...(applicationId?[applicationId]:[])).all<TransitionRow>();
+  const due=await db.prepare(`${selectRow} WHERE status='scheduled' AND effective_at<=? AND ${readySql} ${applicationId?'AND id=?':''} ORDER BY effective_at,id LIMIT 100`).bind(now,...(applicationId?[applicationId]:[])).all<TransitionRow>();
   let applied=0;
   for(const row of due.results) {
     try {await applyOne(db,row,now,invocation);applied++;}
@@ -271,6 +297,8 @@ export async function applyReviewedRouteTransition(db:D1Database,input:{applicat
   if(await decisionFormReplay(db,{formId:'staff.managed-transition-decision',requestId:input.requestId,actorId:input.actorId,action,subjectType:'seller_route_transition',subjectId:input.applicationId,versionId:input.form.versionId,digest}))return;
   const row=await db.prepare(`${selectRow} WHERE id=?`).bind(input.applicationId).first<TransitionRow>();
   if(!row||!['scheduled','applied','changes_requested'].includes(row.status))throw new RouteTransitionError('Only a reviewed transition can be checked for application.');
+  if(row.status==='scheduled'&&!await db.prepare(`SELECT 1 FROM seller_route_transition_applications WHERE id=? AND ${readySql}`).bind(row.id).first())
+    throw new RouteTransitionError('Ask the maker to finish the practice payment first.');
   const invocation={actorId:input.actorId,reason,requestId:input.requestId,digest,form:input.form};
   if(row.status==='scheduled'&&row.effectiveAt!==null&&row.effectiveAt<=input.now)
     await applyDueRouteTransitions(db,input.now,input.environment,input.applicationId,invocation);

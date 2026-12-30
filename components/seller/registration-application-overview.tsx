@@ -1,4 +1,5 @@
 import { olderDraftSql } from '@/lib/products/draft-visibility';
+import { QuestionInbox } from '@/components/commerce/product-questions';
 import {getManagedMakerApplicationTerms} from '@/lib/db/repositories/managed-maker-details';
 import {MANAGED_SUPPLIER_AGREEMENT_VERSION,managedMakerAgreementTerms,managedSellingTermsHref} from '@/lib/sellers/managed-identity';
 import {acceptedRegistrationTerms, showRegistrationConsent} from '@/lib/sellers/registration-consent';
@@ -11,7 +12,7 @@ import { detailText, type ProductDetailAnswers } from '@/lib/products/category-f
 import { assertSellerWorkspaceViewer } from '@/lib/seller/workspace-tasks';
 import { sellerDocumentWorkspace, type SellerDocumentWorkspace } from '@/lib/sellers/document-workspace';
 import { sellerDocumentsForApplication } from '@/lib/sellers/application';
-import { getSellerReadiness } from '@/lib/sellers/readiness';
+import { getStudioReadiness } from '@/lib/sellers/studio-readiness';
 import { hasVerifiedRegistrationEmail, normalizeSellerRegistrationEmail, savedSellerRegistrationEmail } from '@/lib/sellers/registration-email';
 import { readSellerDraft } from '@/lib/sellers/draft-store';
 import { registrationResumeStep, registrationSteps } from '@/lib/sellers/registration-progress';
@@ -34,7 +35,7 @@ type Step = {
 };
 
 function readCurrentReadiness(db: D1Database, sellerId: string) {
-  return getSellerReadiness(db, sellerId, Date.now()).catch(() => null);
+  return getStudioReadiness(db, sellerId, Date.now()).catch(() => null);
 }
 
 async function readDrafts(db: D1Database, owner: string, sellerId: string) {
@@ -288,6 +289,7 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
       <h1 className="font-heading text-3xl sm:text-4xl">Your application</h1>
       {!closed && <Link className={outline} href={registrationLink}>Edit my details</Link>}
     </header>
+    {managed && approved && <QuestionInbox key={viewer.userId} actor={viewer.userId} audience="seller" />}
     {approved && !waitingOnSeller ? <section className={card + ' space-y-2 p-5'} aria-label="Your next steps">
       <h2 className="font-semibold">{live && orderCheck?.status !== 'Done' ? 'Visible to shoppers · Orders on hold' : 'What needs your attention'}</h2>
       {!agreementAccepted ? <p><strong>Your turn</strong> · <Link className="section-link underline" href={managed ? managedSellingTermsHref : '/seller/registration#registration-agreement'}>Review agreement</Link></p>

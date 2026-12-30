@@ -69,6 +69,7 @@ export function ParcelControls({
   cancellationCausesBySeller?: Record<string, CancellationCause | null>;
 }) {
   const router = useRouter();
+  const combined = parcels.find((parcel) => parcel.combinedShipping)?.combinedShipping;
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState('');
   async function send(body: Record<string, unknown>): Promise<{ response: Response; code?: string; confirmed: boolean } | null> {
@@ -103,10 +104,21 @@ export function ParcelControls({
     <section className="min-w-0 space-y-4 rounded-2xl border bg-card p-3 [overflow-wrap:anywhere] sm:p-5">
       <h2 className="font-heading text-2xl">Parcels and cash on delivery</h2>
       <Link className="text-sm underline" href="/admin/staff-form-history?kind=parcel-control">View parcel form history</Link>
-      <p className="text-sm">
-        Each shop has its own parcel. Record delivery first, then the cash the customer paid.
-        Check money received from the courier separately. The order total stays the same.
-      </p>
+      {combined ? (
+        <p className="rounded-lg bg-muted p-3 text-sm">
+          {combined === 'approved'
+            ? 'One pickup is approved for both parcels. Keep both in storage until the courier takes them.'
+            : 'Both parcels share one package. Record each courier receipt once, on one parcel only.'}{' '}
+          {isSuperAdmin
+            ? <Link className="font-semibold underline" href={'/admin/orders/combined-shipping#order-' + encodeURIComponent(orderId)}>Open combined shipping</Link>
+            : 'Ask Super Admin to update both parcels together.'}
+        </p>
+      ) : (
+        <p className="text-sm">
+          Each shop has its own parcel. Record delivery first, then the cash the customer paid.
+          Check money received from the courier separately. The order total stays the same.
+        </p>
+      )}
       {!parcels.length ? (
         canPrepare ? (
           <button
@@ -156,10 +168,10 @@ export function ParcelControls({
               Cash due on delivery · {money(p.codDuePaisa)}. Courier costs · {money(p.courierCostPaisa)}.
               These costs do not change what the customer pays or the seller earns.
             </p>
-            <ParcelForm key={p.version} parcel={p} busy={busy} send={send}
+            {combined !== 'approved' && <ParcelForm key={p.version} parcel={p} busy={busy} send={send}
               pendingReport={records.some(record => record.jobId === p.id && record.kind === 'remittance' && record.status === 'pending')}
               cancellationCause={cancellationCausesBySeller && (cancellationCausesBySeller[p.sellerId] ?? null)}
-              recordFailureReason={failureReasonsAvailable && p.method === 'courier' && p.riderUserId === null} />
+              recordFailureReason={failureReasonsAvailable && p.method === 'courier' && p.riderUserId === null} />}
             {records
               .filter((r) => r.jobId === p.id)
               .map((r) => (
@@ -263,7 +275,8 @@ function ParcelForm({
   const withCourier = p.remainingPaisa;
   const checkCorrection = Boolean(p.correctionHeld) || withCourier < 0;
   const [action, setAction] = useState(
-    p.method === 'courier' && p.status === 'delivered' && cashLeft > 0 ? 'collect'
+    p.combinedShipping ? ''
+    : p.method === 'courier' && p.status === 'delivered' && cashLeft > 0 ? 'collect'
     : p.method === 'courier' && p.status === 'dispatched' ? 'deliver'
     : p.status === 'delivered' ? '' : 'assign',
   );
@@ -373,7 +386,7 @@ function ParcelForm({
             ...(p.method === 'own_rider'
               ? {}
               : { propose_remittance: 'Report a courier payment for review' }),
-          }).map(([v, l]) => (
+          }).filter(([value]) => !p.combinedShipping || value === 'record_cost').map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>

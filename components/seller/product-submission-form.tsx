@@ -1,4 +1,5 @@
 'use client';
+import { catalogueLabel } from '@/lib/catalog/filter-labels';
 import { maximumProductGiftOccasions } from '@/lib/products/gift-occasion-policy';
 
 import { FormGuide } from '@/components/forms/form-guide';
@@ -685,7 +686,7 @@ export function ProductSubmissionForm({
               <NativeSelectOption value="">Select category</NativeSelectOption>
               {categories.map((category) => (
                 <NativeSelectOption key={category.id} value={category.id}>
-                  {category.nameEn}
+                  {catalogueLabel(category)}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -735,7 +736,7 @@ export function ProductSubmissionForm({
                 htmlFor={`occasion-${occasion.id}`}
                 className="font-normal"
               >
-                <span>{occasion.nameEn}</span>
+                <span>{catalogueLabel(occasion)}</span>
               </FieldLabel>
             </Field>
           ))}

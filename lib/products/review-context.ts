@@ -1,7 +1,7 @@
 import { currentListingStatus } from './availability';
 import { firstOpeningHint } from '../managed-commerce/first-opening';
-import { priceOfferScope } from './orderable-price-history';
-import { getSellerReadiness } from '../sellers/readiness';
+import { priceObservationAccess, priceOfferScope } from './orderable-price-history';
+import { getStudioReadiness } from '../sellers/studio-readiness';
 import { productGiftOccasionIds } from './gift-occasion-policy';
 import type { IntakeSnapshot } from './intake-workspace';
 import {
@@ -81,12 +81,14 @@ export async function productReviewContext(
   const history = canReview
     ? (
         await db
-          .prepare(`SELECT d.action,d.reason,d.created_at AS at,u.display_name AS actor
+          .prepare(`SELECT d.action,d.reason,d.created_at AS at,u.display_name AS actor,
+      CASE WHEN CAST(json_extract(d.review_json,'$.checks.facts.origin') AS CHAR) IN ('true','1') THEN 1 ELSE 0 END AS checkedOrigin,
+      CASE WHEN CAST(json_extract(d.review_json,'$.checks.facts.materials') AS CHAR) IN ('true','1') THEN 1 ELSE 0 END AS checkedMaterials
     FROM product_publication_decisions d JOIN users u ON u.id=d.actor_id
     JOIN product_publication_candidates pc ON pc.id=d.version_id
     WHERE pc.case_id=? AND pc.product_id=? ORDER BY d.created_at DESC,d.id DESC`)
           .bind(candidate.caseId, candidate.productId)
-          .all<{ action: string; reason: string; at: number; actor: string }>()
+          .all<{ action: string; reason: string; at: number; actor: string; checkedOrigin: number; checkedMaterials: number }>()
       ).results
     : [];
   const discountHistory =
@@ -119,14 +121,22 @@ export async function productReviewContext(
         ).results
       : [];
   const orders = superAdmin
-    ? await getSellerReadiness(db, candidate.sellerId, observedAt)
+    ? await getStudioReadiness(db, candidate.sellerId, observedAt)
         .then((state) => state.newOrders)
         .catch(() => null)
     : null;
+  // Review-only staff can check the public pause without seeing private
+  // seller readiness or actions reserved for the availability manager.
+  const priceObservationPaused = canReview && (superAdmin
+    ? orders !== true
+    : await priceObservationAccess(db, candidate.sellerId, observedAt)
+        .then((access) => Boolean(access.blocked))
+        .catch(() => true));
   return {
     ...info,
     observedAt,
     priceScope: canReview ? priceOfferScope(snapshot.answers) : null,
+    ...(priceObservationPaused ? { priceObservationPaused: true } : {}),
     sellerCanPublish: Boolean(info.sellerCanPublish),
     orders,
     firstOpening: orders === true || !info.sellerCanPublish || snapshot.priceRequest ? null :

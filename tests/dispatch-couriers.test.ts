@@ -104,3 +104,58 @@ void test('manual parcel booking works before upgrade and saves a stable configu
     } finally { state.db = null; f.dispose(); }
   }
 });
+
+void test('Bulk pickup enforces scope, role, size, stale screens and a scheduled stop while allowing one parcel and exact retries', async t => {
+  const {custodyFixture} = await import('./helpers/parcel-custody-fixture');
+  const {readControl} = await import('../lib/control-centre/access');
+  const {saveControl} = await import('../lib/control-centre/management');
+  const {bulkBookingAccess} = await import('../lib/delivery/bulk-booking');
+  const {bookingBatch} = await import('../lib/delivery/booking-choice');
+  const f = await custodyFixture();
+  t.after(async()=>{state.db=null;await f.dispose();});
+  const {db,sqlite}=f;
+  state.db=db;
+  state.actor='owner';
+  const {POST:book}=await import('../app/admin/orders/dispatch/booking/route');
+  const {POST:details}=await import('../app/admin/orders/dispatch/details/route');
+  const key='bulkBooking';
+  const rule=async(mode:string,shops:string[]=[],superAdminOnly=false,starts:number|null=null)=>{
+    const {setting}=await readControl(db,key);
+    await saveControl(db,'owner',{key,rule:{mode,shops,checks:[],batchLimit:2,superAdminOnly},starts,
+      revision:setting.revision,currentStart:setting.planned?.at??null,reason:'Check two local courier bookings.'});
+  };
+  const rows=await readDispatchParcels(db);
+  assert.equal(rows.length,2);
+  const parcels=rows.map(({orderId,sellerId,jobId,version})=>({orderId,sellerId,jobId,version}));
+  const {batch}=bookingBatch(parcels);
+  const body={...parcels[0],batch,action:'assign',requestId:crypto.randomUUID(),formVersion:1,customAnswers:[],
+    courierName:'Example Courier',trackingCode:'TEST/42',pickupStart:Date.now()+60000,pickupEnd:Date.now()+3600000};
+  const send=(input=body)=>book(post('/admin/orders/dispatch/booking',input,state.actor));
+  const sheet=()=>details(post(path,{mode:'sheet',parcels},state.actor));
+  const stale=await bulkBookingAccess(db,state.actor,parcels[0],batch);
+  await rule('selected',[parcels[0].sellerId]);
+  await assert.rejects(db.batch(stale!.guards()),/constraint|guard/i);
+  assert.equal((await send()).status,409);
+  assert.equal((await sheet()).status,409);
+  await rule('on',[],true);
+  state.actor='staff';
+  assert.equal((await send()).status,409);
+  assert.equal((await sheet()).status,409);
+  state.actor='owner';
+  assert.equal((await send({...body,batch:[parcels[0],parcels[0]]})).status,409);
+  assert.equal((await send({...body,batch:[...parcels,{orderId:'other',sellerId:'seller-a'}]})).status,409);
+  assert.equal((await sheet()).status,200);
+  const at=Date.now()+120000;
+  await rule('paused',[],false,at);
+  const scheduled=await bulkBookingAccess(db,state.actor,parcels[0],batch);
+  const response=await send();
+  assert.equal(response.status,200,await response.text());
+  sqlite.function('strftime',{varargs:true},(...args)=>String(args[0])==='%s'?String(Math.floor(at/1000)):(at%60000/1000).toFixed(3).padStart(6,'0'));
+  await assert.rejects(db.batch(scheduled!.guards()),/constraint|guard/i);
+  const next={...body,...parcels[1],requestId:crypto.randomUUID()};
+  assert.equal((await send(next)).status,409);
+  assert.equal((await send()).status,200);
+  const one=await send({...next,batch:undefined});
+  assert.equal(one.status,200,await one.text());
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM parcel_operation_events WHERE action='assign'").get()?.n,2);
+});

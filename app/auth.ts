@@ -16,7 +16,7 @@ import { skipsLocalTestStaffMfa } from '@/lib/security/local-simulation';
 import {
   interactiveNavigation,
   legacyStaffSetupAllowed,
-  sellerMfaRequired,
+  optionalMfaRequired,
   staffSessionState,
 } from '@/lib/security/session';
 import { SecurityStateError } from '@/lib/security/crypto';
@@ -95,8 +95,7 @@ export async function getAuthenticatedUser(
     try {
       if (
         !account.isStaff &&
-        account.isSeller &&
-        (await sellerMfaRequired(
+        (await optionalMfaRequired(
           database,
           account.id,
           bindings.HASTABAZAAR_SECURITY_KEY,
@@ -143,8 +142,7 @@ export async function requireAuthenticatedUser(
   }
   const fixture = getLocalTestIdentity(requestHeaders);
   if (
-    raw?.isStaff ||
-    raw?.isSeller ||
+    raw ||
     fixture?.userId === 'local-test-admin' ||
     fixture?.userId === 'local-test-super-admin'
   )

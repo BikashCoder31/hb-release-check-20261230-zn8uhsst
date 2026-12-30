@@ -69,7 +69,7 @@ void test('new draft saves reject invalid wards and preserve the original receip
 
 void test('drafts expire and cleanup deletes private upload bytes', async () => {
   const { db, bucket, objects } = fixture();
-  const first = await saveSellerDraft(db, bucket, 'alice', payload(), { representativeIdentity: new File(['synthetic bytes'], 'evidence.png', { type: 'image/png' }) }, 1000);
+  const first = await saveSellerDraft(db, bucket, 'alice', payload(), { representativeIdentity: new File(['synthetic bytes'], 'evidence.png', { type: 'image/png' }) }, 1000, {HASTABAZAAR_RUNTIME_ENV:'test'});
   assert.equal(first.files.representativeIdentity.name, 'evidence.png');
   assert.equal(objects.size, 1);
   assert.equal(await readSellerDraft(db, 'alice', first.expiresAt), null);
@@ -79,7 +79,7 @@ void test('drafts expire and cleanup deletes private upload bytes', async () => 
 
 void test('another account cannot attach a saved private file and confirmed deletion is revision-bound', async () => {
   const { db, bucket } = fixture();
-  const first = await saveSellerDraft(db, bucket, 'alice', payload(), { representativeIdentity: new File(['test'], 'evidence.png', { type: 'image/png' }) }, 1000);
+  const first = await saveSellerDraft(db, bucket, 'alice', payload(), { representativeIdentity: new File(['test'], 'evidence.png', { type: 'image/png' }) }, 1000, {HASTABAZAAR_RUNTIME_ENV:'test'});
   await assert.rejects(saveSellerDraft(db, bucket, 'bob', { ...payload(), files: { representativeIdentity: first.files.representativeIdentity.id } }, {}, 1001), /file/i);
   await deleteSellerDraft(db, 'alice', first.revision);
   assert.equal(await readSellerDraft(db, 'alice', 1002), null);
@@ -97,8 +97,8 @@ void test('application draft history records successful actions once and leaves 
   try{
     const input=payload();
     const files={representativeIdentity:new File(['non-public content'],'private-id.png',{type:'image/png'})};
-    const first=await saveSellerDraft(db,bucket,'alice',input,files,1001);
-    await saveSellerDraft(db,bucket,'alice',input,files,1002);
+    const first=await saveSellerDraft(db,bucket,'alice',input,files,1001,{HASTABAZAAR_RUNTIME_ENV:'test'});
+    await saveSellerDraft(db,bucket,'alice',input,files,1002,{HASTABAZAAR_RUNTIME_ENV:'test'});
     await assert.rejects(deleteSellerDraft(db,'bob',first.revision),/another tab/);
     const events=()=>sqlite.prepare("SELECT * FROM audit_logs WHERE action LIKE 'seller.registration.draft%' ORDER BY rowid").all();
     assert.equal(events().length,1);

@@ -16,7 +16,7 @@ export function registerTransitionFixture(db:D1Database,sqlite:DatabaseSync){
 export async function registeredTransitionFixtureInput(db:D1Database,input:RegisteredTransitionInput) {
   const sqlite=fixtures.get(db);if(!sqlite)throw new Error('Register the isolated transition fixture first.');
   reference??=incentiveReportDatabase();const canonical=(await reference).sqlite;
-  for(const table of ['seller_profiles','user_roles','seller_participation_profiles','seller_route_transition_applications','seller_restrictions','seller_documents',
+  for(const table of ['marketplace_settings','seller_profiles','user_roles','seller_participation_profiles','seller_route_transition_applications','seller_restrictions','seller_documents',
     'seller_document_change_requests','seller_protected_change_cases','seller_protected_change_permissions',
     'operation_transaction_guards','staff_permission_guards','staff_permission_profiles','business_setting_versions','seller_agreement_acceptance_history']) {
     const exists=sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);

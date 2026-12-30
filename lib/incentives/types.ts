@@ -186,6 +186,7 @@ export interface RedemptionResult {
 }
 
 export type RewardHistoryEntry = (
+  | { readonly kind: 'review_reward'; readonly result: import('./review-rewards').AwardReceipt }
   | { readonly kind: 'daily_claim'; readonly result: ClaimResult }
   | { readonly kind: 'redemption'; readonly result: RedemptionResult }
 ) & { readonly createdAt: number };

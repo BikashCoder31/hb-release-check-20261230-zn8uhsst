@@ -42,6 +42,14 @@ void test('admin heading variants render the shared help beside each heading', a
 
 void test('page help gives short workflow guidance and uses existing procedure access', async () => {
   const { getAdminPageHelp } = await import('../components/admin/page-help-copy');
+  for (const view of ['shop-reports','shop-history']) {
+    const reports = getAdminPageHelp('/admin/cases', {role:'super_admin'}, new URLSearchParams({view}));
+    assert.match(reports.title,/shop reports/);
+    assert.match(reports.sentences.join(' '),/before closing/);
+  }
+  const storage = getAdminPageHelp('/admin/orders/custody', { role: 'super_admin' });
+  assert.match(storage.sentences.join(' '), /site and bin/);
+  assert.match(storage.sentences.join(' '), /Release the parcel here before you book a pickup/);
   const overview = getAdminPageHelp('/admin', { role: 'super_admin' });
   assert.equal(overview.title, 'How Today works');
   assert.match(overview.sentences.join(' '), /Unassigned means nobody owns the task yet/);

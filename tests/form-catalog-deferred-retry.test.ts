@@ -9,7 +9,7 @@ type FixtureRoute = {
   fulfill(response: { status: number; contentType: string; body: string }): Promise<void>;
 };
 
-async function mounted(hydrate = false) {
+async function mounted(hydrate = false, compact = false) {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ??
     'playwright');
   const bundle = await build({ stdin: { contents: `
@@ -18,7 +18,7 @@ async function mounted(hydrate = false) {
     import {InventoryEditor} from './components/seller/inventory-editor';
     import {InvoiceAdjustmentForm} from './components/admin/invoice-adjustment-form';
     const app = <>
-      <InventoryEditor productId="product-a" quantity={3} productName="Fictional item" />
+      <InventoryEditor productId="product-a" quantity={3} productName="Fictional item" compact={${compact}} />
       <InventoryEditor productId="product-b" quantity={3} productName="Second fictional item" />
       <InvoiceAdjustmentForm invoices={['a','b'].map(id=>({id:'invoice-'+id,invoiceNumber:'SIM-'+id,issuerReference:'SIM',adjustmentCount:0}))} reasonCodes={['correction']} />
     </>;
@@ -35,7 +35,7 @@ async function mounted(hydrate = false) {
       bundler.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'navigation', namespace: 'stub' }));
       bundler.onLoad({ filter: /^config$/, namespace: 'stub' }, () => ({ contents: `
         export function usePublishedFormConfig(formId){return {config:{formId,version:1,publishedAt:1,
-          fields:[{id:'context_note',key:'context_note',label:'Context',type:'short_text',required:true,order:0,status:'active'}]},
+          fields:${compact} && formId==='seller.inventory'?[]:[{id:'context_note',key:'context_note',label:'Context',type:'short_text',required:true,order:0,status:'active'}]},
           canSubmit:true,status:'ready',message:'',handleSubmissionResponse(response,code){window.staleCalls=(window.staleCalls||0)+1;return true}}}`, loader: 'js' }));
       bundler.onLoad({ filter: /^navigation$/, namespace: 'stub' }, () => ({ contents: 'export function useRouter(){return {refresh(){}}}', loader: 'js' }));
     } }],
@@ -70,6 +70,35 @@ async function mounted(hydrate = false) {
     respond(status: number, body: object) { abort = false; response = { status, body: JSON.stringify(body) }; },
     loseResponse() { abort = true; } };
 }
+
+void test('quick stock sends the current count and form version and stops after a stale change on both screen sizes', async () => {
+  const h = await mounted(false, true);
+  try {
+    for (const width of [320, 1280]) {
+      await h.page.setViewportSize({width, height: 800});
+      await h.reload();
+      const form = h.page.locator('form[data-form-id="seller.inventory"]').first();
+      const plus = form.getByRole('button', {name:'One more Fictional item'});
+      const minus = form.getByRole('button', {name:'One less Fictional item'});
+      h.respond(200, {quantity:4, message:'Inventory updated.'});
+      await plus.click();
+      await form.getByText('Stock saved.').waitFor();
+      const first = h.requests.at(-1)!.body;
+      assert.deepEqual(first, {quantity:4, expectedQuantity:3, reason:'Seller stock count update', requestId:first.requestId,
+        formVersion:1, customAnswers:[]});
+      h.respond(409, {error:'Stock changed. Check the count.', code:'stock_conflict'});
+      await minus.click();
+      await form.getByRole('button', {name:'Refresh stock'}).waitFor();
+      const stale = h.requests.at(-1)!.body;
+      assert.equal(stale.expectedQuantity, 4);
+      assert.equal(stale.quantity, 3);
+      assert.notEqual(stale.requestId, first.requestId);
+      assert.ok(await plus.isDisabled());
+      assert.ok(await minus.isDisabled());
+      assert.equal(await form.getByRole('button', {name:'Retry stock update'}).count(), 0);
+    }
+  } finally { await h.browser.close(); }
+});
 
 void test('server markup hydrates without recoverable errors before showing retained inventory and invoice warnings', async () => {
   const h = await mounted(true);

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { proofWriteStatus } from '../lib/sellers/proof-storage';
 
 async function policy() {
   const implementation = await import(new URL('../scripts/deployment/staging-runtime.mjs', import.meta.url).href).catch(() => ({}));
@@ -30,6 +31,46 @@ void test('staging deployment accepts disabled email or the complete fixed QA ma
   const validate = await policy();
   assert.doesNotThrow(() => validate(base));
   assert.doesNotThrow(() => validate(email));
+});
+
+const current = { id: 'current', key: Buffer.alloc(32, 11).toString('base64url') };
+const older = { id: 'older', key: Buffer.alloc(32, 12).toString('base64url') };
+const ring = (...keys: typeof current[]) => JSON.stringify({ active: current.id, keys });
+const live = { HASTABAZAAR_PRIVATE_MEDIA_KEYS: ring(current, older) };
+
+void test('staging can install readers first, then enable encrypted writes with only the live keys', async () => {
+  const validate = await policy();
+  for (const runtime of [base, email]) {
+    assert.doesNotThrow(() => validate(runtime));
+    assert.equal(proofWriteStatus(runtime), 'blocked');
+    const ready = { ...runtime, ...live };
+    assert.doesNotThrow(() => validate(ready));
+    assert.equal(proofWriteStatus(ready), 'encrypted');
+    assert.doesNotThrow(() => validate({ ...ready, HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS: ring(older, current) }));
+  }
+});
+
+void test('staging refuses invalid live media keys without revealing their contents', async () => {
+  const validate = await policy();
+  for (const value of ['', '{', null, undefined, {}, ' '.repeat(16_385), ring(), ring(older),
+    ring(current, current), ring(current, { ...older, key: current.key }), ring(current, { ...older, id: 'BAD' }),
+    ring({ ...current, key: base.HASTABAZAAR_SECURITY_KEY }), ring({ ...current, key: current.key + '=' }),
+    ring({ ...current, key: current.key.slice(0, -1) + 'B' }), ring({ ...current, key: 'short' }),
+    JSON.stringify({ active: current.id, keys: [current], extra: true })]) {
+    assert.throws(() => validate({ ...base, HASTABAZAAR_PRIVATE_MEDIA_KEYS: value }),
+      { message: 'Invalid staging private media keys.' });
+  }
+});
+
+void test('temporary recovery keys need the same active key and every retained entry', async () => {
+  const validate = await policy();
+  const refused = { message: 'Invalid staging private media keys.' };
+  assert.throws(() => validate({ ...email, HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS: ring(current) }), refused);
+  for (const value of ['', '{', undefined, ring(current), JSON.stringify({ active: older.id, keys: [current, older] }),
+    ring(current, { ...older, key: Buffer.alloc(32, 13).toString('base64url') }),
+    ring(current, { ...older, key: email.HASTABAZAAR_SECURITY_KEY })]) {
+    assert.throws(() => validate({ ...email, ...live, HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS: value }), refused);
+  }
 });
 
 for (const setting of ['SMTP_STAGING_NUMBERED_SELLER_ALIASES', 'SMTP_STAGING_NUMBERED_ACCOUNT_ALIASES'])

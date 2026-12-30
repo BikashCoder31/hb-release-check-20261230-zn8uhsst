@@ -139,7 +139,7 @@ function ReviewQueue({tasks,actorId,unavailable=false,observedAt:providedObserve
      <p className="text-sm">{!reviewHasAssignment(task)?'Open the payment record to see who can act':task.ownerId===actorId?'Assigned to you':task.ownerId?`Assigned reviewer: ${task.ownerId}`:'Nobody assigned yet'}</p>
      <Link data-review-open className="section-link inline-flex min-h-11 items-center" href={full?.href ?? taskHref(task,back)} onClick={()=>remember(task)}>{full?.label ?? 'Open review'} →</Link>
      {full && <Link className="section-link mx-2 inline-flex min-h-11 items-center" href={taskHref(task,back)} onClick={()=>remember(task)}>View shop</Link>}{' '}
-     {!('finance'in task)?<Link className="section-link inline-flex min-h-11 items-center" href={withAdminReturnTo('/admin/review-tasks/'+encodeURIComponent(task.id)+'/history',back)} onClick={()=>remember(task)}>Assignment history</Link>:null}
+     {!('finance'in task)?<Link className="section-link inline-flex min-h-11 items-center" href={withAdminReturnTo('/admin/review-tasks/'+encodeURIComponent(task.id)+'/history',back)} onClick={()=>remember(task)}>{reviewTaskCanAssign(task)?'Assignment history and handover':'Assignment history'}</Link>:null}
      {!('finance'in task)&&reviewTaskCanAssign(task)?<Ownership key={`${actorId}:${task.id}`} task={task} actorId={actorId}/>:null}
     </li>;
    })}</ul>:<div className="space-y-1"><p>{pathname==='/admin/orders'&&params.get('workspace')==='answers'&&view==='attention'&&!partialSources.length&&!search&&!filters.from&&!filters.to&&[filters.department,filters.owner,filters.priority,filters.type].every(value=>value==='all')

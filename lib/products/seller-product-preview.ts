@@ -1,3 +1,4 @@
+import { chartPhoto, productPhotos } from './size-chart';
 import type { PublicProductRow } from '@/lib/db/repositories/products';
 import { publicPromises, warrantyFields } from './product-promises';
 import { detailText, type ProductDetailKey } from './category-fields';
@@ -15,6 +16,7 @@ type PreviewSettings = {
   categoryName: string;
   participationRoute?: PublicProductRow['participationRoute'];
   launchPricing: import('./price-additions').PricingMode;
+  sizeChartImages?: boolean;
   uploads: readonly { id: string; mimeType: string; state?: string }[];
 };
 
@@ -28,7 +30,10 @@ export function sellerProductPreview(snapshot: IntakeSnapshot, settings: Preview
   const fact = (key: ProductDetailKey) => detailText(snapshot.answers,key);
   const nameEn = fact('nameEn') || 'Product name not provided';
   const returnEligibility = fact('returnEligible');
-  const media = snapshot.mediaIds.flatMap(id=>{
+  const chart = settings.sizeChartImages && chartPhoto(snapshot.mediaIds);
+  const sizeChartSrc = chart && settings.uploads.some(file=>file.id===chart && (!file.state || file.state==='ready') && file.mimeType.startsWith('image/'))
+    ? '/api/seller/product-intakes/media/'+encodeURIComponent(chart) : undefined;
+  const media = productPhotos(snapshot.mediaIds).flatMap(id=>{
     const image=settings.uploads.find(upload=>upload.id===id&&(upload.state===undefined||upload.state==='ready'));
     return image?[{ id, mimeType:image.mimeType, altEn:nameEn, src:'/api/seller/product-intakes/media/' + encodeURIComponent(id) }]:[];
   });
@@ -63,7 +68,7 @@ export function sellerProductPreview(snapshot: IntakeSnapshot, settings: Preview
   const details = Object.fromEntries((['brand','model','unitContents','packQuantity','sizeGuide','compatibility','power'] as const)
     .map(field=>[field,fact(field)]));
   const product = publicProductDetails({
-    id:settings.id,sellerId:settings.sellerId,slug:'',media,
+    id:settings.id,sellerId:settings.sellerId,slug:'',media,...(sizeChartSrc?{sizeChartSrc}:{}),
     nameEn,nameNe:fact('nameNe')||null,descriptionEn:fact('descriptionEn'),
     pricePaisa:display.pricePaisa,compareAtPricePaisa:display.compareAtPricePaisa,
     priceFrom:display.from,purchasable,inventoryQuantity:offers.filter(row=>row.orderable).reduce((count,row)=>count+row.available,0),
@@ -79,7 +84,7 @@ export function sellerProductPreview(snapshot: IntakeSnapshot, settings: Preview
     tradingName:settings.tradingName,categoryName:settings.categoryName,participationRoute:settings.participationRoute,
     primaryMediaId:images[0]?.id??null,
     // Step 2 promises are available before the seller adds a price in Step 3.
-    offerSet:offers.length||axes.length||Object.keys(promises).length?{
+    offerSet:offers.length||axes.length||fact('sizeGuide')||Object.keys(promises).length?{
       productId:settings.id,versionId:settings.id,publicVersionId:null,orderable:purchasable,
       axes:axes.map(axis=>({...axis,values:axis.values.filter(value=>value.label.trim())})),offers,display,details:{...details,...promises},
     }:null,

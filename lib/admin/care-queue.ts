@@ -1,4 +1,4 @@
-export type CareView='open'|'waiting'|'closed'|'overdue'|'staff'|'returns'|'complaints';
+export type CareView='open'|'waiting'|'closed'|'overdue'|'staff'|'returns'|'complaints'|'approvals';
 export interface CareRow {
   id:string; family:'complaint'|'return_request'; reference:string; title:string;
   reply:number;subject:string; seller:string; status:string; startedAt:number; updatedAt:number; waiting:number; late:number;
@@ -27,6 +27,7 @@ const where = {
   waiting: 'finished=0 AND waiting=1',
   overdue: 'late=1',
   staff: "finished=0 AND waiting=0 AND COALESCE(party, 'none') IN ('none','platform')",
+  approvals: "family='return_request' AND status='pending_high_value_approval'",
   returns: "finished=0 AND family='return_request'",
   complaints: "finished=0 AND family='complaint'",
 } satisfies Record<CareView, string>;

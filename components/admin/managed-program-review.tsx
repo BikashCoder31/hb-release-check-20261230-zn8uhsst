@@ -1,5 +1,6 @@
 'use client';
 
+import { upgradeFeeText } from '@/lib/managed-commerce/upgrade-contract';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import { FormGuide } from '@/components/forms/form-guide';
 import { useEffect, useState } from 'react';
@@ -21,14 +22,14 @@ const baseKeys = {
   'staff.managed-adjustment': ['action', 'recordId', 'kind', 'amountNpr', 'amountPaisa', 'reason', 'requestId', 'formVersion', 'customAnswers'],
   'staff.managed-payment-preparation': ['action', 'recordId', 'destinationReference', 'requestId', 'formVersion', 'customAnswers'],
   'staff.managed-payment-action': ['action', 'paymentId', 'requestId', 'formVersion', 'customAnswers'],
-  'staff.managed-transition-decision': ['action', 'applicationId', 'decision', 'effectiveLocal', 'effectiveAt', 'reason', 'requestId', 'formVersion', 'customAnswers'],
+  'staff.managed-transition-decision': ['action', 'expectedVersion', 'applicationId', 'decision', 'effectiveLocal', 'effectiveAt', 'reason', 'requestId', 'formVersion', 'customAnswers'],
 } as const;
 type ProgramFormId = keyof typeof baseKeys;
 const managedAttemptKey = (sellerId: string, formId: ProgramFormId, parentId: string, action: string) =>
   sessionAttemptKey(formId, `${sellerId}:${parentId}:${action}`);
 
-export function ManagedProgramReview({ sellerId, workspace, canReviewPaymentTransfers = false, canReviewPaymentHistory = false }: {
-  sellerId: string; workspace: ManagedProgramWorkspace; canReviewPaymentTransfers?: boolean; canReviewPaymentHistory?: boolean;
+export function ManagedProgramReview({ transitionReviewer, sellerId, workspace, canReviewPaymentTransfers = false, canReviewPaymentHistory = false }: {
+  transitionReviewer?:string|null; sellerId: string; workspace: ManagedProgramWorkspace; canReviewPaymentTransfers?: boolean; canReviewPaymentHistory?: boolean;
 }) {
   const router = useRouter();
   const [message, setMessage] = useState('');
@@ -93,6 +94,8 @@ export function ManagedProgramReview({ sellerId, workspace, canReviewPaymentTran
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Review the configured fields.'); return; }
     const data = new FormData(form);
     const body = Object.fromEntries(Array.from(data.entries()).filter(([key]) => !key.startsWith('custom.') && key !== 'formVersion')) as Record<string, unknown>;
+    if(body.expectedVersion!==undefined)body.expectedVersion=Number(body.expectedVersion);
+    if(body.action==='review_transition'&&body.decision==='approve'&&!body.effectiveLocal)body.effectiveAt='now';
     if (body.quantityAccepted !== undefined) body.quantityAccepted = Number(body.quantityAccepted);
     if (body.amountNpr !== undefined) {
       body.amountNpr = Number(body.amountNpr);
@@ -208,22 +211,25 @@ export function ManagedProgramReview({ sellerId, workspace, canReviewPaymentTran
       </div> : null}
     </div>)}
     {workspace.transitions.map(item => <div key={item.id} className="space-y-3 rounded-xl border bg-background p-4"><p className="font-semibold">Registered Seller transition · {item.legalName}</p><p>{item.taxMode} · {item.status.replaceAll('_', ' ')}{item.effectiveAt ? ` · effective ${new Date(item.effectiveAt).toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' })}` : ''}</p>
+      {item.acceptedTerms?.quote&&<p>Practice fee · {upgradeFeeText(item.acceptedTerms.quote)} {item.acceptedTerms.quote.helperName} {item.paid?'· Practice payment complete':''}</p>}
       {item.acceptedTerms?<details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">Maker’s accepted seller agreement · {item.acceptedTerms.commissionBps/100}% commission</summary>
         <p className="mt-2 break-all text-xs">Version: {item.acceptedTerms.agreementVersion} · {item.acceptedTerms.language} · accepted {new Date(item.acceptedTerms.acceptedAt).toLocaleString('en-GB',{timeZone:'Asia/Kathmandu'})} Nepal time</p>
         <div className="my-3 max-h-80 overflow-auto whitespace-pre-wrap text-sm">{item.acceptedTerms.document}</div>
         <p className="break-all text-sm">Verify receiving-account reference: {item.acceptedTerms.payoutAccountReference??'Missing — request corrections'}. Written settlement reference: {item.acceptedTerms.settlementTermsReference??'Missing — request corrections'}.</p>
         <ul className="space-y-2 text-sm">{item.acceptedTerms.evidence.map(document=><li key={document.id}><Link className="underline" href={`/api/admin/seller-documents/${encodeURIComponent(document.id)}`}>Open private {document.kind.replaceAll('_',' ')} certificate</Link></li>)}</ul>
       </details>:<p className="text-sm">The original accepted seller terms need renewed review before this transition can apply.</p>}
-      {item.status === 'submitted' ? <form data-form-id="staff.managed-transition-decision" className="grid gap-2 sm:grid-cols-2" onSubmit={send}>
+      {item.status === 'submitted' && (transitionReviewer===null||transitionReviewer&&transitionReviewer===item.acceptedTerms?.quote?.helperId) ? <p>A different Super Admin must review this request.</p> : item.status === 'submitted' ? <form data-form-id="staff.managed-transition-decision" className="grid gap-2 sm:grid-cols-2" onSubmit={send}>
       <FormGuide formId="staff.managed-transition-decision" />
 
-        <input type="hidden" name="action" value="review_transition" /><input type="hidden" name="applicationId" value={item.id} />
-        <label>Decision<select name="decision" className="mt-1 h-9 w-full rounded border px-2"><option value="approve">Approve and schedule</option><option value="request_changes">Request changes</option><option value="reject">Reject</option></select></label>
-        <label>Effective time · Nepal time<input name="effectiveLocal" type="datetime-local" className="mt-1 h-9 w-full rounded border px-2" /></label>
+        <input type="hidden" name="expectedVersion" value={item.version??1}/>
+        <input type="hidden" name="action" value="review_transition"  /><input type="hidden" name="applicationId" value={item.id} />
+        <p className="sm:col-span-2">Before approval, check the maker’s right to act for this business, private certificates, bank proof and agreement. Approval marks these proofs as checked. The shop can then switch after the chosen time and any practice payment.</p>
+        <label className="min-w-0">Decision<select name="decision" defaultValue="" required className="mt-1 min-h-11 w-full rounded border px-2"><option value="">Choose a decision</option><option value="approve">Approve and schedule</option><option value="request_changes">Request changes</option><option value="reject">Reject</option></select></label>
+        <label className="min-w-0">Effective time · Nepal time · leave blank to make it due now<input name="effectiveLocal" type="datetime-local" className="mt-1 min-h-11 w-full min-w-0 rounded border px-2" /></label>
         <label className="sm:col-span-2">Review reason<input name="reason" required minLength={10} className="mt-1 h-9 w-full rounded border px-2" /></label>
         <div className="sm:col-span-2">{fields('staff.managed-transition-decision')}{formMessage('staff.managed-transition-decision', item.id, 'review_transition')}<Button type="submit" disabled={disabled('staff.managed-transition-decision')}>Record transition decision</Button></div>
       </form> : null}
-      {item.status==='scheduled'?<form data-form-id="staff.managed-transition-decision" onSubmit={send} className="space-y-3">
+      {item.status==='scheduled'&&item.acceptedTerms?.quote?.due&&!item.paid?<p>The maker must finish the practice payment before this change can take effect.</p>:item.status==='scheduled'&&transitionReviewer!==null?<form data-form-id="staff.managed-transition-decision" onSubmit={send} className="space-y-3">
         <input type="hidden" name="action" value="apply_due_transition"/><input type="hidden" name="applicationId" value={item.id}/>
         <p className="text-sm">Check this reviewed transition now. It applies only after the Nepal-time effective date and a fresh document, agreement and access check.</p>
         <label className="block text-sm">Processing review reason<input name="reason" required minLength={10} maxLength={1000} className="mt-1 w-full rounded border p-2"/></label>

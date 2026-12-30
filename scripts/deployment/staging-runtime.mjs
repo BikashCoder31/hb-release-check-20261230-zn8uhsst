@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { numberedAccountAliasesSetting, numberedSellerAliasesSetting, readStagingQaEmailQueueFrom, stagingMailOrigin, stagingQaEmailQueueFromSetting } from '../../lib/email/staging-qa-recipients.mjs';
+import { proofKeyRingsMatch, readProofKeyRing } from '../../lib/sellers/proof-keys.mjs';
 
 const fixed = {
   APP_ORIGIN: stagingMailOrigin, AUTH_PROVIDER: 'email',
@@ -19,6 +20,20 @@ const qa = {
 const recipients = ['qa-staging', 'qa-staging+buyer', 'qa-staging+seller', 'qa-staging+maker',
   'qa-staging+rider', 'qa-staging+admin', 'qa-staging+superadmin'].map((name) => `${name}@hastabazaar.com`);
 const senderBindings = ['ORDER_EMAIL_JOB_SECRET', 'EMAIL_AUTOMATION_EXPECTED_SINCE'];
+const liveMedia = 'HASTABAZAAR_PRIVATE_MEDIA_KEYS';
+const recoveryMedia = 'HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS';
+
+function assertStagingMediaKeys(runtime) {
+  // Install compatible readers before provisioning keys. Hosted uploads stay
+  // blocked without live keys. Recovery is temporary and cannot stand alone.
+  const recovering = Object.hasOwn(runtime, recoveryMedia);
+  if (!recovering && !Object.hasOwn(runtime, liveMedia)) return;
+  try {
+    const live = readProofKeyRing(runtime[liveMedia], runtime.HASTABAZAAR_SECURITY_KEY);
+    if (!recovering || proofKeyRingsMatch(live, readProofKeyRing(runtime[recoveryMedia], runtime.HASTABAZAAR_SECURITY_KEY))) return;
+  } catch { /* Never forward diagnostics carrying private values. */ }
+  throw new Error('Invalid staging private media keys.');
+}
 
 export function assertStagingRuntime(runtime) {
   for (const [key, value] of Object.entries(fixed)) assert.equal(runtime[key], value, `Invalid staging ${key}.`);
@@ -33,9 +48,10 @@ export function assertStagingRuntime(runtime) {
   }
   const enabled = runtime.EMAIL_DELIVERY_CONFIGURED === 'true';
   const allowed = new Set([...Object.keys(fixed), 'DB_PASSWORD', 'EMAIL_DELIVERY_CONFIGURED', 'HASTABAZAAR_SECURITY_KEY',
-    'HASTABAZAAR_VARIANT_PRICING',
+    'HASTABAZAAR_VARIANT_PRICING', liveMedia, recoveryMedia,
     ...(enabled ? [...Object.keys(qa), 'SMTP_PASSWORD', 'SMTP_RECIPIENT_ALLOWLIST', numberedAccountAliasesSetting, numberedSellerAliasesSetting, stagingQaEmailQueueFromSetting, ...senderBindings] : [])]);
   assert.ok(Object.keys(runtime).every((key) => allowed.has(key)), 'Unapproved staging runtime binding.');
+  assertStagingMediaKeys(runtime);
   if (!enabled) return;
   for (const [key, value] of Object.entries(qa)) assert.equal(runtime[key], value, `Invalid QA ${key}.`);
   assert.ok(typeof runtime.SMTP_PASSWORD === 'string' && runtime.SMTP_PASSWORD.length >= 16, 'QA mailbox password is missing.');

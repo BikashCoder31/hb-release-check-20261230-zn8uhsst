@@ -6,7 +6,7 @@ export function documentSku(sku:string) {
  return sku.slice(-8);
 }
 
-export function OrderOfferDetails({offer,forDocument=false}:{offer?:OrderOfferSnapshot|null;forDocument?:boolean}) {
+export function OrderOfferDetails({offer,forDocument=false}:{offer?:Pick<OrderOfferSnapshot,'sku'|'selection'|'legacySelectionUnknown'|'baseUnit'|'unitsPerOffer'>|null;forDocument?:boolean}) {
  if(!offer)return null;
  if(forDocument){
   const details=offer.legacySelectionUnknown

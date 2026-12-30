@@ -1,3 +1,4 @@
+import type { DeliverySaving } from './delivery-offer';
 import { parseServiceFeeSnapshot, type PlatformServiceFeeSnapshot } from './platform-service-fee';
 import {calculateBenefitTotals} from '../incentives/benefit-combinations';
 import { VARIANT_PRICING_RULE_VERSION } from '../products/variant-pricing';
@@ -27,6 +28,7 @@ export interface ReviewedCheckoutQuote {
     pricingRuleVersion?: typeof VARIANT_PRICING_RULE_VERSION;
   }>;
   deliveryPaisa: number;
+  deliverySaving?: DeliverySaving;
   ncmDemoQuotes?: NcmDemoDeliveryQuote[];
   ncmQuotes?: NcmDeliveryQuote[];
   walletPaisa: number;
@@ -145,6 +147,14 @@ export function parseReviewedCheckoutQuote(
     }
   }
   const deliveryPaisa = amount(q.deliveryPaisa);
+  let deliverySaving: DeliverySaving | undefined;
+  if (q.deliverySaving !== undefined) {
+    if (q.ncmDemoQuotes !== undefined || !q.deliverySaving || typeof q.deliverySaving !== 'object') return fail();
+    const saving = q.deliverySaving as Record<string, unknown>;
+    const revision = identifier(saving.revision), amountPaisa = amount(saving.amountPaisa), grossPaisa = amount(saving.grossPaisa);
+    if (!amountPaisa || grossPaisa - amountPaisa !== deliveryPaisa) return fail();
+    deliverySaving = { revision, amountPaisa, grossPaisa };
+  }
   if (q.ncmQuotes !== undefined && q.ncmDemoQuotes !== undefined) return fail();
   const rawQuotes = q.ncmQuotes !== undefined ? q.ncmQuotes : q.ncmDemoQuotes;
   let quotes: NcmDeliveryQuote[] | undefined;
@@ -165,11 +175,12 @@ export function parseReviewedCheckoutQuote(
         ...(q.ncmQuotes !== undefined ? parseNcmParcelWeight(row) : undefined),
       };
     }).sort((a, b) => a.sellerId.localeCompare(b.sellerId));
-    if (quotes.reduce((sum, quote) => sum + BigInt(quote.amountPaisa), BigInt(0)) !== BigInt(deliveryPaisa)) return fail();
+    if (quotes.reduce((sum, quote) => sum + BigInt(quote.amountPaisa), BigInt(0)) !== BigInt(deliverySaving?.grossPaisa ?? deliveryPaisa)) return fail();
   }
   const result: ReviewedCheckoutQuote = {
     lines,
     deliveryPaisa,
+    ...(deliverySaving ? { deliverySaving } : {}),
     ...(quotes ? q.ncmQuotes !== undefined ? { ncmQuotes: quotes } : { ncmDemoQuotes: quotes } : {}),
     walletPaisa: amount(q.walletPaisa),
     referralPaisa: amount(q.referralPaisa),

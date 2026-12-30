@@ -23,6 +23,9 @@ export const INCIDENT_REVIEW_FORM=protectedOperation('staff.incident-review','/a
 ]);
 
 export const GOVERNANCE_FORM_CONTRACTS=Object.freeze({
+  'staff.review-handover': protectedOperation('staff.review-handover','/api/admin/review-tasks',
+    ['taskId','ownerId','expectedRevision','requestId','reason','nextStep'], 'staff',
+    'The original review task checks the sender, recipient and availability. Assignment history keeps the reason and next step.'),
   'staff.product-packed-weight': protectedOperation('staff.product-packed-weight','/api/admin/products/:id/packed-weight',
     ['grams','expectedGrams','expectedUpdatedAt','reason','requestId'], 'super_admin',
     'A Super Admin can correct the weight of a published product. The product history keeps the old weight, new weight and reason.'),

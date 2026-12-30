@@ -10,6 +10,8 @@ import {reviewPriceReference} from '../lib/products/price-references';
 import {physicalOfferIdentity} from '../lib/products/offer-contracts';
 import {getPublicOfferSet} from '../lib/products/public-offers';
 import {readProductCommandOutcome} from '../lib/products/command-outcomes';
+import {saveControl} from '../lib/control-centre/management';
+import {saveShopHoliday} from '../lib/sellers/holiday-mode';
 
 async function history(){const path='../lib/products/orderable-price-history';const api=await import(path).catch(()=>null);assert.equal(typeof api?.captureOrderablePriceObservation,'function','Native genuinely orderable history must exist without requiring a sale.');return api!;}
 async function captureScope(f:Awaited<ReturnType<typeof publishedOfferFixture>>){const view=await getProductPublicationReview(f.db,'reviewer',f.sent.caseId);return {caseId:f.sent.caseId,versionId:view.candidate.versionId,expectedCaseRevision:String(view.caseRevision)};}
@@ -24,6 +26,52 @@ void test('native history retains only an atomic current orderable observation a
   f.sqlite.exec(`UPDATE staff_permission_profiles SET permissions_json='["product.publish"]' WHERE user_id='delegate'`);assert.deepEqual((await getProductPublicationReview(f.db,'delegate',f.sent.caseId)).priceHistory,[]);
  }finally{f.dispose();}
 });
+void test('new price evidence stops during a shop break or marketplace pause, including changes during capture', async () => {
+  const f = await publishedOfferFixture();
+  try {
+    const { captureOrderablePriceObservation } = await history();
+    const { db, productId } = f;
+    const input = {
+      ...await captureScope(f),
+      productId,
+      offerId: 'medium',
+      publicVersionId: f.approved.versionId,
+      reason: 'Check the exact price a shopper can pay for this cup.',
+    };
+    const head = await offerHead(db, productId);
+    const capture = (requestId: string) => captureOrderablePriceObservation(db, {
+      actorId: 'reviewer', requestId, expectedRevision: String(head!.revision), now: Date.now(),
+    }, input);
+    const owner = { sellerId: 'registered', userId: 'registered-owner', authSubject: 'registered-owner' };
+    const first = await capture('before-pause');
+    const pause = { sellerId: owner.sellerId, paused: true, revision: null };
+    f.setBeforeBatch(async () => { await saveShopHoliday(db, owner, pause); });
+    await assert.rejects(capture('holiday-race'), /changed/);
+    await assert.rejects(capture('holiday'), /break/);
+    for (const actor of ['reviewer', 'delegate']) {
+      const review = await getProductPublicationReview(db, actor, input.caseId);
+      assert.equal(review.presentation.priceObservationPaused, true);
+    }
+    const holiday = await saveShopHoliday(db, owner, pause);
+    await saveShopHoliday(db, owner, { ...pause, revision: holiday.revision, paused: false });
+    f.setBeforeBatch(async () => {
+      await saveControl(db, 'reviewer', {
+        key: 'orders', revision: null, currentStart: null, starts: null,
+        reason: 'Pause new orders for this check.', rule: { mode: 'paused', shops: [], checks: [] },
+      });
+    });
+    await assert.rejects(capture('pause-race'), /changed/);
+    await assert.rejects(capture('paused'), /paused/);
+    assert.deepEqual(await capture('before-pause'), first);
+    assert.equal(
+      f.sqlite.prepare('SELECT COUNT(*) AS n FROM product_orderable_price_observations').get()?.n,
+      1,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
 void test('an immutable native observation supports only its exact later candidate pair after explicit relevance review',async()=>{
  const api=await history(),f=await publishedOfferFixture();try{
   const head=await offerHead(f.db,f.productId),observed=await api.captureOrderablePriceObservation(f.db,{actorId:'reviewer',requestId:'retain-original-orderable',expectedRevision:String(head!.revision),now:f.now+20},{...await captureScope(f),productId:f.productId,offerId:'medium',publicVersionId:f.approved.versionId,reason:'Retain the genuine public selling offer before a later price proposal.'});

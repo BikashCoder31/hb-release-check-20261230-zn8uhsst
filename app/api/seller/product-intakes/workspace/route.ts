@@ -1,22 +1,29 @@
 import { olderDraftSql, restoreDraftMessage } from '@/lib/products/draft-visibility';
 import { movePrivateDraft } from '@/lib/products/draft-shelf';
+import {SizeChartPausedError} from '@/lib/products/size-chart-policy';
 import {env} from 'cloudflare:workers';
 import { ncmRateCheckout } from '@/lib/delivery/ncm-checkout';
-import { ncmWeightTariff } from '@/lib/delivery/ncm-weight-price';
+import { readNcmWeights } from '@/lib/delivery/ncm-weight-control';
 import {requireSellerCenterApi,SellerCenterAuthorizationError} from '@/lib/auth/seller-center';
-import {requireDatabase} from '@/lib/db/d1';
+import {copyApprovedSizeGuide,sellerSizeGuides} from '@/lib/products/size-guide-library';
+import {requireDatabase,requireMediaBucket} from '@/lib/db/d1';
 import {readBoundedJsonObject} from '@/lib/http/form-json-body';
 import {isTrustedMutationRequest} from '@/lib/http/request-security';
 import {CategoryContractError,getCategoryDetailGroups} from '@/lib/products/category-contracts';
 import {confirmProductIntakeProposal,getProductWorkspace,ProductMediaLimitError,saveProductWorkspace,submitProductIntake} from '@/lib/products/intake-workspace';
-import {copySellerIntakeProduct} from '@/lib/products/intake-starter';
+import {copySellerIntakeProduct,copyPrivateTemplate} from '@/lib/products/intake-starter';
 import {listActiveCategories} from '@/lib/db/repositories/products';
 import {closedIntakeFields,intakeCommand,intakeFailure,intakeId,intakeQuery,intakeReply,intakeActor} from '@/lib/products/intake-http';
 import {addSellerGiftOccasion} from '@/lib/products/seller-gift-occasions';
 import {shopExchangeOffers} from '@/lib/products/public-offers';
 const failure=(error:unknown)=>error instanceof SellerCenterAuthorizationError?intakeReply({error:error.message},error.status):intakeFailure(error);
 export async function GET(request:Request){try{
- const owner=await requireSellerCenterApi();intakeActor(request,owner.userId);const query=intakeQuery(request,['draftId','caseId','categoryId','categories','exchangePrice','excludeProduct']),db=requireDatabase(env as unknown as {DB?:D1Database});
+ const owner=await requireSellerCenterApi();intakeActor(request,owner.userId);const query=intakeQuery(request,['draftId','caseId','categoryId','categories','exchangePrice','excludeProduct','guides']),db=requireDatabase(env as unknown as {DB?:D1Database});
+ if(query.has('guides')){
+  const search=query.get('guides')??'';
+  if(!owner.sellerId||query.size!==1||search.length>100)throw new CategoryContractError('Search your own shop by product name.',400);
+  return intakeReply({guides:await sellerSizeGuides(db,owner.userId,owner.sellerId,search)});
+ }
  if(query.has('exchangePrice') || query.has('excludeProduct')){
   const price=query.get('exchangePrice')??'', exclude=query.get('excludeProduct')??'';
   if(!owner.sellerId)throw new CategoryContractError('Open your shop to check matching products.',403);
@@ -42,14 +49,28 @@ export async function POST(request:Request){
  if(!isTrustedMutationRequest(request))return intakeReply({error:'Cross-site requests are not allowed.'},403);
  try{const owner=await requireSellerCenterApi();if(!owner.sellerId)throw new CategoryContractError('Save the registration information you have first so this private draft has its owner reference.');
  const body=await readBoundedJsonObject(request),ctx=intakeCommand(body,owner.userId,request),db=requireDatabase(env as unknown as {DB?:D1Database});
+ if(body.action==='copyGuide'){
+  closedIntakeFields(body,['action','requestId','expectedRevision','draftId','productId','versionId','copyText','copyChart']);
+  const {draftId,productId,versionId,copyText,copyChart}=body;
+  if(!intakeId(draftId)||!intakeId(productId)||!intakeId(versionId)||typeof copyText!=='boolean'||typeof copyChart!=='boolean'||ctx.expectedRevision===null)
+   throw new CategoryContractError('Check the saved draft and the guide you want to copy.',400);
+  return intakeReply(await copyApprovedSizeGuide(db,ctx,owner.sellerId,{draftId,productId,versionId,copyText,copyChart},
+   copyChart?requireMediaBucket(env as unknown as {MEDIA?:R2Bucket}):undefined));
+ }
  if(body.action==='put_aside'||body.action==='restore'){
-  closedIntakeFields(body,['action','requestId','expectedRevision','draftId']);
+  closedIntakeFields(body,['action','requestId','expectedRevision','draftId',...(body.action==='put_aside'?['expectedRecoveryDays']:[])]);
+  if(body.expectedRecoveryDays!==undefined&&!Number.isSafeInteger(body.expectedRecoveryDays))throw new CategoryContractError('Refresh the list to see how long drafts stay in Recently removed.',400);
   if(!intakeId(body.draftId))throw new CategoryContractError('Choose a saved draft.',400);
-  return intakeReply(await movePrivateDraft(db,ctx,owner.sellerId,body.draftId,body.action));
+  return intakeReply(await movePrivateDraft(db,ctx,owner.sellerId,body.draftId,body.action,body.expectedRecoveryDays as number|undefined));
  }
  if(body.action==='add_gift_occasion'){
   closedIntakeFields(body,['action','requestId','expectedRevision','name']);
   return intakeReply(await addSellerGiftOccasion(db,ctx,owner.sellerId,body.name),201);
+ }
+ if(body.action==='copyDraft'){
+  closedIntakeFields(body,['action','requestId','expectedRevision','draftId']);
+  if(!intakeId(body.draftId)||ctx.expectedRevision===null)throw new CategoryContractError('Choose a saved draft from your own shop.',400);
+  return intakeReply(await copyPrivateTemplate(db,ctx,owner.sellerId,body.draftId));
  }
  if(body.action==='copy'){
   closedIntakeFields(body,['action','requestId','expectedRevision','productId']);
@@ -62,7 +83,9 @@ export async function POST(request:Request){
   try{
    return intakeReply(await saveProductWorkspace(db,ctx,{draftId:body.draftId,sellerId:owner.sellerId,categoryId:body.categoryId,answers:body.answers,offers:body.offers,mediaIds:body.mediaIds as string[],privateReview:body.privateReview,...(body.removedMediaIds!==undefined?{removedMediaIds:body.removedMediaIds}:{}),...(body.formContext!==undefined?{formContext:body.formContext}:{}),...(body.packedWeightGrams!==undefined?{packedWeightGrams:body.packedWeightGrams}:{})}));
   }catch(error){
-   // Only this attachment check is known to have rejected the draft before its write batch.
+   // These attachment checks reject the draft before its write batch.
+   if(error instanceof SizeChartPausedError)
+    return intakeReply({error:error.message,code:'size_chart_paused',phase:'rejected_before_write'},error.status);
    if(error instanceof ProductMediaLimitError)
     return intakeReply({error:error.message,code:error.issue.code,phase:'rejected_before_write'},error.status);
    throw error;
@@ -72,9 +95,9 @@ export async function POST(request:Request){
   closedIntakeFields(body,['action','requestId','expectedRevision','draftId','versionId','intent','note','replaceVersionId','expectedCaseRevision','expectedCaseId','confirmInitialStock']);
   if(body.confirmInitialStock!==undefined&&(body.confirmInitialStock!==true||body.intent!=='review'))throw new CategoryContractError('Confirm stock only when sending a new product for review.',400);
   if(!intakeId(body.draftId)||!intakeId(body.versionId)||!['help','review'].includes(String(body.intent))||typeof body.note!=='string'||body.replaceVersionId!==undefined&&body.replaceVersionId!==null&&!intakeId(body.replaceVersionId)||body.expectedCaseId!==undefined&&body.expectedCaseId!==null&&!intakeId(body.expectedCaseId)||body.expectedCaseRevision!==undefined&&body.expectedCaseRevision!==null&&(typeof body.expectedCaseRevision!=='string'||!/^\d{1,16}$/.test(body.expectedCaseRevision)))throw new CategoryContractError('Compare and send the exact saved candidate.',400);
-  return intakeReply(await submitProductIntake(db,ctx,{draftId:body.draftId,versionId:body.versionId,intent:body.intent as 'help'|'review',note:body.note,...(body.confirmInitialStock===true?{confirmInitialStock:true as const}:{}),...(body.replaceVersionId!==undefined?{replaceVersionId:body.replaceVersionId as string|null}:{}),...(body.expectedCaseRevision!==undefined?{expectedCaseRevision:body.expectedCaseRevision as string|null}:{}),...(body.expectedCaseId!==undefined?{expectedCaseId:body.expectedCaseId as string|null}:{})},()=>{
+  return intakeReply(await submitProductIntake(db,ctx,{draftId:body.draftId,versionId:body.versionId,intent:body.intent as 'help'|'review',note:body.note,...(body.confirmInitialStock===true?{confirmInitialStock:true as const}:{}),...(body.replaceVersionId!==undefined?{replaceVersionId:body.replaceVersionId as string|null}:{}),...(body.expectedCaseRevision!==undefined?{expectedCaseRevision:body.expectedCaseRevision as string|null}:{}),...(body.expectedCaseId!==undefined?{expectedCaseId:body.expectedCaseId as string|null}:{})},async ()=>{
    if(!ncmRateCheckout(env))return undefined;
-   try{return ncmWeightTariff(env)?.maxGrams;}
+   try{return await readNcmWeights(db,env);}
    catch{throw new CategoryContractError('Hastabazaar needs to check delivery prices. Save your draft and ask us for help.',503);}
   }));
  }

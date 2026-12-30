@@ -7,6 +7,7 @@ import { dirname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { connect as connectTls, type TLSSocket } from 'node:tls';
 import { createHostedSecurityPolicy } from '../security/hosted-policy';
+import { captureLocalMail } from '../email/local-capture';
 import {
   activeMailTransportBackoff,
   DeliveryObsolete,
@@ -449,6 +450,7 @@ class MariaDbD1Database {
 }
 
 type PutOptions = {
+  onlyIf?: { etagDoesNotMatch?: string };
   httpMetadata?: { contentType?: string };
   customMetadata?: Record<string, string>;
 };
@@ -501,9 +503,14 @@ export class LocalMediaBucket {
     const target = objectPath(key,this.root);
     const temporary = `${target}.${crypto.randomUUID()}.tmp`;
     const body = Buffer.from(await new Response(value).arrayBuffer());
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(temporary, body, { flag: 'wx' });
-    await rename(temporary, target);
+    // Private uploads and their metadata belong to the service account.
+    // Set creation modes before bytes land, including on temporary files.
+    const privateFile = key.startsWith('private/');
+    await mkdir(dirname(target), { recursive: true, ...(privateFile ? { mode: 0o700 } : {}) });
+    const createOnly = options.onlyIf?.etagDoesNotMatch === '*';
+    if (options.onlyIf && !createOnly) throw new Error('Unsupported media condition.');
+    await writeFile(createOnly ? target : temporary, body, { flag: 'wx', ...(privateFile ? { mode: 0o600 } : {}) });
+    if (!createOnly) await rename(temporary, target);
     await writeFile(
       `${target}.metadata.json`,
       JSON.stringify({
@@ -513,7 +520,7 @@ export class LocalMediaBucket {
         etag: createHash('sha256').update(body).digest('hex'),
         uploaded: new Date().toISOString(),
       }),
-      'utf8',
+      { encoding: 'utf8', ...(createOnly ? {flag: 'wx'} : {}), ...(privateFile ? { mode: 0o600 } : {}) },
     );
     return { key, size: body.byteLength };
   }
@@ -979,9 +986,10 @@ export class LocalCaptureEmailService {
     await mkdir(root, { recursive: true });
     const target = resolve(root, `${Date.now()}-${crypto.randomUUID()}.json`);
     if (!target.startsWith(`${root}${sep}`)) throw new Error('Mail capture path escaped its disposable root.');
-    await context?.beforeHandoff();
-    await writeFile(target, `${JSON.stringify({...message,messageId:context?.messageId,deliveryId:context?.deliveryId,attemptId:context?.attemptId,capturedAt:Date.now(),simulationLabel:'SIMULATED — NOT VALID FOR PRODUCTION'},null,2)}\n`, { flag:'wx' });
-    return {outcome:'captured',transport:'capture',receipt:context?.attemptId??target.slice(root.length+1)};
+    return captureLocalMail(message, context, {
+      receipt: target.slice(root.length + 1),
+      write: contents => writeFile(target, contents, { flag: 'wx' }),
+    });
   }
 }
 
@@ -1002,6 +1010,18 @@ export const env = {
   },
   get HASTABAZAAR_SECURITY_KEY() {
     return process.env.HASTABAZAAR_SECURITY_KEY;
+  },
+  get HATSKALA_STAGING_NATIVE() {
+    return process.env.HATSKALA_STAGING_NATIVE;
+  },
+  get NODE_ENV() {
+    return process.env.NODE_ENV;
+  },
+  get HASTABAZAAR_PRIVATE_MEDIA_KEYS() {
+    return process.env.HASTABAZAAR_PRIVATE_MEDIA_KEYS;
+  },
+  get HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS() {
+    return process.env.HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS;
   },
   DB: hostedDatabase,
   MEDIA: new LocalMediaBucket() as unknown as R2Bucket,

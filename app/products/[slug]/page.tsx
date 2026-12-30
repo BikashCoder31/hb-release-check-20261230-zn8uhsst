@@ -1,6 +1,12 @@
+import { ProductQuestions } from '@/components/commerce/product-questions';
+import { questionCard } from '@/lib/products/question-source';
+import { holidayMessage } from '@/lib/sellers/holiday-mode';
+import { showControl } from '@/lib/control-centre/access';
 import './product-page.module.css';
+import { ComparePicker } from '@/components/catalog/compare-picker';
 import { ProductCard } from '@/components/catalog/product-card';
 import { StorefrontProductDetail } from '../../../components/catalog/storefront-product-detail';
+import { readCartLimits } from '@/lib/cart/limits';
 import {OfferAddToCart} from '@/components/commerce/offer-add-to-cart';
 import { ncmRateCheckout } from '@/lib/delivery/ncm-checkout';
 import {getDeliveryRates} from '@/lib/db/repositories/delivery-rates';
@@ -31,6 +37,11 @@ import {
   publishedReviewPage,
 } from '@/lib/db/repositories/customers';
 import { WishlistButton } from '@/components/account/wishlist-button';
+import { HelpfulVote } from '@/components/commerce/review-tools';
+import { ReviewGallery } from '@/components/commerce/review-gallery';
+import { helpfulStates, reviewGallery, reviewFormOptions } from '@/lib/reviews/tools';
+import { ReviewTags } from '@/components/commerce/review-tags';
+import { reviewOffer } from '@/lib/incentives/review-rewards';
 import { ReviewForm } from '@/components/account/review-form';
 import {ReviewPhotos,PublicSellerReply} from '@/components/commerce/review-attachments';
 import {getReviewExtras} from '@/lib/db/repositories/review-extras';
@@ -76,7 +87,7 @@ export default async function ProductPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams?: Promise<{ offer?: string | string[]; colour?: string | string[] }>;
+  searchParams?: Promise<{ offer?: string | string[]; colour?: string | string[]; photoPage?: string }>;
 }) {
   const { slug } = await params;
   const query = await searchParams;
@@ -106,20 +117,36 @@ export default async function ProductPage({
   // Keep the cached public row and search metadata unchanged. Only the
   // signed-in buyer sees a purchase button for the reviewed company item.
   const purchase = await productForBuyer(database,product,customer?.userId);
+  const [reviewsOpen,ordersOpen,compare,zoom] = await Promise.all([
+    showControl(database,'reviews'), showControl(database,'orders'),
+    showControl(database,'productCompare'), showControl(database,'mediaZoom',product.sellerId),
+  ]);
   const [{reviews, rating}, saved, reviewable, myReview, relatedListings] = await Promise.all([
     publishedReviewPage(database, product.id),
     customer ? isWishlisted(database, customer.userId, product.id) : false,
-    customer
+    customer && reviewsOpen
       ? getReviewableOrderItem(database, customer.userId, product.id)
       : null,
     customer ? database.prepare('SELECT status FROM product_reviews WHERE customer_id=? AND product_id=? ORDER BY created_at DESC LIMIT 1').bind(customer.userId,product.id).first<{status:string}>() : null,
     listPublishedProducts(database, { sellerId: product.sellerId, limit: 5 }, catalogue),
   ]);
-  const extras = await getReviewExtras(database, reviews.map(review => review.id));
+  const reviewIds = reviews.map(review => review.id);
+  const [questions, extras, gallery, votes, helpfulOpen, reviewOptions] = await Promise.all([
+    questionCard(database, product.id, customer?.userId ?? null).catch(() => null),
+    getReviewExtras(database, reviewIds),
+    reviews.length ? reviewGallery(database, product.id, query?.photoPage) : null,
+    helpfulStates(database, reviewIds, customer?.userId),
+    reviews.length ? showControl(database, 'reviewHelpful') : false,
+    reviewable && customer ? reviewFormOptions(database) : null,
+  ]);
+  const selection = gallery ? new URLSearchParams() : null;
+  if (typeof query?.offer === 'string') selection?.set('offer', query.offer);
+  if (typeof query?.colour === 'string') selection?.set('colour', query.colour);
+  const galleryPath = '/products/' + encodeURIComponent(product.slug) + (selection?.size ? '?' + selection.toString() : '');
   const related = relatedListings.filter(item => item.id !== product.id && item.primaryMediaId).slice(0, 4);
   return (
     <div className="min-h-screen bg-[#f5efe3] text-[#14213d]">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{__html:safeJsonLd(productStructuredData(product,rating))}} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{__html:safeJsonLd(productStructuredData(ordersOpen ? product : { ...product, purchasable: false }, rating))}} />
       <SiteHeader />
       <main tabIndex={-1} id="main-content" className="mx-auto w-[calc(100%-2rem)] max-w-[1264px] pb-16 pt-4 md:w-[calc(100%-6rem)] md:pt-5">
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-[#675b4e]">
@@ -131,6 +158,8 @@ export default async function ProductPage({
         </nav>
         <StorefrontProductDetail
           product={purchase}
+          zoom={zoom}
+          newOrdersPaused={!ordersOpen || product.shopPaused}
           initialChoice={{
             offer: Array.isArray(query?.offer) ? query.offer[0] : query?.offer,
             colour: Array.isArray(query?.colour) ? query.colour[0] : query?.colour,
@@ -141,10 +170,12 @@ export default async function ProductPage({
           rating={rating.average === null ? null : { value: Number(Number(rating.average).toFixed(1)), count: rating.count }}
           purchaseActions={
             <>
-              <OfferAddToCart productId={product.id} available={purchase.inventoryQuantity} pricePaisa={purchase.pricePaisa} purchasable={purchase.purchasable} productPage />
+              {product.shopPaused ? <output className="block mb-3 rounded-xl bg-secondary p-3 font-semibold">{holidayMessage}</output> : null}
+              <OfferAddToCart quantityLimit={(await readCartLimits(database)).limits.itemQuantity} ordersOpen={ordersOpen && !product.shopPaused} productId={product.id} available={purchase.inventoryQuantity} pricePaisa={purchase.pricePaisa} purchasable={purchase.canSaveToCart ?? purchase.purchasable} productPage />
               <div className="mt-3">
                 {purchase.offerSet && !purchase.offerSet.orderable && related.some(item => item.purchasable) &&
                 <a className="flex min-h-11 items-center font-semibold underline" href="#more-from-shop">See other products from this shop</a>}
+              {compare && <ComparePicker slug={product.slug} name={product.nameEn}/>}
               <WishlistButton
                   productId={product.id}
                   initialSaved={saved}
@@ -169,17 +200,19 @@ export default async function ProductPage({
             ))}
           </div>
         </section> : null}
+        {questions && <ProductQuestions card={questions} actor={customer?.userId ?? null} signIn={signInPath('/products/' + product.slug)} />}
         <section id="reviews" className="mt-14 border-t pt-10">
           <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
-            <div>
+            <div className="min-w-0">
               <p className="eyebrow">Verified purchases</p>
               <h2 className="mt-2 font-heading text-3xl">Customer reviews</h2>
+              {gallery && <ReviewGallery gallery={gallery} path={galleryPath}/>}
               {reviews.length ? (
                 <div className="mt-6 space-y-4">
                   {reviews.map((review) => (
                     <article
                       key={review.id}
-                      className="rounded-2xl border bg-card p-5"
+                      className="min-w-0 rounded-2xl border bg-card p-5 wrap-anywhere"
                     >
                       <div
                         className="flex items-center gap-1 text-amber-600"
@@ -192,17 +225,18 @@ export default async function ProductPage({
                           />
                         ))}
                       </div>
+                      {extras.offered?.has(review.id) && <p className="text-sm text-muted-foreground">Points were offered for this review. Every rating had the same offer.</p>}
+                      <ReviewTags words={extras.tagWords?.get(review.id)} tags={extras.tags.get(review.id)} />
                       {review.title ? (
                         <h3 className="mt-3 font-semibold">{review.title}</h3>
                       ) : null}
-                      <p className="mt-2 whitespace-pre-wrap text-base leading-7 text-muted-foreground">
-                        {review.body}
-                      </p>
+                      {review.body && <p className="mt-2 whitespace-pre-wrap text-base leading-7 text-muted-foreground">{review.body}</p>}
                       <p className="mt-3 text-xs font-semibold">
-                        {review.customerName}
-                        <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-1 text-primary"><PackageCheck className="size-3.5" aria-hidden="true"/> Verified purchase</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-1 text-primary"><PackageCheck className="size-3.5" aria-hidden="true"/> Verified purchase</span>
                       </p>
                       <ReviewPhotos photos={extras.photos.filter(p=>p.reviewId===review.id)}/>
+                      {votes.has(review.id) && <HelpfulVote id={review.id} actorId={customer?.userId} initial={votes.get(review.id)!}
+                        enabled={helpfulOpen} key={[customer?.userId, review.id, votes.get(review.id)?.version].join('/')}/>}
                       <PublicSellerReply reply={extras.replies.find(r=>r.reviewId===review.id)}/>
                     </article>
                   ))}
@@ -214,10 +248,15 @@ export default async function ProductPage({
               )}
             </div>
             <div>
-              {reviewable && customer ? (
+              {reviewable && customer && reviewOptions ? (
                 <>
-                  <h2 className="font-heading text-2xl">Review this item</h2>
+                  <h2 className="font-heading text-2xl wrap-anywhere">
+                    {reviewOptions.reviewWords.heading.en}
+                    <span lang="ne" className="mt-1 block text-xl">{reviewOptions.reviewWords.heading.ne}</span>
+                  </h2>
                   <ReviewForm
+                    rewardOffer={await reviewOffer(database, customer.userId, reviewable.orderItemId)}
+                    {...reviewOptions}
                     actorId={customer.userId}
                     productId={product.id}
                     orderItemId={reviewable.orderItemId}
@@ -226,7 +265,7 @@ export default async function ProductPage({
                 </>
               ) : (
                 <div className="rounded-2xl bg-secondary/35 p-5 text-sm leading-6 text-muted-foreground">
-                  {myReview ? (myReview.status==='pending' ? 'Thank you—your review and photos are awaiting moderation.' : myReview.status==='published' ? 'Thank you for sharing your verified-purchase review.' : 'Your review was not published. Contact support if you need help with the decision.') : 'Reviews can be submitted after a signed-in customer receives this product.'}
+                  {myReview ? (myReview.status==='pending' ? 'Thank you—your review and photos are awaiting moderation.' : myReview.status==='published' ? 'Thank you for sharing your verified-purchase review.' : 'Your review was not published. Contact support if you need help with the decision.') : reviewsOpen ? 'Sign in after delivery to rate this item.' : 'New reviews are paused.'}
                 </div>
               )}
             </div>

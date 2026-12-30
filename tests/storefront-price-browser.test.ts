@@ -20,6 +20,8 @@ void test('public prices use the chosen offer and show savings only for a higher
         import { createRoot } from 'react-dom/client';
         import { StorefrontProductDetail } from './components/catalog/storefront-product-detail';
         import { ProductCard } from './components/catalog/product-card';
+        import { SavedProductGrid } from './components/account/saved-product-grid';
+        import { CartOfferSavings } from './components/commerce/cart-offer-savings';
         import { summarizePublicOffers } from './lib/products/offer-price-display';
 
         const options = new URLSearchParams(location.search);
@@ -42,11 +44,19 @@ void test('public prices use the chosen offer and show savings only for a higher
         const card={...product,name:product.nameEn,image:'/flower.svg',imageAlt:product.nameEn,
           slug:'sample',category:'Gift',price:'315'};
         const normal={...card,slug:'other',name:'Crochet flower charm',compareAtPricePaisa:null};
+        const line={offerId:fixed.id,offerVersionId:fixed.versionId,publicVersionId:'published',
+          pricePaisa:fixed.pricePaisa,quantity:2,inventoryQuantity:20,productStatus:'published',
+          selectedOffer:fixed,currentChoice:{...fixed,publicVersionId:'published'}};
         createRoot(document.querySelector('main')).render(<>
           <StorefrontProductDetail product={product} deliveryRates={null}/>
           <section aria-label="More products" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <ProductCard product={card}/><ProductCard product={normal}/>
           </section>
+          <section aria-label="Saved products"><SavedProductGrid items={[card]}/></section>
+          {!varied && <section aria-label="Cart savings">
+            <CartOfferSavings item={line}/>
+            <CartOfferSavings item={{...line,publicVersionId:'stale'}}/>
+          </section>}
         </>);
       `,
     },
@@ -61,6 +71,10 @@ void test('public prices use the chosen offer and show savings only for a higher
         setup(builder) {
           stubFixtureImage(builder);
           stubFixtureLink(builder);
+          builder.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'navigation', namespace: 'fixture' }));
+          builder.onLoad({ filter: /^navigation$/, namespace: 'fixture' }, () => ({
+            contents: 'export function useRouter(){return{refresh(){}}}',
+          }));
         },
       },
     ],
@@ -114,6 +128,8 @@ void test('public prices use the chosen offer and show savings only for a higher
   const price = page.getByLabel('Product options and price');
   const more = page.getByRole('region', { name: 'More products' });
   const cards = more.getByRole('link');
+  const saved = page.getByRole('region', { name: 'Saved products' });
+  const cart = page.getByRole('region', { name: 'Cart savings' });
   const outputs = process.env.HB_BUYER_PRICE_PICTURES;
   if (outputs)
     for (const mode of ['sale', 'single']) {
@@ -148,13 +164,15 @@ void test('public prices use the chosen offer and show savings only for a higher
     /NPR 765\.50\s*NPR 1,000\s*23\.5% OFF\s*You save NPR 234\.50\./,
   );
   await visit('sale');
-  for (const area of [price, cards.first()]) {
+  for (const area of [price, cards.first(), saved]) {
     assert.match(
       (await area.innerText()).replace(/\s+/g, ' '),
       /NPR 315\s*NPR 500\s*37% OFF\s*You save NPR 185\./,
     );
     assert.equal(await area.locator('del').innerText(), 'NPR 500');
   }
+  assert.match((await cart.innerText()).replace(/\s+/g, ' '), /NPR 1,000\s*37% off\s*Save NPR 370/);
+  assert.equal(await cart.getByText('37% off', { exact: true }).count(), 1);
   assert.doesNotMatch(
     await cards.last().innerText(),
     /NPR 500|% off|save NPR/i,

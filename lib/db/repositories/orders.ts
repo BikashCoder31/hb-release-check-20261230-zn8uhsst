@@ -1,3 +1,8 @@
+import { deliveryFundingPlan, subsidySource } from '../../checkout/delivery-funding';
+import { priceDeliveryOffer } from '../../checkout/delivery-offer';
+import { readCartLimits } from '../../cart/limits';
+import { cartLimitIssue } from '../../cart/control-options';
+import { readControl } from '@/lib/control-centre/access';
 import type { OrderPaymentState } from '../../documents/order-payment';
 import { guestReceiptMatchSql } from '../../orders/receipt-access';
 import { LEGACY_MANUAL_BANK_TRANSFER_WINDOW_MS } from '@/lib/payments/manual-payment-deadline';
@@ -30,6 +35,7 @@ import {prepareOfferReservation} from '../../products/offer-inventory';
 import {packedWeightSchemaAvailable} from '../../shipping/packed-weight-storage';
 import type {OrderOfferSnapshot} from '../../products/offer-order-contract';
 import {sellerOrderReadinessGuards} from '../../sellers/order-readiness-guards';
+import { holidayMessage, readShopHolidays } from '../../sellers/holiday-mode';
 import { orderQueueWhere, type AdminQueueFilters } from '../../admin/queue-filters';
 import {publicProfileFieldSql} from '@/lib/sellers/public-profile-sql';
 import { publicTrackingReferenceSql } from '../../riders/public-tracking';
@@ -64,7 +70,10 @@ import {
   publicLegalPolicies,
 } from '@/lib/content/legal-policies';
 
-import { getCart, getCartId } from './cart';
+import { getCartForReplacement, getCartId } from './cart';
+import { getCheckoutCart } from '../../cart/selection';
+import { resolveSplitAddress } from '../../cart/split-checkout';
+import { cartSelection, parseCartSelection, parseSplit } from '../../cart/checkout-scope';
 import { listCustomerAddresses } from './customers';
 import { matchesSavedDeliveryAddress } from '../../checkout/saved-address';
 import { quoteOrderCredit } from './wallet';
@@ -85,8 +94,9 @@ import { sellerSkuSql } from '../../products/stock-codes';
 import { companyDetails } from '../../content/company-details';
 import { allocateCancellationItems } from '../../cancellation/accounting';
 import type { ManagedMakerCommercialModel } from '@/lib/configuration/types';
+import { savedDeliverySaving, savedShopFees } from '@/lib/checkout/delivery-receipt';
 import {
-  readDeliveryPricingSnapshot, savedShopFees, type ShopDeliveryFee,
+  readDeliveryPricingSnapshot, type ShopDeliveryFee,
   type DeliveryPricingSnapshot,
 } from '@/lib/checkout/delivery-rates';
 
@@ -240,7 +250,7 @@ function promoCustomerGuards(db:D1Database,userId:string,authSubject:string) {
 }
 
 export class CheckoutUnavailableError extends Error {}
-type CheckoutArguments=[database:D1Database,tokenHash:string,receiptTokenHash:string,input:CheckoutInput,now:number,customerId?:string|null,form?:CommerceForm,contactPolicy?:CheckoutContactPolicy,allowNewOrders?:boolean,ncmCheckout?:NcmDemoCheckout | NcmRateCheckout];
+type CheckoutArguments=[database:D1Database,tokenHash:string,receiptTokenHash:string,input:CheckoutInput,now:number,customerId?:string|null,form?:CommerceForm,contactPolicy?:CheckoutContactPolicy,allowNewOrders?:boolean,ncmCheckout?:NcmDemoCheckout | NcmRateCheckout,selection?:string,split?:string];
 export async function createCodOrder(...args:CheckoutArguments){return recoveredCheckout(args,'cod');}
 export async function createManualBankOrder(...args:CheckoutArguments){return recoveredCheckout(args,'manual_bank');}
 /** Support supplies audited credit statements to commit with the normal order. */
@@ -260,12 +270,30 @@ export async function createFonepayOrder(target: FonepayTarget | null, ...args: 
   return recoveredCheckout(args, 'fonepay', target);
 }
 async function recoveredCheckout(args:CheckoutArguments,method:'cod'|'manual_bank'|'fonepay',target:FonepayTarget|null=null):Promise<CheckoutResult>{
- const [database,tokenHash,receiptTokenHash,input,now,customerId=null,form,contactPolicy='email_and_phone',allowNewOrders=true,ncmCheckout]=args;
- const attempt=()=>createCodOrderAttempt(database,tokenHash,receiptTokenHash,input,now,customerId,form,contactPolicy,method,allowNewOrders,ncmCheckout,target);
+ const [database,tokenHash,receiptTokenHash,input,now,customerId=null,form,contactPolicy='email_and_phone',allowNewOrders=true,ncmCheckout,selection,split]=args;
+ const attempt=()=>createCodOrderAttempt(database,tokenHash,receiptTokenHash,input,now,customerId,form,contactPolicy,method,allowNewOrders,ncmCheckout,target,undefined,selection,split);
  try{return await attempt();}catch(error){
   if(await database.prepare('SELECT 1 FROM payments WHERE idempotency_key=? AND provider_reference=?').bind(input.idempotencyKey,`${tokenHash}:${input.idempotencyKey}`).first())return attempt();
   throw error;
  }
+}
+
+// Adjustments use the public checkout rules, including stock, holidays,
+// payment instructions and published forms. The old order's cancellation
+// and the new order's receipt must succeed or fail together.
+interface CustomerReplacement {
+  originalOrderId:string;
+  before:D1PreparedStatement[];
+  after:(placed:{id:string;number:string;totalPaisa:number;accountVersionId:string|null})=>D1PreparedStatement[];
+}
+export async function placeCustomerReplacement(
+  database:D1Database,tokenHash:string,receiptHash:string,input:CheckoutInput,now:number,customerId:string,
+  form:CommerceForm,adjustment:CustomerReplacement,
+){
+  if(!input.reviewedQuote || !input.termsAccepted || input.paymentMethod==='fonepay')
+    throw new ReviewedCheckoutChangedError();
+  return createCodOrderAttempt(database,tokenHash,receiptHash,input,now,customerId,form,'email_and_phone',
+    input.paymentMethod??'cod',true,undefined,null,undefined,undefined,undefined,adjustment);
 }
 
 async function createCodOrderAttempt(
@@ -282,6 +310,9 @@ async function createCodOrderAttempt(
   ncmCheckout?: NcmDemoCheckout | NcmRateCheckout,
   target: FonepayTarget | null = null,
   replacement?: BankReplacementCheckout,
+  selection?: string,
+  split?: string,
+  adjustment?:CustomerReplacement,
 ): Promise<CheckoutResult> {
   const bank=method==='manual_bank';
   const fonepay = method === 'fonepay';
@@ -298,13 +329,22 @@ async function createCodOrderAttempt(
     if(!currentCustomer)throw new CheckoutConflictError('An active customer account is required.');
   } else if(input.promoRevision !== undefined || input.promoQuoteIntent !== undefined)
     throw new CheckoutConflictError('Apply the promo again to review the quote.');
+  if (parseSplit(split, selection) === null || (split && (!customerId || !input.selectedAddressId || input.saveAddressForFuture)))
+    throw new CheckoutConflictError('Choose a saved address from your account in the cart.');
+  if (selection !== undefined && (replacement || parseCartSelection(selection) !== selection ||
+      !input.reviewedQuote || cartSelection(input.reviewedQuote.lines) !== selection))
+    throw new ReviewedCheckoutChangedError();
+  const selectedIds = selection?.split(',') ?? [];
+  // The same bound list narrows the transaction's count check and both
+  // deletes. Existing quantity, price, revision and stock guards still run.
+  const selectedRows = selection ? ' AND id IN (' + selectedIds.map(() => '?').join(',') + ')' : '';
   const cartReference = `${tokenHash}:${input.idempotencyKey}`;
   if(input.paymentMethod&&input.paymentMethod!==method)throw new Error('The selected payment method does not match this checkout command.');
   const { formVersion: _formVersion, customAnswers: _customAnswers, paymentMethod: _paymentMethod, ...coreInput } = input;
   // Non-promo historical checkout digests predate the server-only subject. Keep
   // the same replay identity while guarding the live subject on new writes.
   if(!input.promoCode)delete coreInput.customerAuthSubject;
-  const intentBytes = new TextEncoder().encode(JSON.stringify({ customerId, ...coreInput, ...(prepaid?{checkoutPaymentMethod:method}:{}) }));
+  const intentBytes = new TextEncoder().encode(JSON.stringify({ customerId, ...coreInput, ...(selection ? { selection } : {}), ...(split ? { split } : {}), ...(prepaid?{checkoutPaymentMethod:method}:{}) }));
   const intentDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', intentBytes)),
     (byte) => byte.toString(16).padStart(2, '0')).join('');
   const digestExpression = (database as D1Database & { dialect?: string }).dialect === 'mariadb'
@@ -329,7 +369,9 @@ async function createCodOrderAttempt(
   if (previous) {
     if (previous.checkoutIntentDigest !== intentDigest)
       throw new CheckoutConflictError('This checkout request was already used for different order details.');
-    const changedCart = await database.prepare(
+    // A selected checkout leaves other rows in the cart by design. Its digest
+    // binds the exact reviewed rows, actor and scope, even after a later edit.
+    const changedCart = !selection && await database.prepare(
       `SELECT 1 AS present FROM carts WHERE anonymous_token_hash=? AND
         (EXISTS(SELECT 1 FROM cart_items WHERE cart_id=carts.id) OR EXISTS(SELECT 1 FROM cart_offer_lines WHERE cart_id=carts.id)) LIMIT 1`,
     ).bind(tokenHash).first<{ present: number }>();
@@ -348,6 +390,20 @@ async function createCodOrderAttempt(
     return result;
   }
 
+  const selectionControl = selection ? await readControl(database, split ? 'splitCheckout' : 'cartSelection') : null;
+  if (selectionControl && !selectionControl.enabled)
+    throw new CheckoutConflictError(split
+      ? 'Separate orders are paused. Your other items stay in your cart.'
+      : 'Choosing part of your cart is paused. Go back to review your whole cart.');
+  const orderControl = replacement ? null : await readControl(database,'orders');
+  if(orderControl && !orderControl.enabled) throw new CheckoutUnavailableError('New orders are paused. Your cart is saved. Please try again later.');
+  if (!allowNewOrders && !replacement) {
+    // Payment options also close when a shop takes a break. Give a stale
+    // checkout the right reason, after exact receipt replay has had priority.
+    const current = await getCheckoutCart(database, tokenHash, customerId, selection, split);
+    if (split && current.selectionError) throw new CheckoutConflictError(current.selectionError);
+    if (current.items.some(line => line.productStatus === 'paused')) throw new CheckoutConflictError(holidayMessage);
+  }
   if(!allowNewOrders || fonepay && (!target || target.paused || target.buyerId !== customerId || ncmCheckout?.kind === 'demo'))throw new CheckoutUnavailableError('This payment method is temporarily unavailable. Your cart has been kept; no new order or payment was created.');
   let priorFonepayOrder = `SELECT o.id FROM fonepay_checkout_intents f JOIN orders o ON o.id=f.order_id
     WHERE o.customer_id=? AND f.terminal_id=?${target?.stagingUntil || target?.deliverySellerId ? '' : " AND o.status<>'cancelled'"}`;
@@ -377,7 +433,11 @@ async function createCodOrderAttempt(
   await processManualPaymentWindows(database,20);
   const cartId = await getCartId(database, tokenHash);
   if (!cartId) throw new CheckoutConflictError('Your cart is empty.');
-  const cart = await getCart(database, tokenHash, customerId);
+  const cart = replacement
+    ? await getCartForReplacement(database, tokenHash, customerId)
+    : await getCheckoutCart(database, tokenHash, customerId, selection);
+  if ('selectionError' in cart && typeof cart.selectionError === 'string' && !selection) throw new CheckoutConflictError(cart.selectionError);
+  if (selection && !cart.items.length) throw new ReviewedCheckoutChangedError();
   if (cart.items.length === 0)
     throw new CheckoutConflictError('Your cart is empty.');
   if (fonepay && !target!.publicCheckout && (cart.items.length !== 1 || cart.items[0].productId !== target!.productId || cart.items[0].quantity !== 1 ||
@@ -385,6 +445,7 @@ async function createCodOrderAttempt(
   const { mode: pricingEnabled, version: priceVersion } = await readPricingPolicy(database);
   const previouslyPriced = input.reviewedQuote?.lines.some(line => line.pricingRuleVersion !== undefined);
   if (cart.hasUnavailableItems) {
+    if (cart.items.some(line => line.productStatus === 'paused')) throw new CheckoutConflictError(holidayMessage);
     if ((pricingEnabled || previouslyPriced) && cart.items.some(line =>
       line.currentChoice && line.currentChoice.pricePaisa !== line.pricePaisa)) {
       throw new ReviewedCheckoutChangedError();
@@ -427,7 +488,11 @@ async function createCodOrderAttempt(
     )
     .bind(cartId)
     .all<CheckoutCartItem>();
-  const items = itemResult.results;
+  const items = selection ? itemResult.results.filter(row => selectedIds.includes(row.id)) : itemResult.results;
+  if (selection && cartSelection(items) !== selection) throw new ReviewedCheckoutChangedError();
+  const limits = replacement ? null : await readCartLimits(database);
+  const limitIssue = limits && cartLimitIssue(items, limits.limits);
+  if (limitIssue) throw new CheckoutConflictError(limitIssue);
   const testScope = deliveryTestCart(items,customerId,target);
   if (testScope === 'reserved' || (target?.deliverySellerId && testScope !== 'eligible') ||
       (testScope === 'eligible' && (!fonepay || ncmCheckout?.kind !== 'ncm')))
@@ -454,6 +519,8 @@ async function createCodOrderAttempt(
 
   if (items.length === 0)
     throw new CheckoutConflictError('Your cart is empty.');
+  const holidays = replacement ? null : await readShopHolidays(database, items.map(item => item.sellerId));
+  if (holidays?.paused) throw new CheckoutConflictError(holidayMessage);
   const pricedCheckout = items.some(item => item.variantPricing !== undefined);
   const reviewedLines = items.map(item => ({
     id: item.id, sellerId: item.sellerId, pricePaisa: item.pricePaisa, quantity: item.quantity,
@@ -473,6 +540,11 @@ async function createCodOrderAttempt(
   if ((input.selectedAddressId || input.saveAddressForFuture) && !customerId)
     throw new CheckoutConflictError('Sign in to use or save a delivery address.');
   const ownedAddresses = customerId ? await listCustomerAddresses(database, customerId) : [];
+  const splitAddress = split && selection && customerId
+    ? await resolveSplitAddress(customerId, ownedAddresses, selection, split) : undefined;
+  if (split && (!splitAddress || splitAddress.id !== input.selectedAddressId ||
+      !matchesSavedDeliveryAddress(input.address, splitAddress)))
+    throw new CheckoutConflictError('The saved address or recipient changed. Check your orders and choose the addresses again.');
   if (input.selectedAddressId) {
     if (!ownedAddresses.some(address => address.id === input.selectedAddressId))
       throw new CheckoutConflictError(
@@ -494,8 +566,9 @@ async function createCodOrderAttempt(
   // Derive the new saving policy after successful historical request replay.
   // The original input and its digest must retain their recorded semantics.
   const reusableAddress = !input.saveAddressForFuture
-    ? ownedAddresses.find(address => matchesSavedDeliveryAddress(input.address, address))
+    ? splitAddress ?? ownedAddresses.find(address => matchesSavedDeliveryAddress(input.address, address))
     : undefined;
+  if(adjustment&&!reusableAddress)throw new CheckoutConflictError('This address changed. Review it at checkout first.');
   const shouldInsertAddress = !reusableAddress;
   const effectiveAddressLabel = input.saveAddressForFuture ? input.saveAddressLabel! : 'Delivery address';
   const recipientEmail =
@@ -594,7 +667,7 @@ async function createCodOrderAttempt(
   const sellerIds = [...new Set(items.map((item) => item.sellerId))].sort();
   const estimate = getDeliveryEstimate(
     input.address.district,
-    itemResult.results.map((item) => item.preparationDays),
+    items.map((item) => item.preparationDays),
     rates,
     sellerIds.length,
   );
@@ -607,12 +680,17 @@ async function createCodOrderAttempt(
     throw new CheckoutUnavailableError('Check the delivery address and get a fresh delivery price before paying.');
   const demo = ncmCheckout?.kind === 'demo' ? await ncmCheckout.quote(database, sellerIds, input.address.district) : undefined;
   const ncmDelivery = courier ?? demo;
-  const delivery = ncmDelivery ? { ...estimate, chargePaisa: ncmDelivery.deliveryPaisa } : estimate;
+  const grossPaisa = ncmDelivery?.deliveryPaisa ?? estimate.chargePaisa;
   const itemSubtotalPaisa = items.reduce(
     (total, item) => total + item.pricePaisa * item.quantity,
     0,
   );
   if(!Number.isSafeInteger(itemSubtotalPaisa))throw new CheckoutConflictError('Review your cart total.');
+  const funding = replacement || adjustment || demo || companySale || testScope !== 'ordinary' || (fonepay && !target?.publicCheckout)
+    ? undefined : await deliveryFundingPlan(database, sellerIds, itemSubtotalPaisa);
+  const discount = priceDeliveryOffer(funding?.offer, { ...estimate, chargePaisa: grossPaisa }, sellerIds, courier?.quotes);
+  if (discount && !input.reviewedQuote) throw new ReviewedCheckoutChangedError();
+  const delivery = { ...estimate, chargePaisa: discount?.chargePaisa ?? grossPaisa };
   const sellerUnitPrice = (item: CheckoutCartItem) => item.variantPricing?.sellerBasePaisa ?? item.pricePaisa;
   // Existing promo guards limit a line's discount to seller merchandise. The
   // campaign receipt continues to identify the full reviewed customer subtotal.
@@ -645,12 +723,15 @@ async function createCodOrderAttempt(
   const referralCampaign = input.referralCode ? credit.campaignSnapshot : null;
   if (input.reviewedQuote) assertReviewedCheckoutQuote(input.reviewedQuote, {
     lines: reviewedLines,
+    ...(discount ? { deliverySaving: discount.saving } : {}),
     deliveryPaisa: delivery.chargePaisa, walletPaisa: credit.walletPaisa, referralPaisa: credit.discountPaisa,
     ...(courier ? { ncmQuotes: courier.quotes } : demo ? { ncmDemoQuotes: demo.quotes } : {}),
     promoPaisa: promoDiscountPaisa, payablePaisa: grandTotalPaisa,
     policyContext: await getCheckoutPolicyContext(), referralCampaign, serviceFee,
   });
-  const deliveryAttribution = ncmDelivery
+  const deliveryAttribution = discount
+    ? { source: subsidySource, sellerCharges: discount.charges }
+    : ncmDelivery
     ? { source: courier ? 'ncm-door-to-door' : 'ncm-demo', sellerCharges: ncmDelivery.quotes }
     : getSellerShipmentDeliveryAttribution(database, {
       totalPaisa: delivery.chargePaisa, sellerIds, rateVersionId: rates.version,
@@ -663,9 +744,11 @@ async function createCodOrderAttempt(
     zone: delivery.zone,
     ...(courier ? { ncm: courier.snapshot } : ncmShipments
       ? { ncmDemo: { service: NCM_DEMO_SERVICE, shipments: ncmShipments } }
+      : discount ? { originalDistrictRate: { pricingPolicy: delivery.pricingPolicy, baseChargePaisa: delivery.baseChargePaisa } }
       : { pricingPolicy: delivery.pricingPolicy, baseChargePaisa: delivery.baseChargePaisa }),
     storeCount: delivery.storeCount,
     chargePaisa: delivery.chargePaisa,
+    ...(discount ? { subsidy: { ...discount.saving, charges: discount.charges } } : {}),
     ...(deliveryAttribution ? { unitAllocationPolicy: SELLER_SHIPMENT_DELIVERY_POLICY } : {}),
   };
   const id = crypto.randomUUID();
@@ -678,10 +761,10 @@ async function createCodOrderAttempt(
   const replacementStatements = replacement ? await replacement.prepare({
     id, number, totalPaisa: grandTotalPaisa, accountVersionId: bankInstructions!.snapshot.accountVersionId,
   }) : [];
-  const termsSnapshot = { ...(replacement ? {replacesOrderId: replacement.originalOrderId} : {}), ...checkoutTermsSnapshot(companySale ? 0 : sellerCommissionBps, Boolean(ncmDelivery)),
+  const termsSnapshot = { ...(replacement || adjustment ? {replacesOrderId: replacement?.originalOrderId ?? adjustment?.originalOrderId} : {}), ...checkoutTermsSnapshot(companySale ? 0 : sellerCommissionBps, Boolean(ncmDelivery || discount)),
     ...(companySale ? {companySale:{source:COMPANY_OWNED_RULE,permitId:companySale.id,issuer:companySale.entityReference,
       ...(originalCompanyOrder ? {originalOrderId:originalCompanyOrder} : {})}} : {}),
-     ...(bank?{payment:'Manual bank transfer to the original verified company account; fulfillment waits for actual verified allocation.'}:{}), ...(fonepay?{payment:target!.autoRelease ? 'Fonepay checkout. Packing can start after we verify payment and clear all holds.' : 'Fonepay order awaiting dispatch review.'}:{}), serviceFee, sellerCommissionTerms, deliveryRate: ncmDelivery ? deliverySnapshot : delivery, reviewedQuote: input.reviewedQuote ?? null,
+     ...(bank?{payment:'Manual bank transfer to the original verified company account; fulfillment waits for actual verified allocation.'}:{}), ...(fonepay?{payment:target!.autoRelease ? 'Fonepay checkout. Packing can start after we verify payment and clear all holds.' : 'Fonepay order awaiting dispatch review.'}:{}), serviceFee, sellerCommissionTerms, deliveryRate: ncmDelivery || discount ? deliverySnapshot : delivery, reviewedQuote: input.reviewedQuote ?? null,
     sellerCommissionConsent: Object.fromEntries(Object.entries(sellerCommissionAcceptances).map(([sellerId,proof])=>[sellerId,{kind:proof.kind,id:proof.id}])),
     marketplaceFees: [] as (FeeBreakdown & { orderItemId: string })[],
     customerFeeWaiver: customerFeeQuote,
@@ -867,12 +950,16 @@ async function createCodOrderAttempt(
       "EXISTS(SELECT 1 FROM referral_campaign WHERE id='default' AND enabled=? AND friend_discount_paisa=? AND reward_paisa=? AND minimum_subtotal_paisa=? AND return_window_days=?)",
       [referralCampaign.enabled,referralCampaign.friendDiscountPaisa,referralCampaign.rewardPaisa,referralCampaign.minimumSubtotalPaisa,referralCampaign.returnWindowDays]) : []),
     database.prepare('UPDATE carts SET updated_at=updated_at WHERE id=?').bind(cartId),
-    ...checkedCheckoutGuard(database,'EXISTS(SELECT 1 FROM carts WHERE id=? AND anonymous_token_hash=?) AND ((SELECT COUNT(*) FROM cart_items WHERE cart_id=?)+(SELECT COUNT(*) FROM cart_offer_lines WHERE cart_id=?))=?',[cartId,tokenHash,cartId,cartId,items.length]),
+    ...checkedCheckoutGuard(database,`EXISTS(SELECT 1 FROM carts WHERE id=? AND anonymous_token_hash=?)
+      AND ((SELECT COUNT(*) FROM cart_items WHERE cart_id=?${selectedRows})+
+           (SELECT COUNT(*) FROM cart_offer_lines WHERE cart_id=?${selectedRows}))=?`,
+      [cartId, tokenHash, cartId, ...selectedIds, cartId, ...selectedIds, items.length]),
   ];
   for(const sellerId of [...new Set(items.map(item=>item.sellerId))].sort((a,b)=>a.localeCompare(b))) snapshotGuards.push(
     database.prepare('UPDATE seller_profiles SET updated_at=updated_at WHERE id=?').bind(sellerId),
     database.prepare('UPDATE seller_participation_profiles SET updated_at=updated_at WHERE seller_id=?').bind(sellerId),
   );
+  if (holidays) snapshotGuards.push(...holidays.guards());
   for(const sellerId of new Set(items.map(item=>item.sellerId))) {
     if (companySale) {
       snapshotGuards.push(...companySale.guards);
@@ -1312,8 +1399,8 @@ async function createCodOrderAttempt(
          VALUES (?, ?, NULL, '${orderStatus}', '${fonepay?'Fonepay order awaiting payment':bank?'Manual-bank order awaiting payment':'Cash-on-delivery order placed'}', NULL, ?)`,
       )
       .bind(crypto.randomUUID(), id, now),
-    database.prepare(`DELETE FROM cart_items WHERE cart_id = ?`).bind(cartId),
-    database.prepare(`DELETE FROM cart_offer_lines WHERE cart_id = ?`).bind(cartId),
+    database.prepare(`DELETE FROM cart_items WHERE cart_id = ?${selectedRows}`).bind(cartId, ...selectedIds),
+    database.prepare(`DELETE FROM cart_offer_lines WHERE cart_id = ?${selectedRows}`).bind(cartId, ...selectedIds),
     database
       .prepare(
         `INSERT INTO audit_logs (
@@ -1363,12 +1450,22 @@ async function createCodOrderAttempt(
     ...(registeredSettlementTerms ? [['seller_delivery_hold_days',registeredSettlementTerms.holdSettingVersionId] as const,['new_seller_reserve_bps',registeredSettlementTerms.reserveSettingVersionId] as const] : []),
     ...[managedProgram,managedModel,managedRetention,managedHold].filter(setting=>setting!==null).map(setting=>[setting.key,setting.versionId] as const),
   ],{settingVersionId:commissionSetting.versionId,effectiveFrom:commissionSetting.effectiveFrom,versions:Object.values(sellerCommissionTerms).map(term=>term.version)}));
+  if(adjustment){
+    statements.unshift(...adjustment.before);
+    statements.push(...adjustment.after({id,number,totalPaisa:grandTotalPaisa,accountVersionId:bankInstructions?.snapshot.accountVersionId??null}));
+  }
+  // Recheck the effective sales window after the last stock, payment and
+  // adjustment write. A pause during this batch must roll everything back.
+  if (selectionControl) statements.push(...selectionControl.guards());
+  if (orderControl) statements.push(...orderControl.guards());
+  if (limits) statements.push(...limits.guards());
+  if (funding) statements.push(...funding.guards(id, discount?.saving, placedAt));
   try {
     await database.batch(statements);
   } catch (error) {
     // A competing identical commit may have won after the initial replay read.
-    if(!replacement && await database.prepare('SELECT 1 FROM payments WHERE idempotency_key=? AND provider_reference=?').bind(input.idempotencyKey,cartReference).first())
-      return createCodOrderAttempt(database,tokenHash,receiptTokenHash,input,now,customerId,form,contactPolicy,method,allowNewOrders,ncmCheckout,target);
+    if(!replacement && !adjustment && await database.prepare('SELECT 1 FROM payments WHERE idempotency_key=? AND provider_reference=?').bind(input.idempotencyKey,cartReference).first())
+      return createCodOrderAttempt(database,tokenHash,receiptTokenHash,input,now,customerId,form,contactPolicy,method,allowNewOrders,ncmCheckout,target,undefined,selection,split);
     const message = error instanceof Error ? error.message : '';
     if (pickupBindings.length && (message.includes('operation_transaction_guards') || message.includes('valid'))) {
       const checks = await Promise.all(pickupBindings.map(bindings =>
@@ -1448,6 +1545,7 @@ export interface OrderReceipt {
   documents: readonly OrderDocumentRow[];
   items: readonly OrderReceiptItem[];
   shopDeliveryFees?: ShopDeliveryFee[];
+  deliverySavingPaisa?: number;
   deliveryPricing:
     | (Pick<DeliveryPricingSnapshot, 'pricingPolicy' | 'baseChargePaisa'> & {
         originalStoreCount: number;
@@ -1607,6 +1705,7 @@ export async function getOrderReceipt(
         return left.documentNumber.localeCompare(right.documentNumber, 'en', { numeric: true });
       return Number(left.kind === 'commercial_invoice') - Number(right.kind === 'commercial_invoice');
     }),
+    deliverySavingPaisa: originalStoreCount === currentStoreCount ? savedDeliverySaving(order.deliveryRateSnapshotJson, order.deliveryChargePaisa) : undefined,
     shopDeliveryFees: savedShopFees(order.deliveryRateSnapshotJson, itemResult.results, order.deliveryChargePaisa),
     deliveryPricing:
       pricing.kind === 'current' &&

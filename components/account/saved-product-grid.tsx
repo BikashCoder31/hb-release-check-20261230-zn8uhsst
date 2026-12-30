@@ -1,13 +1,17 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { Package } from 'lucide-react';
+import { CollectionPicker } from './collection-picker';
 import { WishlistButton } from '@/components/account/wishlist-button';
 import { AddSavedToBag } from '@/components/account/add-saved-to-bag';
 import type { WishlistProductRow } from '@/lib/db/repositories/customers';
-import { formatPaisaExact } from '@/lib/marketplace/money-display';
+import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { mediaFrameClass, mediaObjectClass, mediaSizes } from '@/lib/media/responsive-media';
 
-export function SavedProductGrid({ items }: { items: readonly WishlistProductRow[] }) {
+export function SavedProductGrid({ items, collection }: {
+  items: readonly WishlistProductRow[];
+  collection?: {actor:string;enabled:boolean;label:string;labels:string[];revisions:Map<string,string|null>};
+}) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
       {items.map(item => {
@@ -37,11 +41,19 @@ export function SavedProductGrid({ items }: { items: readonly WishlistProductRow
             <div className="min-w-0 flex-1">
               <Link href={href} className="block min-h-11 rounded-md text-sm leading-snug focus-visible:outline-2 focus-visible:outline-[#a8232e]">
                 <span className="block break-words font-semibold">{item.nameEn}</span>
-                <span className="mt-0.5 block text-[#465573]">{item.pricePaisa === null ? 'Price unavailable' : (item.priceFrom ? 'From ' : '') + formatPaisaExact(item.pricePaisa)}</span>
+                <span className="mt-0.5 block text-[#465573]">
+                  {item.pricePaisa === null ? 'Price unavailable' : (
+                    <StorefrontPrice pricePaisa={item.pricePaisa} from={item.priceFrom}
+                      originalPaisa={item.offerSet?.display.pricePaisa === item.pricePaisa ? item.offerSet.display.compareAtPricePaisa : null} />
+                  )}
+                </span>
               </Link>
-              {!enabled ? <p className="mt-1 text-xs text-muted-foreground">Currently unavailable</p> : null}
+              {!enabled ? <p className="mt-1 text-xs text-muted-foreground">{item.shopPaused ? 'Shop on a break' : 'Currently unavailable'}</p> : null}
             </div>
             <AddSavedToBag productId={item.id} href={href} enabled={enabled} offer={offer} choose={Boolean(item.offerSet && !offer)} />
+            {collection && <CollectionPicker key={collection.revisions.get(item.id) ?? item.savedAt}
+              actor={collection.actor} enabled={collection.enabled} label={collection.label} labels={collection.labels}
+              productId={item.id} savedAt={item.savedAt} revision={collection.revisions.get(item.id) ?? null} />}
           </article>
         );
       })}

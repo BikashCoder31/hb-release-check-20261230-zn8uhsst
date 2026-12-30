@@ -1,4 +1,5 @@
 import { catalogueClock } from './catalogue-clock';
+import { holidaySellersSql } from '../sellers/holiday-mode';
 import { packedWeightSchemaAvailable } from '../shipping/packed-weight-storage';
 import { colourSelectionSql } from '../catalog/product-search';
 import {getCommissionSetting} from '../db/repositories/marketplace-settings';
@@ -30,18 +31,19 @@ function bindSource(db: D1Database, source: { sql: string; values: unknown[] }, 
   if (index !== source.values.length) throw new Error('Public source binding mismatch.');
   return sql;
 }
+type SizeScope = 'chosen' | 'facet' | undefined;
 /** Current offer stock rules without loading marketplace-wide seller readiness. */
 export function publicCatalogueInventory(db:D1Database){
  const maria=(db as D1Database&{dialect?:string}).dialect==='mariadb';
  const value=(key:string)=>maria?`JSON_UNQUOTE(JSON_EXTRACT(display_offer.offer_json,'$.${key}'))`:`json_extract(display_offer.offer_json,'$.${key}')`;
  const offerPrice=`CAST(ROUND(CAST(${value('price')} AS DECIMAL(20,2))*100,0) AS ${maria?'SIGNED':'INTEGER'})`;
- const source=(p:string,colour=false)=>`FROM product_offer_current display_offer JOIN product_offer_heads display_head ON display_head.product_id=display_offer.product_id AND display_head.current_version_id=display_offer.version_id LEFT JOIN offer_stock display_stock ON display_stock.offer_id=display_offer.offer_id WHERE display_offer.product_id=${alias(p)}.id${colour ? ` AND (colour.valueId IS NULL OR ${maria ? 'BINARY ' : ''}${colourSelectionSql(db,'display_offer','colour.axisId')}=colour.valueId)` : ''}`;
+ const source=(p:string,colour=false,size?:SizeScope)=>`FROM product_offer_current display_offer JOIN product_offer_heads display_head ON display_head.product_id=display_offer.product_id AND display_head.current_version_id=display_offer.version_id LEFT JOIN offer_stock display_stock ON display_stock.offer_id=display_offer.offer_id WHERE display_offer.product_id=${alias(p)}.id${colour ? ` AND (colour.valueId IS NULL OR ${maria ? 'BINARY ' : ''}${colourSelectionSql(db,'display_offer','colour.axisId')}=colour.valueId)` : ''}${size?` AND EXISTS(SELECT 1 FROM size_options so WHERE so.product_id=display_offer.product_id AND so.offer_id=display_offer.offer_id${size==='facet'?' AND so.size_label=size_facet.size_label':''})`:''}`;
  const sellableOption=`${value('browseOnly')}=${maria?"'false'":'0'}`;
  const pendingCounts=(p='products')=>`(SELECT COUNT(*) ${source(p)} AND ${sellableOption}
    AND (display_stock.confirmed_at IS NULL OR display_stock.needs_reconfirmation=1))`;
  const stockCondition=`display_stock.available>0 AND display_stock.paused=0 AND display_stock.needs_reconfirmation=0 AND display_stock.confirmed_at IS NOT NULL AND ${sellableOption}`;
  const mapped=(p='products')=>`EXISTS(SELECT 1 FROM product_offer_heads mapped WHERE mapped.product_id=${alias(p)}.id AND mapped.inventory_mapped=1)`;
- const stock=(p='products',colour=false)=>`CASE WHEN ${mapped(p)} THEN COALESCE((SELECT SUM(display_stock.available) ${source(p,colour)} AND ${stockCondition}),0) ELSE ${p}.inventory_quantity END`;
+ const stock=(p='products',colour=false,size?:SizeScope)=>`CASE WHEN ${mapped(p)} THEN COALESCE((SELECT SUM(display_stock.available) ${source(p,colour,size)} AND ${stockCondition}),0) ELSE ${p}.inventory_quantity END`;
  return {offerPrice,source,stockCondition,mapped,stock,pendingCounts};
 }
 
@@ -85,19 +87,22 @@ export async function publicCatalogueQuery(db:D1Database,now=Date.now()){
  const dialect=(db as D1Database&{dialect?:string}).dialect==='mariadb'?'mariadb':'sqlite';
  const exactOfferPrice=pricingEnabled?exactOfferSellingPaisaSql('display_offer.offer_json',dialect):null;
  const orderable=(p:string)=>`(${publicProductEligibility(alias(p),now)}) AND EXISTS(SELECT 1 FROM public_ready_sellers WHERE id=${p}.seller_id)`;
- const available=(p:string,colour:boolean)=>`(${orderable(p)} AND EXISTS(SELECT 1 ${source(p,colour)} AND ${stockCondition}))`;
+ const available=(p:string,colour:boolean,size?:SizeScope)=>`(${orderable(p)} AND EXISTS(SELECT 1 ${source(p,colour,size)} AND ${stockCondition}))`;
  // Ordering eligibility depends on the product, so evaluate it outside the
  // offer subquery to stay within D1's expression depth limit.
- const price=(p='products',colour=false)=>{
+ const price=(p='products',colour=false,size?:SizeScope)=>{
   const product=alias(p);
   const displayedOfferPrice=exactOfferPrice===null?offerPrice:`CASE WHEN ${variantPricingPublishedOfferSql(`${product}.id`,'display_offer.version_id')}
    THEN ${variantCustomerUnitPriceSql(exactOfferPrice,`${product}.return_eligible`,dialect,pricingEnabled)} ELSE ${offerPrice} END`;
   return `CASE WHEN ${mapped(product)} THEN COALESCE(
- CASE WHEN ${orderable(product)} THEN (SELECT MIN(${displayedOfferPrice}) ${source(product,colour)} AND ${stockCondition}) END,
- (SELECT MIN(${displayedOfferPrice}) ${source(product,colour)})) ELSE ${product}.price_paisa END`;
+ CASE WHEN ${orderable(product)} THEN (SELECT MIN(${displayedOfferPrice}) ${source(product,colour,size)} AND ${stockCondition}) END,
+ (SELECT MIN(${displayedOfferPrice}) ${source(product,colour,size)})) ELSE ${product}.price_paisa END`;
  };
- const purchasable=(p='products',colour=false)=>`CASE WHEN ${mapped(p)} THEN ${available(p,colour)} ELSE ${orderable(p)} END`;
- return {now,withClause,price,stock,purchasable,mapped,orderingAllowed:orderable,pricingMode:pricingEnabled,packedWeightAvailable};
+ // Keep actual stock and price selection intact while a shop is on a break.
+ // Filter new-order availability before counting, sorting or limiting results.
+ const onHoliday=(p='products')=>`${alias(p)}.seller_id IN (SELECT id FROM public_shop_breaks)`;
+ const purchasable=(p='products',colour=false,size?:SizeScope)=>`CASE WHEN ${onHoliday(p)} THEN 0 WHEN ${mapped(p)} THEN ${available(p,colour,size)} ELSE ${orderable(p)} END`;
+ return {now,withClause:withClause+', public_shop_breaks AS ('+holidaySellersSql(db)+')',price,stock,purchasable,onHoliday,mapped,source,orderingAllowed:orderable,pricingMode:pricingEnabled,packedWeightAvailable};
 }
 
 /** One storefront render only. Share the in-flight policy and seller checks,

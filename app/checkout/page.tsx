@@ -1,7 +1,8 @@
+import { showControl } from '@/lib/control-centre/access';
 import {getDeliveryRates} from '@/lib/db/repositories/delivery-rates';
 import {readCheckoutPaymentCapabilities} from '@/lib/checkout/payment-capabilities';
 import {CART_COOKIE,hashOpaqueToken} from '@/lib/cart/session';
-import { buyNowCartHash, isBuyNowReference } from '@/lib/cart/checkout-scope';
+import { buyNowCartHash, isBuyNowReference, parseCartSelection, parseSplit } from '@/lib/cart/checkout-scope';
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
@@ -13,6 +14,7 @@ import { SiteFooter } from '@/components/layout/site-footer';
 import { getCustomerUser } from '@/lib/auth/customer';
 import { env } from 'cloudflare:workers';
 import { requireDatabase } from '@/lib/db/d1';
+import { resolveSplitAddress } from '@/lib/cart/split-checkout';
 import { listCustomerAddresses } from '@/lib/db/repositories/customers';
 import {getContactVerificationStatus, resolveCheckoutContactPolicy} from '@/lib/auth/contact-verification';
 import { getCheckoutPolicyContext } from '@/lib/checkout/policy-context';
@@ -27,11 +29,20 @@ export const metadata: Metadata = { title: 'Secure checkout' };
 export const dynamic = 'force-dynamic';
 
 export default async function CheckoutPage({ searchParams }: {
-  searchParams?: Promise<{ buyNow?: string | string[] }>;
+  searchParams?: Promise<{ buyNow?: string | string[]; items?: string | string[]; split?: string | string[] }>;
 } = {}) {
-  const buyNow = (await searchParams)?.buyNow;
+  const { buyNow, items, split: destination } = (await searchParams) ?? {};
+  const selection = parseCartSelection(items, buyNow);
+  const split = parseSplit(destination, selection);
   const cookieStore = await cookies();
   const cartToken = cookieStore.get(CART_COOKIE)?.value;
+  if (split === null || selection === null || (selection && !cartToken)) {
+    return <><CheckoutHeader /><main id="main-content" className="mx-auto max-w-xl p-6">
+      <h1 className="text-2xl font-semibold">Choose your items again</h1>
+      <p className="mt-2">We couldn’t match this choice to your cart. No order was placed.</p>
+      <Link href="/cart" className="inline-flex min-h-11 items-center underline">Back to cart</Link>
+    </main></>;
+  }
   if (buyNow !== undefined && (!isBuyNowReference(buyNow) || !cartToken)) {
     return <><CheckoutHeader /><main id="main-content" className="mx-auto max-w-xl p-6">
       <h1 className="text-2xl font-semibold">We can’t find this choice</h1>
@@ -45,7 +56,7 @@ export default async function CheckoutPage({ searchParams }: {
   const [deliveryRates, customer] = await Promise.all([getDeliveryRates(database), getCustomerUser()]);
   const ncm = ncmRateCheckout(env);
   const paymentCapabilities=await readCheckoutPaymentCapabilities(database,{
-    cartHash,customerId:customer?.userId,fonepay:checkoutFonepay(database,customer?.userId),ncm,
+    cartHash,selection,split,customerId:customer?.userId,fonepay:checkoutFonepay(database,customer?.userId),ncm,
     bankMedia:env as unknown as {APP_ORIGIN?:string;MEDIA?:R2Bucket},
   });
   const contactStatus=customer?await getContactVerificationStatus(database,customer):null;
@@ -58,6 +69,14 @@ export default async function CheckoutPage({ searchParams }: {
   const addresses = customer
     ? await listCustomerAddresses(database, customer.userId)
     : [];
+  const address = split && selection && customer
+    ? await resolveSplitAddress(customer.userId, addresses, selection, split) : undefined;
+  if (split && !address) return <><CheckoutHeader /><main id="main-content" className="mx-auto max-w-xl p-6">
+    <h1 className="text-2xl font-semibold">Check the delivery address</h1>
+    <p className="mt-2">We couldn’t match this saved address to your account. Check your orders before you choose again.</p>
+    <Link href="/account/orders" className="mr-5 inline-flex min-h-11 items-center underline">My orders</Link>
+    <Link href="/cart" className="inline-flex min-h-11 items-center underline">Back to cart</Link>
+  </main></>;
   return (
     <div className="min-h-dvh bg-[#f5efe3] text-[#14213d]">
       <CheckoutHeader />
@@ -65,8 +84,10 @@ export default async function CheckoutPage({ searchParams }: {
         <h1 className="font-heading text-4xl leading-none tracking-tight sm:text-5xl">Checkout</h1>
         <div className="mt-6">
           <CheckoutForm
+            ordersOpen={await showControl(database,'orders')}
             cartScope={cartHash??'no-cart'}
             buyNow={buyNow}
+            selection={selection} split={split}
             paymentCapabilities={paymentCapabilities}
             pricingRuleVersion={await variantPricingMode(database) ? VARIANT_PRICING_RULE_VERSION : undefined}
             serviceFee={await getPlatformServiceFee(database)}
@@ -84,7 +105,7 @@ export default async function CheckoutPage({ searchParams }: {
             customerId={customer?.userId}
             customerDisplayName={customer?.displayName}
             codConfirmationRequired={customer ? await customerMustConfirmCod(database, customer.userId) : false}
-            savedAddresses={addresses}
+            savedAddresses={address ? [address] : addresses}
           />
         </div>
       </main>
