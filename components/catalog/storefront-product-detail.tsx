@@ -1,0 +1,217 @@
+import type { ReactNode } from 'react';
+import Link from 'next/link';
+import { Banknote, Check, MessageCircle, RotateCcw, Star, Store, Truck } from 'lucide-react';
+import { PhoneProductSummary, ProductOfferPrice, ProductOfferPromises, ProductOfferProvider } from '@/components/catalog/product-offer-selection';
+import { ProductSizeGuide } from './product-size-guide';
+import { ProductGallery } from '@/components/catalog/product-gallery';
+import { ProductDelivery } from '@/components/commerce/product-delivery';
+import type { DeliveryRates } from '@/lib/checkout/delivery-rates';
+import { formatNepalDateOnly } from '@/lib/dates/nepal-calendar';
+import type { PublicProductRow } from '@/lib/db/repositories/products';
+import { phaseOneMarketplacePolicy } from '@/lib/marketplace/policy';
+import type { RequestedChoice } from '@/lib/products/buyer-offer-selection';
+import { buyerPreparationLabel, colourWithoutHandmadeNote, handmadeColourNote, readSizeMeasurements } from '@/lib/products/guided-product-details';
+import { productReturnDisclosure } from '@/lib/returns/presentation';
+
+interface StorefrontProductDetailProps {
+  product: PublicProductRow & { media: readonly { id: string; altEn: string; mimeType?: string; src?: string }[] };
+  deliveryRates: DeliveryRates | null;
+  courierRates?: boolean;
+  zoom?: boolean;
+  initialChoice?: RequestedChoice;
+  purchaseActions?: ReactNode;
+  newOrdersPaused?: boolean;
+  hasReviews?: boolean;
+  rating?: { value: number; count: number } | null;
+  preview?: { offerId?: string; preparationRecorded: boolean; seller?: { phone: boolean; occasionNames: readonly string[]; returnKnown: boolean } };
+}
+
+const marketplace = phaseOneMarketplacePolicy.value;
+const detailLink = 'inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+const box = 'rounded-2xl border border-[#e2d6c2] bg-[#fffdf9]';
+
+function preparationLabel({ madeToOrder, preparationDays }: PublicProductRow) {
+  if (madeToOrder) return buyerPreparationLabel(true, preparationDays);
+  const time = preparationDays === 0 ? 'Ready to dispatch' : `${preparationDays} ${preparationDays === 1 ? 'day' : 'days'} before dispatch`;
+  return time;
+}
+
+export function StorefrontProductDetail({ product, zoom, deliveryRates, courierRates, purchaseActions, newOrdersPaused, hasReviews, rating, preview, initialChoice }: StorefrontProductDetailProps) {
+  const sellerName = product.makerName ?? product.tradingName;
+  const sellerLabel = !product.companyOwned && product.participationRoute === 'managed_maker' ? 'Supplied by' : 'Sold by';
+  const sellerHref = `/makers/${encodeURIComponent(product.sellerId)}`;
+  const showsDelivery = preview ? preview.preparationRecorded : product.purchasable && product.inventoryQuantity > 0 && !newOrdersPaused;
+  const draftPreview = Boolean(preview?.seller);
+  const phonePreview = preview?.seller?.phone;
+  const ProductTitle = draftPreview ? 'h3' : 'h1';
+  const colour = colourWithoutHandmadeNote(product.colour ?? '');
+  const handmadeVariation = colour !== (product.colour ?? '');
+  const sizeGuide = product.offerSet?.details?.sizeGuide;
+  const dimensions = readSizeMeasurements(product.dimensions??'');
+  const hasSizeGuide = Boolean(sizeGuide || product.sizeChartSrc || dimensions.height || dimensions.width || dimensions.depth);
+  return (
+    <ProductOfferProvider productId={product.id} offerSet={product.offerSet} preview={Boolean(preview)}
+      initialOfferId={preview ? preview.offerId : initialChoice?.offer} initialColourId={preview ? undefined : initialChoice?.colour} phonePreview={phonePreview}>
+      <div className="min-w-0">
+        {!preview && <PhoneProductSummary name={product.nameEn} pricePaisa={product.pricePaisa} from={product.priceFrom} compareAtPricePaisa={product.compareAtPricePaisa}
+          shopPaused={product.shopPaused} newOrdersPaused={newOrdersPaused} purchasable={Boolean(product.purchasable && product.inventoryQuantity > 0)} />}
+        <ProductGallery zoom={zoom && !preview} key={product.id} media={product.media} productName={product.nameEn} phonePreview={phonePreview} />
+      </div>
+      <div className="min-w-0">
+        {preview ? (
+          <p className="flex items-center gap-2 text-sm font-semibold text-[#46536f]"><Store className="size-4 shrink-0" aria-hidden="true" />{sellerLabel} {sellerName}</p>
+        ) : (
+          <Link href={sellerHref} className={`${detailLink} text-[#46536f] hover:underline max-lg:mr-3`}><Store className="size-4 shrink-0 text-[#95692b]" aria-hidden="true" />{sellerName || 'Seller shop'}</Link>
+        )}
+        <ProductTitle className={(preview ? '' : 'hidden lg:block ') + "mt-1 wrap-break-word font-heading text-[clamp(1.875rem,3.7vw,2.875rem)] leading-tight font-semibold tracking-tight text-[#14213d]"}>{product.nameEn}</ProductTitle>
+        {!preview ? (
+          <Link href="#reviews" className={`${detailLink} wrap-break-word text-[#46536f] hover:underline`}>
+            {rating ? <><Star className="size-4 shrink-0 fill-[#a47325] text-[#a47325]" aria-hidden="true" />{rating.value} out of 5 · {rating.count} {rating.count === 1 ? 'review' : 'reviews'}</>
+              : hasReviews ? 'Read reviews' : 'No published reviews yet'}
+          </Link>
+        ) : draftPreview ? <p className="mt-2 text-sm text-[#46536f]">No published reviews yet</p> : null}
+        <ProductOfferPrice pricePaisa={product.pricePaisa} compareAtPricePaisa={product.compareAtPricePaisa} priceFrom={product.priceFrom}
+          shopPaused={product.shopPaused} newOrdersPaused={newOrdersPaused} purchasable={product.purchasable} inventoryQuantity={product.inventoryQuantity} preview={Boolean(preview)} draftPreview={draftPreview} />
+        {product.size && !sizeGuide && <p className="mt-2 whitespace-pre-line wrap-break-word text-sm text-[#46536f]"><strong>Size</strong> · {product.size}</p>}
+        {hasSizeGuide && !preview && <a href="#product-size-guide" className={`${detailLink} underline underline-offset-4`}>See size guide</a>}
+        {handmadeVariation && <p className="mt-2 text-sm text-[#46536f]">{handmadeColourNote}</p>}
+        {showsDelivery ? <p className="mt-4 flex items-start gap-2 text-sm text-[#1f664b]"><Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{preparationLabel(product)}</p> : null}
+        <ProductOfferPromises terms={product.offerSet?.details} legacyWarranty={product.warranty}
+          returnable={preview?.seller?.returnKnown === false ? undefined : Boolean(product.returnEligible)}
+          days={marketplace.returns.generalRequestWindowDays} enabled={marketplace.returns.changeOfMindEnabled}/>
+        {(!preview || draftPreview) ? purchaseActions : null}
+        <section className="mt-4" aria-label="Product description">
+          {!preview && product.originDisclosure && (
+            <p className="mb-2 wrap-break-word text-sm leading-6 text-[#46536f]">
+              <strong className="text-[#14213d]">Country of origin</strong> · {product.originDisclosure}
+            </p>
+          )}
+          <p className="whitespace-pre-line wrap-break-word text-base leading-7 text-[#46536f]">{product.descriptionEn}</p>
+        </section>
+      </div>
+      <section className={'mt-4 min-w-0 border-t border-[#d9c8ae] pt-7 '+(phonePreview?'':'md:col-span-2 md:mt-10 md:pt-10')}>
+        <div className={'grid min-w-0 items-start gap-6 '+(phonePreview?'':'lg:grid-cols-2 lg:gap-12')}>
+          <ProductDetails product={product} showsDelivery={showsDelivery} preview={Boolean(preview)} occasionNames={preview?.seller?.occasionNames} />
+          <ProductPurchaseFacts product={product} courierRates={courierRates} deliveryRates={showsDelivery ? deliveryRates : null} showsDelivery={showsDelivery} preview={Boolean(preview)}
+            draftPreview={draftPreview} returnKnown={preview?.seller?.returnKnown??true} />
+        </div>
+        <div className={'mt-7 grid min-w-0 items-start gap-6 '+(phonePreview || !product.originStory ? '' : 'lg:grid-cols-2 lg:gap-12')}>
+          <section className={`${box} min-w-0 p-5 sm:p-6`} aria-label="Seller">
+            <p className="text-sm text-[#675b4e]">{sellerLabel}</p>
+            <h2 className="mt-1 wrap-break-word font-heading text-2xl font-semibold">{sellerName || 'Seller information'}</h2>
+            {product.producer && product.producer !== sellerName ? <p className="mt-2 wrap-break-word text-sm text-[#46536f]">Maker or brand: {product.producer}</p> : null}
+            <p className="mt-3 wrap-break-word text-sm leading-6 text-[#46536f]">
+              {product.participationRoute === 'managed_maker'
+                ? product.legalSellerName ? `Sold and invoiced by ${product.legalSellerName}` : 'Seller and invoice identity require review'
+                : 'Through Hastabazaar'}
+            </p>
+            {!preview ? (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Link href={sellerHref} className={`${detailLink} border border-[#d9c8ae] px-3`}>Visit shop</Link>
+                <Link href="/help" className={`${detailLink} px-2`}>
+                  <MessageCircle className="size-4 shrink-0" aria-hidden="true" /> Ask Hastabazaar about this item
+                </Link>
+              </div>
+            ) : draftPreview ? <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className={`${detailLink} border border-[#d9c8ae] px-3`}>Visit shop</span>
+              <span className={`${detailLink} px-2`}><MessageCircle className="size-4 shrink-0" aria-hidden="true" />Ask Hastabazaar about this item</span>
+            </div> : null}
+            {(!preview || draftPreview) && <p className="mt-2 text-sm text-[#46536f]">Questions go to Hastabazaar support.</p>}
+          </section>
+          {product.originStory ? <section className={`${box} min-w-0 p-5 sm:p-6`}>
+            <h2 className="font-heading text-2xl">The story behind this product</h2>
+            <p className="mt-3 whitespace-pre-line wrap-break-word leading-7 text-[#46536f]">{product.originStory}</p>
+          </section> : null}
+        </div>
+      </section>
+    </ProductOfferProvider>
+  );
+}
+
+function ProductPurchaseFacts({ product, deliveryRates, courierRates, showsDelivery, preview, draftPreview, returnKnown }: {
+  product: PublicProductRow;
+  deliveryRates: DeliveryRates | null;
+  courierRates?: boolean;
+  showsDelivery: boolean;
+  preview: boolean;
+  draftPreview: boolean;
+  returnKnown: boolean;
+}) {
+  const returns = productReturnDisclosure(Boolean(product.returnEligible), product.returnConditions, marketplace.returns);
+  const eligible = Boolean(product.returnEligible) && marketplace.returns.changeOfMindEnabled;
+  return (
+      <section aria-label="Delivery and returns" className={`${box} min-w-0 divide-y divide-[#e2d6c2] text-sm`}>
+        {product.companyOwned && showsDelivery ? <div className="flex gap-3 p-4">
+          <Truck className="mt-0.5 size-4 shrink-0 text-[#a8232e]" aria-hidden="true" />
+          <div><h2 className="font-semibold">One order for Birgunj</h2>
+            <p className="mt-0.5 text-[#46536f]">Keep only this item in your cart. Check the delivery fee at checkout and pay with Fonepay.</p>
+          </div>
+        </div> : (!preview||draftPreview) && showsDelivery && marketplace.shipping.codEnabled ? <div className="flex gap-3 p-4">
+          <Banknote className="mt-0.5 size-4 shrink-0 text-[#a8232e]" aria-hidden="true" />
+          <div><h2 className="font-semibold">Cash on delivery</h2><p className="mt-0.5 text-[#46536f]">Pay the courier when your parcel arrives. Your receipt is in My orders.</p></div>
+        </div> : null}
+        {deliveryRates && !product.companyOwned ? <div>
+          <h2 className="flex items-center gap-3 px-4 pt-4 font-semibold">
+            <Truck className="size-4 shrink-0 text-[#a8232e]" aria-hidden="true" />
+            Delivery to your area
+          </h2>
+          <div className="p-4"><ProductDelivery courierRates={courierRates} rates={deliveryRates} preparationDays={product.preparationDays} madeToOrder={Boolean(product.madeToOrder)} /></div>
+        </div> : (draftPreview || showsDelivery && !product.companyOwned) ? <div className="flex gap-3 p-4">
+          <Truck className="size-4 shrink-0 text-[#a8232e]" aria-hidden="true" />
+          <div><h2 className="font-semibold">Delivery to your area</h2><p className="mt-0.5 text-[#46536f]">Rates and dates are confirmed at checkout.</p></div>
+        </div> : null}
+        <div>
+          <h2 className="flex items-center gap-3 px-4 py-3 font-semibold">
+            <RotateCcw className="size-4 shrink-0 text-[#a8232e]" aria-hidden="true" />
+            {!returnKnown?'Return eligibility still to add':eligible ? `${marketplace.returns.generalRequestWindowDays} days to ask for a return` : 'Not eligible for change-of-mind returns'}
+          </h2>
+          <div className="space-y-2 px-4 pb-3 leading-6 text-[#46536f]">
+            {returnKnown&&<p className="font-medium">{returns.eligibility}</p>}
+            {returnKnown&&<p className="whitespace-pre-line wrap-break-word">{returns.conditions}</p>}
+            <p>{returns.protection}</p>
+            <p>After delivery, request a return from your secure receipt or My orders. We use the policy saved with your order.</p>
+            <Link href="/returns" className={`${detailLink} text-[#a8232e] underline`}>Return policy & help</Link>
+          </div>
+        </div>
+      </section>
+  );
+}
+
+function ProductDetails({ product, showsDelivery, preview, occasionNames }: { product: PublicProductRow; showsDelivery: boolean; preview: boolean; occasionNames?: readonly string[] }) {
+  const measurements = readSizeMeasurements(product.dimensions ?? '');
+  const dimensionsInGuide = measurements.height || measurements.width || measurements.depth;
+  const guide = product.offerSet?.details?.sizeGuide;
+  const rows: Array<[string, ReactNode]> = [
+    ['Materials', product.materials], ['Dimensions', dimensionsInGuide ? null : product.dimensions], ['Size', product.size], ['Colour', colourWithoutHandmadeNote(product.colour ?? '')],
+    ['Variations', product.variations], ['Specifications', product.specifications], ['Country of origin', preview && product.originDisclosure],
+    ['Care', product.careInstructions], ['Safe use', product.safetyInformation],
+    ['Manufactured', product.manufacturedAt == null ? null : formatNepalDateOnly(product.manufacturedAt)],
+    ['Expiry', product.expiresAt == null ? null : formatNepalDateOnly(product.expiresAt)],
+    ['Preparation', showsDelivery ? preparationLabel(product) : preview ? 'Preparation time not provided.' : 'Ordering is not available yet.'],
+    ['Gift occasions',occasionNames?.join(', ')],
+  ];
+  for (const [key, label] of [
+    ['brand', 'Brand'], ['model', 'Model'], ['unitContents', 'In the box'], ['packQuantity', 'Pieces in one sales unit'],
+    ['compatibility','Compatibility'], ['power','Power, plug or battery'],
+  ] as const) {
+    if (key === 'packQuantity' && product.offerSet?.offers.length) continue;
+    const value = product.offerSet?.details?.[key];
+    if (value) rows.push([label, Array.isArray(value) ? value.join(', ') : value]);
+  }
+  return (
+    <div>
+      <h2 className="font-heading text-3xl font-semibold">The details</h2>
+      {rows.some(([, value]) => Boolean(value)) ? (
+        <dl className="mt-5 divide-y divide-[#e2d6c2] border-y border-[#e2d6c2] text-sm">
+          {rows.map(([label, value]) => value ? <div key={label}
+            className="grid scroll-mt-44 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-3 py-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+            <dt className="wrap-break-word text-[#675b4e]">{label}</dt>
+            <dd className="whitespace-pre-line wrap-break-word text-[#14213d]">{value}</dd>
+          </div> : null)}
+        </dl>
+      ) : null}
+      <ProductSizeGuide chartSrc={product.sizeChartSrc} guide={typeof guide === 'string' ? guide : guide?.join('\n') ?? ''}
+        name={product.nameEn} dimensions={product.dimensions} preview={preview}/>
+    </div>
+  );
+}
