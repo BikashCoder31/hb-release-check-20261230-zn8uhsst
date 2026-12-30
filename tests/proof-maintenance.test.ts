@@ -215,6 +215,163 @@ void test('only checked local Super Admins can practice. No configured keys, fil
   }
 });
 
+void test('one active Super Admin can protect nine separate older files across the normal password rate limit', async (t) => {
+  const f = await proofFixture();
+  try {
+    const { db, sqlite, files, source, calls } = f;
+    sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='owner'");
+    await f.control('on');
+    const ids = [f.documentId];
+    const insert = sqlite.prepare(
+      "INSERT INTO seller_documents VALUES (?,'shop',?,'sample.pdf','application/pdf',?,'pan_certificate',?)",
+    );
+    for (let index = 1; index < 9; index++) {
+      const id = crypto.randomUUID();
+      const original = 'private/seller-documents/shop/' + id;
+      insert.run(id, original, source.length, Date.now());
+      files.set(original, { bytes: Buffer.from(source), customMetadata: {} });
+      ids.push(id);
+    }
+    const rows = () =>
+      sqlite.prepare('SELECT * FROM seller_documents ORDER BY id').all();
+    const before = rows();
+    // Advance both clocks together. Keep the route's real per-account limit.
+    const now = Date.now;
+    let elapsed = 0;
+    t.mock.method(Date, 'now', () => now() + elapsed);
+    sqlite.function('strftime', { varargs: true }, (...args) =>
+      String(args[0]) === '%s'
+        ? String(Math.floor(Date.now() / 1000))
+        : new Date(Date.now()).toISOString().slice(17, 23),
+    );
+    await f.run('person', 'check');
+    for (const [index, id] of ids.entries()) {
+      const request = await f.command('protect', id);
+      assert.equal((await f.submit('person', request)).status, 200);
+      assert.equal(await activeProof(db, id), null);
+      const approval = await f.command('approve', id);
+      assert.notEqual(approval.requestId, request.requestId);
+      if (index === 4) {
+        assert.equal((await f.submit('person', approval)).status, 429);
+        assert.equal(await activeProof(db, id), null);
+        elapsed = 10 * 60 * 1000 + 1;
+      }
+      assert.equal((await f.submit('person', approval)).status, 200);
+      const active = await activeProof(db, id);
+      assert.equal(active?.proposal, approval.proposal);
+      const original = 'private/seller-documents/shop/' + id;
+      const copy = copyKey(original, active!.copy);
+      assert.deepEqual(files.get(original)!.bytes, source);
+      assert.equal(files.get(copy)!.bytes.includes(source), false);
+      assert.deepEqual(
+        Buffer.from(await (await f.open('seller', id)).arrayBuffer()),
+        source,
+      );
+      assert.equal(calls.gets.at(-1), copy);
+    }
+    assert.deepEqual(rows(), before);
+    assert.equal(files.size, 18);
+    assert.deepEqual(await proofRecordSummary(db), {
+      total: 9,
+      older: 0,
+      protected: 9,
+      review: 0,
+      retainedPlain: 9,
+      pending: 0,
+    });
+    const events = sqlite
+      .prepare(`SELECT actor_id,request_id,action FROM audit_logs
+      WHERE action IN ('proof.prepared.saved','proof.activated.saved')`)
+      .all();
+    assert.equal(events.length, 18);
+    assert.equal(new Set(events.map((row) => row.request_id)).size, 18);
+    assert.ok(events.every((row) => row.actor_id === 'person'));
+  } finally {
+    f.dispose();
+  }
+});
+
+void test('the same Super Admin can rotate keys and recover a previous or original file through separate approvals', async () => {
+  const f = await proofFixture();
+  try {
+    const { db, sqlite, documentId, original, files } = f;
+    sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='owner'");
+    await f.control('on');
+    const copy = async (action: string) => {
+      const before = await activeProof(db, documentId);
+      await f.run('person', action);
+      assert.deepEqual(await activeProof(db, documentId), before);
+      const pending = (await f.info()).rows[0].pending;
+      assert.equal(pending?.mode, action);
+      assert.equal(pending?.own, true);
+      assert.equal(pending?.stale, false);
+      await f.run('person', 'approve');
+      const active = await activeProof(db, documentId);
+      assert.equal(active?.previous, before?.copy ?? null);
+      return copyKey(original, active!.copy);
+    };
+    const first = await copy('protect');
+    const retained = Buffer.from(files.get(first)!.bytes);
+    f.setKeys(makeKey('new'), f.first);
+    const second = await copy('protect');
+    assert.equal(files.get(second)!.customMetadata.hbproofkey, 'new');
+    files.get(second)!.bytes[14] ^= 1;
+    assert.equal((await f.open('seller')).status, 503);
+    await copy('recoverPrevious');
+    assert.equal((await f.open('seller')).status, 200);
+    await copy('recoverOriginal');
+    assert.deepEqual(files.get(first)!.bytes, retained);
+    assert.deepEqual(files.get(original)!.bytes, f.source);
+    assert.equal(files.size, 5);
+    await f.control('off');
+    assert.deepEqual(
+      Buffer.from(await (await f.open('seller')).arrayBuffer()),
+      f.source,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+void test('even with another Super Admin available, self-approval requires a fresh password, explicit consent and a separate, retry-safe request', async () => {
+  const f = await proofFixture();
+  try {
+    await f.control('on');
+    await f.run('person', 'approve', 409);
+    const request = await f.run('person', 'protect');
+    const approval = await f.command('approve');
+    const reads = f.calls.gets.length;
+    for (const [changes, status] of [
+      [{ password: 'incorrect' }, 422],
+      [{ confirmed: false }, 409],
+      [{ requestId: request.requestId }, 409],
+      [{ proposal: crypto.randomUUID() }, 409],
+      [{ actor: 'owner' }, 409],
+    ] as const)
+      assert.equal(
+        (await f.submit('person', { ...approval, ...changes })).status,
+        status,
+      );
+    assert.equal(f.calls.gets.length, reads);
+    assert.equal(f.files.size, 1);
+    assert.equal((await f.submit('person', approval)).status, 200);
+    assert.equal((await f.submit('person', approval)).status, 200);
+    assert.equal(
+      (
+        await f.submit('person', {
+          ...approval,
+          requestId: crypto.randomUUID(),
+        })
+      ).status,
+      409,
+    );
+    assert.equal(f.files.size, 2);
+    assert.equal((await f.info()).rows[0].pending, null);
+  } finally {
+    f.dispose();
+  }
+});
+
 void test('recovery drill, two-person protection, rotation and explicit recovery retain every original and use the selected copy on both authorized routes', async () => {
   const f = await proofFixture();
   try {
@@ -247,7 +404,6 @@ void test('recovery drill, two-person protection, rotation and explicit recovery
     const request = await run('person', 'protect');
     assert.equal((await f.submit('person', request)).status, 200);
     assert.equal(files.size, 1);
-    await run('person', 'approve', 409);
     const approval = await run('owner', 'approve');
     assert.equal((await f.submit('owner', approval)).status, 200);
     assert.equal(files.size, 2);
@@ -321,7 +477,7 @@ void test('recovery drill, two-person protection, rotation and explicit recovery
   }
 });
 
-void test('no direct, cross-site, stale or one-person changes. Wrong passwords and mismatched restored keys never touch the bucket', async () => {
+void test('no direct, cross-site, stale or unconfirmed changes. Wrong passwords and mismatched restored keys never touch the bucket', async () => {
   const f = await proofFixture();
   try {
     await f.control('on');
@@ -371,7 +527,11 @@ void test('no direct, cross-site, stale or one-person changes. Wrong passwords a
     assert.equal(f.calls.gets.length, 0);
     f.setKeys(f.first);
     await f.run('owner', 'protect');
-    await f.run('owner', 'approve', 409);
+    const approval = await f.command('approve');
+    assert.equal(
+      (await f.submit('owner', { ...approval, confirmed: false })).status,
+      409,
+    );
     f.setKeys(makeKey('old'));
     await f.run('person', 'approve', 409);
     assert.equal(f.files.size, 1);
@@ -395,8 +555,10 @@ void test('changed original, expired approval, damaged candidate and a scheduled
     await run('owner', 'approve', 409);
     files.get(original)!.bytes = Buffer.from(source);
     f.sqlite.exec(
-      "UPDATE audit_logs SET created_at=1 WHERE action='proof.prepared.saved'",
+      "UPDATE audit_logs SET created_at=1 WHERE action IN ('proof.prepared.saved','proof.prepared')",
     );
+    assert.equal((await f.info()).rows[0].pending?.stale, true);
+    await run('person', 'approve', 409);
     await run('owner', 'approve', 409);
     await run('person', 'cancel');
     await run('person', 'protect');
@@ -470,6 +632,71 @@ void test('concurrent cancellation, authorization loss and source replacement ca
       Buffer.from(await (await f.open('seller')).arrayBuffer()),
       f.source,
     );
+  } finally {
+    f.dispose();
+  }
+});
+
+void test('a changed request, damaged active receipt or mid-copy loss of the requester’s role blocks a self-approved rotation', async () => {
+  const f = await proofFixture();
+  try {
+    const { db, sqlite, run, calls, documentId } = f;
+    await f.control('on');
+    await run('person', 'protect');
+    await run('owner', 'approve');
+    const active = await activeProof(db, documentId);
+    assert.ok(active);
+    await run('person', 'protect');
+    const approval = await f.command('approve');
+    const changeSource = sqlite.prepare(
+      "UPDATE audit_logs SET next_json=json_set(next_json,'$.mode',?) WHERE id=?",
+    );
+    const reads = calls.gets.length;
+    changeSource.run('recoverOriginal', approval.proposal);
+    assert.equal((await f.info()).rows[0].pending?.stale, true);
+    assert.equal((await f.submit('person', approval)).status, 409);
+    assert.equal(calls.gets.length, reads);
+    changeSource.run('protect', approval.proposal);
+    calls.afterPut = async () => {
+      sqlite.exec(
+        "UPDATE audit_logs SET action='simulation.missing' WHERE action='proof.activated'",
+      );
+    };
+    assert.equal((await f.submit('person', approval)).status, 409);
+    assert.equal((await f.open('seller')).status, 503);
+    sqlite.exec(
+      "UPDATE audit_logs SET action='proof.activated' WHERE action='simulation.missing'",
+    );
+    assert.deepEqual(await activeProof(db, documentId), active);
+    calls.afterPut = async () => {
+      sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='person'");
+    };
+    assert.equal((await f.submit('person', approval)).status, 409);
+    assert.equal((await f.submit('person', approval)).status, 403);
+    assert.equal((await f.submit('owner', approval)).status, 409);
+    assert.equal((await f.info('owner')).rows[0].pending?.stale, true);
+    assert.deepEqual(await activeProof(db, documentId), active);
+    assert.equal((await f.open('seller')).status, 200);
+  } finally {
+    f.dispose();
+  }
+});
+
+void test('the selected copy must still match its activation when an authorized read completes', async () => {
+  const f = await proofFixture();
+  try {
+    await f.control('on');
+    await f.run('person', 'protect');
+    await f.run('person', 'approve');
+    f.calls.afterGet = async () => {
+      f.sqlite
+        .prepare(
+          "UPDATE audit_logs SET next_json=json_set(next_json,'$.copy',?) WHERE action='proof.activated.saved'",
+        )
+        .run(crypto.randomUUID());
+    };
+    assert.equal((await f.open('seller')).status, 503);
+    assert.equal(f.calls.gets.at(-1)?.includes('copy-'), true);
   } finally {
     f.dispose();
   }
@@ -659,17 +886,10 @@ void test('setup checks storage, all restored entries and the last paired drill 
   }
 });
 
-void test('missing independent reviewer, incomplete request receipts and changed older keys prevent approval before any copy is made', async () => {
+void test('incomplete request receipts and changed older keys prevent both the requester and another Super Admin from approving', async () => {
   const f = await proofFixture();
   try {
     await f.control('on');
-    f.sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='owner'");
-    assert.equal((await f.info()).reviewer, false);
-    await f.run('person', 'protect', 409);
-    assert.deepEqual(f.calls.gets, []);
-    f.sqlite.exec(
-      "UPDATE user_roles SET role='super_admin' WHERE user_id='owner'",
-    );
     const previous = makeKey('previous');
     f.setKeys(f.first, previous);
     const body = await f.run('person', 'protect');
@@ -687,12 +907,14 @@ void test('missing independent reviewer, incomplete request receipts and changed
     f.setKeys(f.first, makeKey('previous'));
     assert.equal((await f.info('owner')).rows[0].pending?.stale, true);
     await f.run('owner', 'approve', 409);
+    await f.run('person', 'approve', 409);
     f.setKeys(f.first, previous);
     f.sqlite.exec(
       "UPDATE audit_logs SET action='simulation.missing' WHERE action='proof.prepared'",
     );
     assert.equal((await f.info('owner')).rows[0].pending?.stale, true);
     await f.run('owner', 'approve', 409);
+    await f.run('person', 'approve', 409);
     await f.run('owner', 'cancel');
     assert.equal(f.files.size, 1);
   } finally {

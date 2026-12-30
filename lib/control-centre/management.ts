@@ -381,7 +381,7 @@ export async function saveControl(
     );
     if (expectsReview !== undefined && expectsReview !== review.hold)
       throw new ControlConflict(
-        'The review team changed. Refresh and check who will confirm this choice.',
+        'The review steps changed. Refresh and check your choice again.',
       );
     extra.push(...review.statements);
     if (review.hold) {

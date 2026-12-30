@@ -152,7 +152,9 @@ void test('an unfinished product keeps one case and supports a seller declining 
     assert.equal(review.state, 'details_needed');
     const input = { caseId: sent.caseId, versionId: sent.versionId, sellerRequested: true as const, sourceNote,
       patch: { answers: { descriptionEn: 'One new cup made from red clay.' } } };
-    const ctx = command('request-incomplete-cup', review.revision);
+    sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('registered-owner','super_admin',1)");
+    const ctx = command('request-incomplete-cup', review.revision, owner);
+    assert.equal((await getProductIntakeReview(db, owner, sent.caseId)).canCorrectForSeller, true);
     await assert.rejects(proposeProductIntakeChanges(db, { ...ctx, actorId: 'delegate' }, input), { status: 403 });
     for (const patch of [
       { inventoryQuantity: '400' }, { nameEn: '   ' }, { exchangeEligible: 'yes', exchangeSizes: 'all' },
@@ -165,6 +167,7 @@ void test('an unfinished product keeps one case and supports a seller declining 
     assert.equal(proposed.caseId, sent.caseId);
     assert.equal(proposed.correctionCaseId ?? proposed.caseId, sent.caseId);
     assert.deepEqual(await proposeProductIntakeChanges(db, ctx, input), proposed);
+    assert.equal((await getProductWorkspace(db, owner, f.attached.id)).versionId, f.attached.versionId);
     const declined = await confirmProductIntakeProposal(db, command('seller-declines-cup', proposed.revision, owner), {
       caseId: sent.caseId, proposalId: proposed.proposalId, decision: 'decline', expectedDraftRevision: String(f.attached.revision),
     });

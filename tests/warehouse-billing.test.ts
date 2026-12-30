@@ -58,28 +58,35 @@ void test('Warehouse bills freeze each accepted fee, protect owner consent and k
       starts,
       rule,
     });
-    const pending = (await controlPanel(db)).requests.find(
-      (r) => r.change.key === key,
-    );
+    const panel = await controlPanel(db);
+    const pending = panel.requests.find((r) => r.change.key === key);
     if (pending) {
+      assert.equal(
+        (await readControl(db, key)).setting.revision,
+        setting.revision,
+      );
       const approval = {
         decision: 'approve',
         key,
         id: pending.id,
         reason: 'Reviewed the fee against the test lot.',
       };
-      await assert.rejects(
-        saveControl(db, 'reviewer', approval),
-        /Another Super Admin/,
+      await saveControl(
+        db,
+        panel.secondReviewer ? 'second' : 'reviewer',
+        approval,
       );
-      await saveControl(db, 'second', approval);
     }
   };
   await assert.rejects(change(2500), /bin|courier/);
   await f.station();
   await f.setup('warehouseCustody');
   await f.setup('warehouseInventory');
-  await assert.rejects(change(2500), /second Super Admin/);
+  await change(2500);
+  assert.equal(
+    (await readControl(db, 'warehouseBilling', 'registered')).enabled,
+    true,
+  );
   sqlite.exec(`INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at) VALUES ('second','second','second@local.hastabazaar.test','Second staff member','active',1,1);
   INSERT INTO user_roles(user_id,role,assigned_at) VALUES ('second','super_admin',1)`);
   await change(2500, ['maker']);

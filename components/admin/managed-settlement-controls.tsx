@@ -1,4 +1,5 @@
 'use client';
+import { missingPreparerMessage } from '@/lib/admin/pending-decision';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import {LiveManagedFinanceControls} from './live-managed-finance-controls';
 
@@ -136,7 +137,7 @@ function MakerPayments({ ownerId, maker, asOf, simulationAllowed, busy, setBusy 
       <div className="flex flex-wrap justify-between gap-2"><p className="break-all font-semibold">{payment.number} · {money(payment.amountPaisa)}</p><p>{payment.status}</p></div>
       <p className="break-all text-sm">Processing: {date(payment.scheduledFor)} Nepal time · {payment.destination}{payment.providerReference ? ` · ${payment.providerReference}` : ''}</p>
       <div className="grid gap-3 lg:grid-cols-2">
-        {payment.status === 'prepared' && payment.preparedBy===ownerId ? <p>You prepared this payment. Ask another Super Admin to check it.</p> : payment.status === 'prepared' ? <FinanceForm action="approve_sale_linked_payout" maker={maker} payment={payment} asOf={asOf} disabled={blocked} onAttempt={start}/> : null}
+        {payment.status === 'prepared' && !payment.preparedBy?.trim() ? <p>{missingPreparerMessage}</p> : payment.status === 'prepared' ? <FinanceForm action="approve_sale_linked_payout" maker={maker} payment={payment} asOf={asOf} disabled={blocked} onAttempt={start}/> : null}
         {payment.status === 'approved' ? <p className="text-sm">This retained simulation cannot be completed here. Review its original history; an eligible unpaid reservation can be cancelled below.</p> : null}
         {['prepared','approved','processing','failed'].includes(payment.status) ? <FinanceForm action="cancel_sale_linked_payout" maker={maker} payment={payment} asOf={asOf} disabled={blocked} onAttempt={start}/> : null}
       </div>

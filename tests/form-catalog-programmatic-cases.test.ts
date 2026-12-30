@@ -233,7 +233,7 @@ void test('conditional return operations bind protected reference and roll back 
   assert.equal(count(sqlite,'refunds','1=1'),0);
 });
 
-void test('high-value decisions block the only Super Admin preparer but keep independent decisions and exact replay', async () => {
+void test('high-value decisions allow the only Super Admin to review their own or delegated preparation with exact replay', async () => {
   for (const maker of ['admin','super']) {
   const { sqlite, database } = fixture();
   sqlite.prepare("UPDATE return_requests SET status='pending_high_value_approval' WHERE id='return-one'").run();
@@ -245,13 +245,6 @@ void test('high-value decisions block the only Super Admin preparer but keep ind
     form: form('staff.return-case-action') };
   await assert.rejects(decideHighValueRefund(database, { ...input, actorId: 'admin', requestId: 'ordinary-admin' }));
   assert.equal(count(sqlite, 'form_answer_sets', "request_id='ordinary-admin'"), 0);
-  if (maker==='super') {
-    await assert.rejects(decideHighValueRefund(database,input), /another Super Admin/);
-    assert.equal(count(sqlite,'form_answer_sets',"request_id='return-high-value-one'"),0);
-    assert.equal(sqlite.prepare('SELECT status FROM refunds').get()!.status,'pending_high_value_approval');
-    sqlite.close();
-    continue;
-  }
   await decideHighValueRefund(database, input);
   assert.equal(sqlite.prepare("SELECT high_value_approved_by FROM refunds WHERE id='refund-one'").get()!.high_value_approved_by,'super');
   assert.equal(count(sqlite, 'form_answer_sets', "request_id='return-high-value-one' AND subject_id='return-one'"), 1);
@@ -262,7 +255,7 @@ void test('high-value decisions block the only Super Admin preparer but keep ind
   }
 });
 
-void test('a pending high-value refund needs a different reviewer when a second Super Admin is active', async () => {
+void test('a Super Admin can reject their own prepared high-value refund with another Super Admin active', async () => {
   const { sqlite, wrapper, database } = fixture();
   try {
     sqlite.exec(`UPDATE return_requests SET status='pending_high_value_approval' WHERE id='return-one';
@@ -272,18 +265,15 @@ void test('a pending high-value refund needs a different reviewer when a second 
       note: 'Check the amount against the fictional order', publicMessageEn: 'Refund is approved.',
       publicMessageNe: 'Refund is approved.', requestId: 'high-value-second-check', now: 3,
       form: form('staff.return-case-action') };
-    await assert.rejects(decideHighValueRefund(database, input),/another Super Admin/);
+    sqlite.exec("UPDATE refunds SET approved_by=NULL WHERE id='refund-one'");
+    await assert.rejects(decideHighValueRefund(database,input), /who prepared/);
     assert.equal(wrapper.injectedBatches, 0);
-    sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='other'");
-    for (const approve of [true, false]) {
-      await assert.rejects(decideHighValueRefund(database, { ...input, approve }), /another Super Admin/);
-    }
-    assert.equal(sqlite.prepare('SELECT status FROM refunds').get()!.status, 'pending_high_value_approval');
-    assert.equal(count(sqlite, 'form_answer_sets', "request_id='high-value-second-check'"), 0);
-    const independent = { ...input, actorId: 'other' };
-    await decideHighValueRefund(database, independent);
-    await decideHighValueRefund(database, independent);
-    assert.equal(sqlite.prepare('SELECT high_value_approved_by FROM refunds').get()!.high_value_approved_by, 'other');
+    sqlite.exec("UPDATE refunds SET approved_by='super'; UPDATE user_roles SET role='super_admin' WHERE user_id='other'");
+    const ownDecision = { ...input, approve: false, publicMessageEn: 'Refund declined.', publicMessageNe: 'Refund declined.' };
+    await decideHighValueRefund(database, ownDecision);
+    await decideHighValueRefund(database, ownDecision);
+    assert.equal(sqlite.prepare('SELECT status FROM refunds').get()!.status, 'rejected');
+    assert.equal(sqlite.prepare('SELECT high_value_approved_by FROM refunds').get()!.high_value_approved_by, 'super');
     assert.equal(count(sqlite, 'form_answer_sets', "request_id='high-value-second-check'"), 1);
   } finally { sqlite.close(); }
 });

@@ -86,7 +86,7 @@ export function RegisteredTransitionForm({sellerId,ownerId}:{sellerId:string;own
       const result=await response.json() as {ok?:boolean;id?:string;requestId?:string;sellerId?:string;simulation?:boolean;error?:string};
       if(!response.ok)throw new Error(result.error??'The transition could not be submitted.');
       if(result.ok!==true||typeof result.id!=='string'||result.requestId!==requestId||result.sellerId!==sellerId||result.simulation!==true)throw new Error('The response could not be verified. Retry the same original request.');
-      sessionStorage.removeItem(storageKey);setPending(null);setMessage('Transition saved for independent review. Your company-store route stays active until the reviewed transition takes effect.');setReload(value=>value+1);router.refresh();
+      sessionStorage.removeItem(storageKey);setPending(null);setMessage('Request sent to Super Admin. Your shop stays in the company store until the change takes effect.');setReload(value=>value+1);router.refresh();
     }catch(cause){setMessage(cause instanceof Error?cause.message:'The result is uncertain. Retry the original request.');}
     finally{setBusy(false);}
   }

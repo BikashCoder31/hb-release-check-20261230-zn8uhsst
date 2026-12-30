@@ -4,7 +4,7 @@ import { getEffectiveBusinessSetting } from '@/lib/db/repositories/business-sett
 import { PayoutConflictError, preparePayoutOperationStatements, standardLedgerEligibility } from '@/lib/db/repositories/payouts';
 import { FormRuntimeError } from '@/lib/forms/runtime';
 import { digestFormRequest, isValidatedFormVersionStale, validateSellerFormSubmission } from '@/lib/forms/submission';
-import { payoutSellerActorSql } from '@/lib/payments/payout-actor-scope';
+import { canReviewOwnPayout, payoutSellerActorSql } from '@/lib/payments/payout-actor-scope';
 import { payoutRunRequestGroupLength as groupLength, payoutRunRequestLength as requestLength, payoutRunRequestPrefix as requestPrefix } from '@/lib/payments/payout-bank-file-scope';
 import { payoutRequestGuards, sellerPayoutRequestReadiness } from '@/lib/payments/payout-request-readiness';
 import { payoutRunCalendar } from '@/lib/payments/payout-run-calendar';
@@ -100,7 +100,7 @@ function sourceBlocker(source: RunSource, now: number): string | null {
 }
 
 function reviewProof(source: RunSource, beneficiaryVersionId: string) {
-  return digestFormRequest([source.id, source.status, source.updatedAt, source.amountPaisa,
+  return digestFormRequest([source.id, source.preparedBy, source.status, source.updatedAt, source.amountPaisa,
     source.orderCount, source.availableAt, source.identityRevision, source.bankRevision, beneficiaryVersionId]);
 }
 
@@ -108,8 +108,7 @@ export async function readPayoutRunRows(db: D1Database, actorId: string, now: nu
   const sources = (await db.prepare(runSourceSql(exactPayoutId !== undefined) + ' ORDER BY p.created_at, p.id')
     .bind(actorId, actorId, ...(exactPayoutId !== undefined ? [exactPayoutId] : [])).all<RunSource>()).results;
   const bankBySeller = new Map<string, ReturnType<typeof sellerPayoutRequestReadiness>>();
-  const ownDecisionBlock = sources.some(source => source.preparedBy === actorId)
-    ? pendingDecisionBlock(db, actorId, actorId) : null;
+  const canReviewOwn = sources.some(source => source.preparedBy === actorId) && await canReviewOwnPayout(db, actorId);
   async function readBank(sellerId: string) {
     let bank = bankBySeller.get(sellerId);
     if (!bank) {
@@ -119,7 +118,7 @@ export async function readPayoutRunRows(db: D1Database, actorId: string, now: nu
     return bank;
   }
   return Promise.all(sources.map(async (source): Promise<PayoutRunRow> => {
-    const blocker = (source.preparedBy === actorId ? ownDecisionBlock : null) ?? sourceBlocker(source, now);
+    const blocker = pendingDecisionBlock(canReviewOwn ? 'super_admin' : 'admin', actorId, source.preparedBy) ?? sourceBlocker(source, now);
     const common = {
       id: source.id, reference: source.reference, seller: source.seller,
       amountPaisa: source.amountPaisa, orderCount: source.orderCount,
@@ -199,12 +198,12 @@ export async function approveRunPayout(db: D1Database, staff: Pick<StaffUser, 'i
   try {
     await db.batch([
       ...protectedGuard(db, `EXISTS(SELECT 1 FROM (${runSourceSql(true)}) checked
-        WHERE checked.sellerId=? AND checked.status=? AND checked.updatedAt=? AND checked.amountPaisa=?
+        WHERE checked.sellerId=? AND checked.preparedBy=? AND checked.status=? AND checked.updatedAt=? AND checked.amountPaisa=?
           AND checked.destinationMatches=1 AND checked.beneficiaryVersionId=? AND checked.identityRevision=? AND checked.bankRevision=?
           AND checked.bankChange=0 AND checked.protectedBlock=0 AND checked.orderCount=?
           AND checked.openReturnCount=0 AND checked.missingDelivery=0 AND checked.availableAt=?
           AND checked.reservedPaisa=checked.amountPaisa AND checked.invalidSources=0)`,
-      [staff.id, staff.id, payoutId, source.sellerId, source.status, source.updatedAt, source.amountPaisa,
+      [staff.id, staff.id, payoutId, source.sellerId, source.preparedBy, source.status, source.updatedAt, source.amountPaisa,
         source.beneficiaryVersionId, source.identityRevision, source.bankRevision, source.orderCount, source.availableAt]),
       ...payoutRequestGuards(db,source.sellerId,now),
       ...statements,

@@ -38,6 +38,7 @@ async function save(
   fields: Partial<Rule>,
   starts: number | null = null,
   author = 'owner',
+  approver = 'staff',
 ) {
   const current = (await readControl(db, key)).setting;
   await saveControl(db, author, {
@@ -56,7 +57,11 @@ async function save(
       .prepare('SELECT value FROM marketplace_settings WHERE `key`=?')
       .bind('control-review:' + key)
       .first<{ value: string }>();
-    await saveControl(db, 'staff', {
+    assert.equal(
+      (await readControl(db, key)).setting.revision,
+      current.revision,
+    );
+    await saveControl(db, approver, {
       key,
       id: JSON.parse(pending!.value).id,
       decision: 'approve',
@@ -308,7 +313,8 @@ void test('shop can revoke permission while paused, another shop cannot grant ac
     );
   };
   assert.equal(await view('user-a'), undefined);
-  await assert.rejects(save(db, 'assistedPacking', {}), /second Super Admin/);
+  await save(db, 'assistedPacking', {}, null, 'owner', 'owner');
+  assert.equal((await view('user-a'))?.action, 'invite');
   f.sqlite.exec(approval);
   await save(db, 'assistedPacking', { mode: 'selected', shops: ['seller-a'] });
   const first = (await view('user-a'))!;

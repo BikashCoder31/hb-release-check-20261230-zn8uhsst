@@ -61,9 +61,8 @@ async function edit(
     reason: 'Check the agreed delivery settings in an isolated shop',
     rule,
   });
-  const proposal = (await controlPanel(f.db)).requests.find(
-    (row) => row.change.key === key,
-  );
+  const panel = await controlPanel(f.db);
+  const proposal = panel.requests.find((row) => row.change.key === key);
   if (proposal) {
     const approval = {
       key,
@@ -71,11 +70,12 @@ async function edit(
       id: proposal.id,
       reason: 'Compare the amount with the agreed funding',
     };
-    await assert.rejects(
-      saveControl(f.db, 'reviewer', approval),
-      /Another Super Admin/,
+    assert.equal(panel.settings[key].revision, setting.revision);
+    await saveControl(
+      f.db,
+      panel.secondReviewer ? 'rates-check' : 'reviewer',
+      approval,
     );
-    await saveControl(f.db, 'rates-check', approval);
   }
   return (await readControl(f.db, key)).setting;
 }
@@ -175,8 +175,8 @@ void test('approved NCM rates use the exact weights, enforce scheduled limits an
     );
   const legacy = await quote();
   assert.equal(legacy.deliveryPaisa, 38000);
-  independentReviewer(f);
   await edit(f, 'ncmWeights', { mode: 'on', ...weights });
+  independentReviewer(f);
   await assert.rejects(f.db.batch(legacy.guards()));
   f.sqlite
     .prepare(
@@ -393,7 +393,6 @@ void test('manual rates can be fully funded, a late pause rolls back the entire 
     authSubject: 'customer',
     email: f.body.customerEmail,
   };
-  independentReviewer(f);
   const checkout = await import('../app/api/checkout/route');
   const rule = await edit(f, 'deliverySubsidy', {
     ...funding,

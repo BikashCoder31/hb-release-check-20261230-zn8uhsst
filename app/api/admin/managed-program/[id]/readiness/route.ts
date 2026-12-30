@@ -19,7 +19,7 @@ export async function POST(
         request.headers.get('x-hastabazaar-shop') !== sellerId
       )
         throw new StaffAuthorizationError(
-          'A different Super Admin must check this request.',
+          'Open this shop with Super Admin access to check the request.',
           403,
         );
       return changeUpgradeReview(

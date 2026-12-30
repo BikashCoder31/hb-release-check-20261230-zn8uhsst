@@ -41,7 +41,7 @@ registerHooks({
         'export function useRouter(){return {refresh(){}}} export function usePathname(){return "/products"} export function useSearchParams(){return new URLSearchParams()} export function notFound(){throw Error("Missing product")}',
       'cloudflare:workers': 'export const env=globalThis.discoveryRuntime',
       '@/lib/auth/staff':
-        'export class StaffAuthorizationError extends Error{};export async function requireStaffApi(){return {id:"reviewer",role:"super_admin"}}',
+        'export class StaffAuthorizationError extends Error{};export async function requireStaffApi(){return {id:"registered-owner",role:"super_admin"}}',
       'next/link':
         'export default function Link({prefetch,...props}){return globalThis.discoveryRuntime.React.createElement("a",props)}',
       'next/image':
@@ -99,8 +99,8 @@ void test(
         if(data.sheet) createRoot(document.getElementById('filters')).render(
           <MobileCatalogFilters {...data.sheet.props}><CatalogueFilters {...data.sheet.filter}/></MobileCatalogFilters>);
       } else createRoot(document.querySelector('main')).render(location.pathname==='/admin/control-centre'
-        ? <ControlCentre actor="reviewer" initial={data.initial} />
-        : <ProductPublicationReview caseId={data.caseId} actorId="reviewer" />);
+        ? <ControlCentre actor="registered-owner" initial={data.initial} />
+        : <ProductPublicationReview caseId={data.caseId} actorId="registered-owner" />);
     `,
       },
       bundle: true,
@@ -145,6 +145,7 @@ void test(
     const origin = 'https://discovery-preview.test';
     for (const width of [360, 1366]) {
       const f = await checkedDiscoveryFixture(t);
+      f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('registered-owner','super_admin',1)");
       runtime.DB = f.db;
       const page = await browser.newPage({
         viewport: { width, height: 840 },
@@ -172,8 +173,8 @@ void test(
             });
           }
           if (url.pathname === '/api/admin/control-centre') {
-            assert.equal(req.headers()['x-hastabazaar-actor'], 'reviewer');
-            await saveControl(f.db, 'reviewer', req.postDataJSON());
+            assert.equal(req.headers()['x-hastabazaar-actor'], 'registered-owner');
+            await saveControl(f.db, 'registered-owner', req.postDataJSON());
             return route.fulfill({ json: await controlPanel(f.db) });
           }
           if (url.pathname === '/api/admin/product-publications') {

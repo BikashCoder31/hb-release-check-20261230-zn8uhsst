@@ -6,7 +6,7 @@ Open **Settings → Control Centre → Search and gifts**. These three changes a
 | --- | --- | --- |
 | Shop filters and counts | Set filter names and group order. Counts cover categories, occasions, checked materials, verified origin and ready stock. Search suggestions use the same filters. | The usual names and order return. The extra counts and checks disappear. Old links ignore origin and material choices. Existing size, brand and price settings keep working. |
 | Gift ideas by recipient | With **Find a gift** on, visitors can pick a person or group. Edit up to eight names and tips in English and Nepali. Move choices up or down. A suggested search is optional. | The question disappears. The other questions still work. Pausing **Find a gift** hides the entire guide. |
-| Check product facts | An independent Super Admin with product review access can check proof when approving a listing. Use **Verify origin and materials** in product review. | Staff cannot add new checks. An exact earlier approval can still be published. Previous checks stay in effect until a new full listing replaces them. |
+| Check product facts | A Super Admin with product review access can check the proof and approve the listing, including for their own shop. Use **Verify origin and materials** in product review. | Staff cannot add new checks. An exact earlier approval can still be published. Previous checks stay in effect until a new full listing replaces them. |
 
 ## Filter names and order
 

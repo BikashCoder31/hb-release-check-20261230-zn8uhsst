@@ -504,7 +504,7 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               await dialog.getByText(/Complete the setup above/).waitFor();
               if (name === 'Protect older documents')
                 await dialog
-                  .getByText(/Each copy needs a second Super Admin/)
+                  .getByText(/You can check and approve each copy yourself/)
                   .waitFor();
               assert.equal(
                 await dialog
@@ -866,8 +866,15 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             await page.getByLabel('Your password').fill('fixture proof');
             await button('Send for approval').click();
             await button('Check pending changes · 1').click();
+            const decision = page.getByRole('combobox', {
+              name: 'Decision',
+              exact: true,
+            });
+            assert.equal(await decision.inputValue(), '');
+            await decision.selectOption('withdraw');
             await button('Withdraw request').waitFor();
-            assert.equal(await button('Approve change').count(), 0);
+            await decision.selectOption('approve');
+            await button('Approve change').waitFor();
             await fit();
             assert.equal(
               (await readControl(f.db, 'upgradeReview', shop.id)).enabled,

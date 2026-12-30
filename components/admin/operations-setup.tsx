@@ -29,7 +29,7 @@ const groups: { title: string; tools: Tool[] }[] = [
       {
         key: 'conversionPayments',
         instructions:
-          'Collect only an approved charge. A separate reviewer checks the exact bank credit. Free applications need no receipt.',
+          'Collect only an approved charge. Check the exact bank credit. Free applications need no receipt.',
         link: ['Fees and waivers', '/admin/upgrade-fees'],
       },
     ],
@@ -40,7 +40,7 @@ const groups: { title: string; tools: Tool[] }[] = [
       {
         key: 'proofMaintenance',
         instructions:
-          'Two Super Admins check a protected copy. Test recovery first. Never paste a key into a form.',
+          'Test recovery first. Check and approve each copy. Never paste a key into a form.',
         link: ['Check documents', '/admin/proof-maintenance'],
       },
     ],
@@ -130,7 +130,7 @@ const groups: { title: string; tools: Tool[] }[] = [
       {
         key: 'deliverySubsidy',
         instructions:
-          'Set the most you can spend and the most one order can save. A second Super Admin must check it.',
+          'Set the most you can spend and the most one order can save. Check the amounts in Approvals before you approve.',
       },
     ],
   },
@@ -260,7 +260,7 @@ export function SetupFacts({
       );
     else
       notes.push(
-        'Run Test recovery before copying a document. A second Super Admin must approve the copy.',
+        'Run Test recovery first. Check and approve each copy before you make it.',
       );
   }
   if (feature === 'reviewRewards' && funding) {

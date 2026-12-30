@@ -19,10 +19,13 @@ CREATE TRIGGER conversion_credit_required BEFORE INSERT ON manual_receipt_uses F
 BEGIN
  IF NEW.kind='seller_conversion' AND (NEW.state<>'allocated' OR NEW.revision<>0 OR NOT EXISTS(
  SELECT 1 FROM audit_logs a JOIN seller_profiles s ON s.id=a.subject_id
+ JOIN users reviewer ON HEX(reviewer.id)=HEX(a.actor_id) AND HEX(reviewer.status)=HEX('active')
+ JOIN user_roles approval ON HEX(approval.user_id)=HEX(reviewer.id) AND HEX(approval.role)=HEX('super_admin')
  JOIN company_money_receipts r ON r.id=NEW.receipt_id
  JOIN company_payment_account_current c ON c.version_id=r.account_version_id AND c.currency='NPR'
  WHERE HEX(a.id)=HEX(NEW.target_id) AND a.subject_type='seller_conversion' AND a.action='seller.conversion.fee_hold'
- AND HEX(a.actor_id)=HEX(NEW.created_by) AND s.user_id<>a.actor_id AND r.created_by NOT IN (s.user_id,a.actor_id)
+ AND HEX(a.actor_id)=HEX(NEW.created_by) AND s.user_id<>a.actor_id AND r.created_by<>s.user_id
+ AND (r.created_by<>COALESCE(JSON_VALUE(a.command_result_json,'$.helper.id'),'') OR HEX(r.created_by)=HEX(a.actor_id))
  AND HEX(JSON_VALUE(a.command_result_json,'$.owner'))=HEX(s.user_id)
  AND CAST(JSON_VALUE(a.command_result_json,'$.quote.due') AS SIGNED)=NEW.amount_minor
  AND HEX(r.payer_reference)=HEX(CONCAT('REG-',a.id)) AND HEX(r.payer_user_id)=HEX(s.user_id) AND r.kind='bank_credit' AND r.status='verified'
@@ -32,7 +35,10 @@ BEGIN
  AND NOT EXISTS(SELECT 1 FROM company_receipt_reversals z WHERE z.receipt_id=r.id)
  AND NOT EXISTS(SELECT 1 FROM manual_receipt_uses u WHERE u.receipt_id=r.id)
  AND NOT EXISTS(SELECT 1 FROM seller_recovery_allocations z WHERE z.receipt_id=r.id)
- AND NOT EXISTS(SELECT 1 FROM company_receipt_conflicts x WHERE x.receipt_id=r.id AND x.user_id IN (a.actor_id,r.created_by))))
+ AND NOT EXISTS(SELECT 1 FROM company_receipt_conflicts x WHERE x.receipt_id=r.id AND x.user_id IN (a.actor_id,r.created_by)
+   AND NOT (HEX(r.created_by)=HEX(a.actor_id) AND HEX(x.recorded_by)=HEX(a.actor_id) AND EXISTS(
+     SELECT 1 FROM company_payment_account_versions v WHERE v.id=r.account_version_id
+     AND JSON_CONTAINS(v.conflicts_json,JSON_QUOTE(a.actor_id))=1)))))
  THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='conversion_verified_credit_required'; END IF;
 END$$
 CREATE TRIGGER conversion_credit_used AFTER INSERT ON manual_receipt_uses FOR EACH ROW

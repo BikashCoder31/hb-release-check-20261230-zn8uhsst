@@ -64,28 +64,27 @@ async function staffSession(f: Fixture, verifiedAt: number, staffActorId = actor
   return session;
 }
 
-void test('the payout run and single decision keep the preparer separate from an available second reviewer', async () => {
+void test('the payout preparer can decide once promoted even with another Super Admin available', async () => {
   const f = await payoutTransferFixture({ prepareAsStaff: true });
   try {
-    const prepared = { payoutId: f.payoutId, actorId: 'pay-staff', actorRole: 'super_admin' as const,
+    const prepared = { payoutId: f.payoutId, actorId: 'pay-staff', action: 'approve' as const,
       note: 'Verify the prepared fictional payout.', requestId: 'payout-second-check', now: Date.now() };
+    const before = (await readPayoutRun(f.db, prepared.actorId)).rows.find(row => row.id === prepared.payoutId);
+    assert.match(before?.blocker ?? '', /You prepared/);
+    assert.equal(before?.review, null);
+    await assert.rejects(operatePayout(f.db, { ...prepared, actorRole: 'admin' }), /You prepared/);
+    await assert.rejects(operatePayout(f.db, { ...prepared, actorRole: 'super_admin' }), /permission/);
     f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('pay-staff','super_admin',2)");
-    const blocked = (await readPayoutRun(f.db, prepared.actorId)).rows.find(row => row.id === prepared.payoutId);
-    assert.match(blocked?.blocker ?? '', /another Super Admin/);
-    assert.equal(blocked?.review, null);
-    for (const action of ['approve', 'reject'] as const) {
-      await assert.rejects(operatePayout(f.db, { ...prepared, action }), /another Super Admin/);
-    }
-    assert.equal(f.sqlite.prepare('SELECT status FROM payouts WHERE id=?').get(f.payoutId)!.status, 'prepared');
-    const independent = { ...prepared, actorId, action: 'approve' as const };
-    await operatePayout(f.db, independent);
-    await operatePayout(f.db, independent);
-    assert.equal(f.sqlite.prepare('SELECT approved_by FROM payouts WHERE id=?').get(f.payoutId)!.approved_by, actorId);
+    const ready = (await readPayoutRun(f.db, prepared.actorId)).rows.find(row => row.id === prepared.payoutId);
+    assert.match(ready?.blocker ?? '', /delivery records/); // The fixture has no delivery lines for the bulk run.
+    await operatePayout(f.db, { ...prepared, actorRole: 'super_admin' });
+    await operatePayout(f.db, { ...prepared, actorRole: 'super_admin' });
+    assert.equal(f.sqlite.prepare('SELECT approved_by FROM payouts WHERE id=?').get(f.payoutId)!.approved_by, prepared.actorId);
     assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM payout_events WHERE request_id=?').get(prepared.requestId)!.n, 1);
   } finally { f.dispose(); }
 });
 
-void test('payout run approval and the fresh-MFA bank file include a Super Admin’s own eligible seller payout', async () => {
+for (const approver of ['payout-owner', 'own-run-preparer']) void test('payout run and fresh-MFA bank file accept the eligible Super Admin ' + approver, async () => {
   const f = await payoutTransferFixture();
   try {
     const now = Date.now();
@@ -108,18 +107,27 @@ void test('payout run approval and the fresh-MFA bank file include a Super Admin
     const payout = await prepareSellerPayout(f.db,{sellerId:f.sellerId,actorId:'own-run-preparer',actorRole:'admin',
       note:'Prepare the exact delivered seller earning for the run.',requestId:'own-run-prepared',now});
     assert.equal((await readPayoutRun(f.db,sellerOwner,now)).rows.some(row=>row.id===payout.id),false);
-    f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('payout-owner','super_admin',2)");
-    const row = (await readPayoutRun(f.db,sellerOwner,now)).rows.find(value=>value.id===payout.id);
-    assert.ok(row?.review, row?.blocker ?? 'The owner can review their approved bank destination and delivered earning.');
-    await approveRunPayout(f.db,{id:sellerOwner,role:'super_admin'}, {payoutId:payout.id,review:row.review,runId,
-      note:'Approve the exact delivered earning and current verified beneficiary.',formVersion:1,customAnswers:[]});
-    assert.equal((await readPayoutRun(f.db,sellerOwner,now)).lastRun?.id,runId);
+    f.sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES(?,'super_admin',2)").run(approver);
+    const row = (await readPayoutRun(f.db,approver,now)).rows.find(value=>value.id===payout.id);
+    assert.ok(row?.review, row?.blocker ?? 'Check the approved bank destination and delivered earning.');
+    const input = {payoutId:payout.id,review:row.review,runId,
+      note:'Approve the exact delivered earning and current verified beneficiary.',formVersion:1,customAnswers:[]};
+    const staff = {id:approver,role:'super_admin' as const};
+    if (approver === 'own-run-preparer') {
+      f.sqlite.prepare("UPDATE payouts SET prepared_by='reviewer' WHERE id=?").run(payout.id);
+      await assert.rejects(approveRunPayout(f.db,staff,input), /changed after review/);
+      f.sqlite.prepare("UPDATE payouts SET prepared_by='own-run-preparer' WHERE id=?").run(payout.id);
+    }
+    await approveRunPayout(f.db,staff,input);
+    await approveRunPayout(f.db,staff,input);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM payout_events WHERE payout_id=? AND action='approve'").get(payout.id)!.n, 1);
+    assert.equal((await readPayoutRun(f.db,approver,now)).lastRun?.id,runId);
     const { POST } = await import('../app/admin/payouts/run/bank-file/route');
-    const session = await staffSession(f, now, sellerOwner);
-    const response = await POST(request(session,runId,sellerOwner));
+    const session = await staffSession(f, now, approver);
+    const response = await POST(request(session,runId,approver));
     assert.equal(response.status,200);
     assert.match(await response.text(),/"TEST-PAYOUT-001","30\.00"/);
-    assert.equal(f.sqlite.prepare("SELECT actor_id FROM audit_logs WHERE action='payout.bank_file.downloaded'").get()?.actor_id,sellerOwner);
+    assert.equal(f.sqlite.prepare("SELECT actor_id FROM audit_logs WHERE action='payout.bank_file.downloaded'").get()?.actor_id,approver);
   } finally { f.dispose(); }
 });
 

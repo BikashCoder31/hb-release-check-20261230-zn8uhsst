@@ -34,25 +34,28 @@ export interface Activation {
   digest: string;
   proposal: string;
 }
-export async function activeProof(db: D1Database, id: string) {
+const activationPair = `SELECT id,action,actor_id AS actor,next_json AS payload,command_result_json AS receipt,
+  request_id AS request,created_at AS at FROM audit_logs WHERE subject_type='seller_document' AND subject_id=?
+  AND action IN ('proof.activated.saved','proof.activated') ORDER BY created_at DESC,id DESC LIMIT 2`;
+
+export async function readProofSelection(db: D1Database, id: string) {
   // Only a saved activation can change the source. Failed, pending or
   // cancelled operations never cause the reader to use an older object.
   // A missing event or receipt in a partial restore must not cause a fallback.
-  const pair = await db
-    .prepare(`SELECT id,action,actor_id AS actor,next_json AS payload,command_result_json AS receipt,
-    request_id AS request,created_at AS at FROM audit_logs WHERE subject_type='seller_document' AND subject_id=?
-    AND action IN ('proof.activated.saved','proof.activated') ORDER BY created_at DESC,id DESC LIMIT 2`)
-    .bind(id)
-    .all<{
-      id: string;
-      actor: string | null;
-      action: string;
-      payload: string;
-      receipt: string;
-      request: string;
-      at: number;
-    }>();
-  if (!pair.results.length) return null;
+  const pair = await db.prepare(activationPair).bind(id).all<{
+    id: string;
+    actor: string | null;
+    action: string;
+    payload: string;
+    receipt: string;
+    request: string;
+    at: number;
+  }>();
+  if (!pair.results.length)
+    return {
+      active: null,
+      guard: { sql: `NOT EXISTS(${activationPair})`, values: [id] },
+    };
   const row = pair.results.find((r) => r.action === 'proof.activated.saved');
   const command = pair.results.find((r) => r.action === 'proof.activated');
   if (
@@ -74,13 +77,37 @@ export async function activeProof(db: D1Database, id: string) {
     !/^[a-f0-9]{64}$/.test(data.digest)
   )
     throw unavailable();
+  // An open request is newer than the active pair. Pin the pair separately
+  // so a partial restore during the copy cannot change the selected source.
   return {
-    id: row.id,
-    copy: data.copy,
-    previous: data.previous,
-    digest: data.digest,
-    proposal: data.proposal,
+    active: {
+      id: row.id,
+      copy: data.copy,
+      previous: data.previous,
+      digest: data.digest,
+      proposal: data.proposal,
+    },
+    guard: {
+      sql: `(SELECT COUNT(*) FROM (${activationPair}) AS selected
+        WHERE at=? AND HEX(request)=HEX(?) AND HEX(COALESCE(actor,''))=HEX(?)
+          AND ((action='proof.activated.saved' AND id=? AND HEX(payload)=HEX(?))
+          OR (action='proof.activated' AND id=? AND HEX(receipt)=HEX(?))))=2`,
+      values: [
+        id,
+        row.at,
+        row.request,
+        row.actor ?? '',
+        row.id,
+        row.payload,
+        command.id,
+        command.receipt,
+      ],
+    },
   };
+}
+
+export async function activeProof(db: D1Database, id: string) {
+  return (await readProofSelection(db, id)).active;
 }
 
 async function sha(bytes: Uint8Array<ArrayBuffer>) {
@@ -181,6 +208,12 @@ export async function getCurrentSellerProof(
       (await checkedProof(object, original, mime)).digest !== active.digest)
   )
     throw unavailable();
-  if ((await activeProof(db, id))?.id !== active?.id) throw unavailable();
+  const after = await activeProof(db, id);
+  if (
+    after?.id !== active?.id ||
+    after?.copy !== active?.copy ||
+    after?.digest !== active?.digest
+  )
+    throw unavailable();
   return object;
 }

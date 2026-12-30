@@ -231,6 +231,7 @@ import { recordBankReceipt } from '../../lib/payments/manual-receipts';
 import { companyDetails } from '../../lib/content/company-details';
 export async function conversionBank(
   f: Awaited<ReturnType<typeof conversionFixture>>,
+  accountDisclosures: string[] = [],
 ) {
   const { sqlite, db } = f;
   assert.ok(
@@ -260,7 +261,7 @@ export async function conversionBank(
       currency: 'NPR',
       purpose: 'receiving',
     },
-    conflictUserIds: [],
+    conflictUserIds: accountDisclosures,
     evidenceReference: 'Fictional receiving proof',
     reason,
   });
@@ -284,6 +285,7 @@ export async function conversionBank(
       bankAt?: number;
       payer?: string;
       reference?: string;
+      conflicts?: string[];
     } = {},
   ) => {
     const view = await f.read();
@@ -303,7 +305,7 @@ export async function conversionBank(
         payerUserId: options.payer ?? f.actorId,
         evidenceReference: 'Fictional restricted proof',
         completedCreditConfirmed: true,
-        conflictUserIds: [],
+        conflictUserIds: options.conflicts ?? [],
         reason: 'Fictional independent receipt check.',
       },
     );

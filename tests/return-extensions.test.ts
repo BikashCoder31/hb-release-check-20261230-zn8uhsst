@@ -95,9 +95,8 @@ void test('an approved time change binds checkout, rolls back an in-flight chang
       revision: setting.revision,
       reason: 'Check the time promised to buyers before opening this offer.',
     });
-    const request = (await controlPanel(f.db)).requests.find(
-      (row) => row.change.key === key,
-    );
+    const panel = await controlPanel(f.db);
+    const request = panel.requests.find((row) => row.change.key === key);
     if (mode === 'on') {
       assert.ok(request);
       const decision = {
@@ -106,18 +105,14 @@ void test('an approved time change binds checkout, rolls back an in-flight chang
         id: request.id,
         reason: 'Checked the time and the payout risk.',
       };
-      await assert.rejects(
-        saveControl(f.db, 'reviewer', decision),
-        /Another Super Admin/,
+      assert.equal(panel.settings[key].revision, setting.revision);
+      await saveControl(
+        f.db,
+        panel.secondReviewer ? 'return-check' : 'reviewer',
+        decision,
       );
-      await saveControl(f.db, 'return-check', decision);
     }
   };
-  await assert.rejects(edit('on'), /second Super Admin/);
-  f.sqlite
-    .exec(`INSERT INTO users(id,email,display_name,status,created_at,updated_at)
-    VALUES('return-check','return-check@local.hastabazaar.test','Independent checker','active',1,1);
-    INSERT INTO user_roles(user_id,role,assigned_at) VALUES('return-check','super_admin',1)`);
   const starts = Date.now() + 300000;
   await edit('on', starts);
   assert.deepEqual(
@@ -132,6 +127,10 @@ void test('an approved time change binds checkout, rolls back an in-flight chang
     (await purchaseWindows(f.db, undefined, starts)).windows,
     standardWindows,
   );
+  f.sqlite
+    .exec(`INSERT INTO users(id,email,display_name,status,created_at,updated_at)
+    VALUES('return-check','return-check@local.hastabazaar.test','Independent checker','active',1,1);
+    INSERT INTO user_roles(user_id,role,assigned_at) VALUES('return-check','super_admin',1)`);
   await edit('on');
   assert.deepEqual(await displayWindows(f.db), longer);
   assert.equal((await checkout.POST(f.request())).status, 409);

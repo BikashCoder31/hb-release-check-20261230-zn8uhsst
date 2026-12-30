@@ -94,6 +94,7 @@ void test(
           f.sqlite.exec(
             "UPDATE users SET auth_subject=id WHERE id IN('customer','registered-owner','reviewer')",
           );
+          f.sqlite.exec("UPDATE user_roles SET user_id='registered-owner' WHERE user_id='reviewer' AND role='super_admin'");
           const origin = 'http://localhost:3018';
           page.setDefaultTimeout(6500);
           page.on('pageerror', (e) => errors.push(e.message));
@@ -107,11 +108,9 @@ void test(
                 const actor =
                   path === '/guest'
                     ? null
-                    : path === '/seller'
+                    : path === '/seller' || path === '/staff' || path === '/control'
                       ? 'registered-owner'
-                      : path === '/staff' || path === '/control'
-                        ? 'reviewer'
-                        : 'customer';
+                      : 'customer';
                 context.user = actor
                   ? { userId: actor, email: actor + '@local.hastabazaar.test' }
                   : null;
@@ -160,11 +159,11 @@ void test(
                 const { password, expectsReview, ...change } = JSON.parse(
                   incoming.postData()!,
                 );
-                assert.equal(context.user?.userId, 'reviewer');
+                assert.equal(context.user?.userId, 'registered-owner');
                 assert.equal(password, 'fixture proof');
                 await saveControl(
                   f.db,
-                  'reviewer',
+                  'registered-owner',
                   change,
                   Date.now(),
                   [],

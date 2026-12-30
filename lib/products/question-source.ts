@@ -2,6 +2,7 @@ import { productionView } from './custom-work';
 import { checkoutCommitClock } from '../checkout/commit-policy-guards';
 import { readControl } from '../control-centre/access';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
+import { activePayoutSuperAdminSql as activeSuperAdmin } from '../payments/payout-actor-scope';
 import { publicProductVisibility } from './eligibility';
 import { offerGuard } from './offer-support';
 import {
@@ -184,10 +185,21 @@ export async function questionCard(
   };
 }
 
-export function independentReviewer(db?: D1Database) {
-  const product = db ? questionField(db, 'product') : '?';
-  return `NOT EXISTS(SELECT 1 FROM product_publication_links l JOIN product_intake_drafts d ON d.id=l.draft_id
-  WHERE l.product_id=${product} AND d.owner_id=?) AND NOT EXISTS(SELECT 1 FROM products p JOIN seller_profiles s ON s.id=p.seller_id WHERE p.id=${product} AND s.user_id=?)`;
+// The inbox and the saved decision use the same party limits. Only Super
+// Admin can moderate a fixed answer from a conversation they took part in.
+export function questionReviewer(db: D1Database, actorId: string, thread?: Thread) {
+  const field = (key: keyof Thread) => thread ? '?' : questionField(db, key);
+  const product = field('product');
+  const predicate = `(${activeSuperAdmin('?')} OR (
+    ${field('customer')}<>? AND ${field('owner')}<>?
+    AND NOT EXISTS(SELECT 1 FROM product_publication_links l JOIN product_intake_drafts d ON d.id=l.draft_id
+      WHERE l.product_id=${product} AND d.owner_id=?)
+    AND NOT EXISTS(SELECT 1 FROM products p JOIN seller_profiles s ON s.id=p.seller_id
+      WHERE p.id=${product} AND s.user_id=?)))`;
+  const values = thread
+    ? [actorId, thread.customer, actorId, thread.owner, actorId, thread.product, actorId, thread.product, actorId]
+    : [actorId, actorId, actorId, actorId, actorId];
+  return { predicate, values };
 }
 export async function inbox(
   db: D1Database,
@@ -198,19 +210,19 @@ export async function inbox(
     throw new QuestionError('Choose a page of questions.', 400);
   await questionAuthority(db, actor);
   const field = (name: keyof Thread) => questionField(db, name);
+  const reviewer = questionReviewer(db, actor.id);
   const scope =
     actor.role === 'customer'
       ? `HEX(${field('customer')})=HEX(?)`
       : actor.role === 'seller'
         ? `HEX(${field('owner')})=HEX(?) AND HEX(${field('seller')})=HEX(?)`
-        : `${field('status')} IN ('pending','published') AND ${field('customer')}<>? AND ${field('owner')}<>?
-     AND ${independentReviewer(db)}`;
+        : `${field('status')} IN ('pending','published') AND ${reviewer.predicate}`;
   const ids =
     actor.role === 'customer'
       ? [actor.id]
       : actor.role === 'seller'
         ? [actor.id, actor.sellerId]
-        : [actor.id, actor.id, actor.id, actor.id];
+        : reviewer.values;
   // Moderation receipts contain no private content. Only a party to the
   // exchange may read the original messages, even after withdrawing consent.
   const exchange =

@@ -24,9 +24,15 @@ import {
 } from '../lib/operations/courier-email-notices';
 import { findOrderTracking } from '../lib/db/repositories/order-tracking';
 
-void test('one prepaid order, two sellers and independent approval yield one shared dispatch and two parcel updates', async (t) => {
-  const f = await combinedFixture();
+void test('one Super Admin saves, approves and dispatches one prepaid order with two shops and separate receipts', async (t) => {
+  const f = await combinedFixture(true, { solo: true });
   t.after(async () => f.dispose());
+  assert.equal(
+    f.sqlite
+      .prepare("SELECT COUNT(*) n FROM user_roles WHERE role='super_admin'")
+      .get()!.n,
+    1,
+  );
   assert.equal((await f.desk()).active, false);
   assert.equal(await combinedCourierCount(f.db), 1);
   await f.enable(true);
@@ -49,8 +55,23 @@ void test('one prepaid order, two sellers and independent approval yield one sha
   const request = await f.command('propose');
   const result = await f.send(request);
   assert.deepEqual(await f.send(request), result);
-  await assert.rejects(f.act('approve'), /different Super Admin/);
-  await f.act('approve', 'reviewer');
+  const approval = await f.command('approve');
+  await assert.rejects(f.act('book'), { status: 409 });
+  await assert.rejects(f.send({ ...approval, confirmed: false }), {
+    status: 400,
+  });
+  await assert.rejects(f.send({ ...approval, reviewer: 'reviewer' }), {
+    status: 400,
+  });
+  await assert.rejects(f.send(approval, 'staff'), { status: 403 });
+  const approved = await f.send(approval);
+  assert.equal(approved.maker, 'owner');
+  assert.equal(approved.reviewer, 'owner');
+  assert.deepEqual(await f.send(approval), approved);
+  await assert.rejects(
+    f.send({ ...approval, requestId: crypto.randomUUID() }),
+    { status: 409 },
+  );
   const release = await f.transfer('release');
   await assert.rejects(f.store(release), /Cancel the approved plan/);
   const pickup = await f.command('book');
@@ -61,6 +82,14 @@ void test('one prepaid order, two sellers and independent approval yield one sha
   );
   const handover = await f.send(pickup);
   assert.deepEqual(await f.send(pickup), handover);
+  assert.deepEqual(
+    (await f.desk()).history.map(({ action, by, id }) => [action, by, id]),
+    [
+      ['book', 'owner', handover.id],
+      ['approve', 'owner', approved.id],
+      ['propose', 'owner', result.id],
+    ],
+  );
   const parcels = async () =>
     (await listParcels(f.db, f.orderId)).map((p) => customerParcel(p));
   assert.equal((await parcels()).length, 2);
@@ -175,6 +204,45 @@ void test('one prepaid order, two sellers and independent approval yield one sha
     f.sqlite.prepare('SELECT COUNT(*) n FROM parcel_courier_costs').get()?.n,
     0,
   );
+});
+
+void test('a different Super Admin may review a quote, with current eligibility checked through pickup', async (t) => {
+  const f = await combinedFixture();
+  t.after(async () => f.dispose());
+  await f.enable(true);
+  await f.act('propose');
+  const approval = await f.command('approve', 'reviewer');
+  for (const user of ['user-a', 'checkout-buyer']) {
+    f.sqlite
+      .prepare(
+        "INSERT INTO user_roles(user_id,role,assigned_at) VALUES (?,'super_admin',1)",
+      )
+      .run(user);
+    await assert.rejects(f.send(approval, user), { status: 409 });
+  }
+  const demote = {
+    prepare: f.db.prepare.bind(f.db),
+    batch: async (statements: D1PreparedStatement[]) => {
+      f.sqlite.exec("UPDATE users SET status='suspended' WHERE id='reviewer'");
+      return f.db.batch(statements);
+    },
+  } as D1Database;
+  await assert.rejects(changeCombinedShipping(demote, 'reviewer', approval), {
+    status: 409,
+  });
+  assert.equal((await f.desk()).rows[0].stage, 'propose');
+  f.sqlite.exec("UPDATE users SET status='active' WHERE id='reviewer'");
+  const approved = await f.send(approval, 'reviewer');
+  assert.equal(approved.maker, 'owner');
+  assert.equal(approved.reviewer, 'reviewer');
+  const pickup = await f.command('book');
+  await assert.rejects(changeCombinedShipping(demote, 'owner', pickup), {
+    status: 409,
+  });
+  assert.equal((await f.read()).current.length, 2);
+  await assert.rejects(f.send(pickup), { status: 403 });
+  f.sqlite.exec("UPDATE users SET status='active' WHERE id='reviewer'");
+  assert.equal((await f.send(pickup)).reviewer, 'reviewer');
 });
 
 void test('seller cash on delivery orders never enter combined shipping', async (t) => {
@@ -299,14 +367,19 @@ void test('unchanged address and weight are required at approval and in the pick
     )
     .run();
   // A late pause of either shop's storage must undo both custody releases.
-  f.sqlite.exec(`CREATE TRIGGER pause_pair AFTER INSERT ON parcel_operation_events
+  f.sqlite
+    .exec(`CREATE TRIGGER pause_pair AFTER INSERT ON parcel_operation_events
     WHEN NEW.action='combined_book' AND json_extract(NEW.payload_json,'$.trackingCode')='LATE-01'
     BEGIN
       UPDATE marketplace_settings SET value=json_set(value,'$.rule.mode','paused')
         WHERE key='control:warehouseCustody';
     END`);
   await assert.rejects(
-    f.send({ ...input, requestId: crypto.randomUUID(), trackingCode: 'LATE-01' }),
+    f.send({
+      ...input,
+      requestId: crypto.randomUUID(),
+      trackingCode: 'LATE-01',
+    }),
     { status: 409 },
   );
   assert.equal((await f.read()).current.length, 2);

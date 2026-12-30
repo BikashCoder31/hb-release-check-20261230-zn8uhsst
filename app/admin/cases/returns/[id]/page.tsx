@@ -90,7 +90,7 @@ export default async function AdminReturnCasePage({
   const canManageParcels = Boolean(item.handling && can(staff, 'order.manage'));
   const ownCase=Boolean(item.isOwnCase) && staff.role==='admin';
   const decisionBlock = item.status === 'pending_high_value_approval' && can(staff, 'job.refunds')
-    ? pendingDecisionBlock(db, staff.id, item.approvedBy) : null;
+    ? pendingDecisionBlock(staff.role, staff.id, item.approvedBy) : null;
   const canReview = !ownCase && can(staff, 'refund.approve.standard');
   const canFollowUp = Boolean(item.staffFollowup && (hasSupportAccess || can(staff, 'order.manage')));
   const closed = ['rejected', 'resolved'].includes(item.status);

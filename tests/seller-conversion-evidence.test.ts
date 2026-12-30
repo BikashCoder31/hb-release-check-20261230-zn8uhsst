@@ -360,10 +360,10 @@ void test('proof, shop and bank details are checked again before activation and 
   }
 });
 
-void test('an unavailable original hides instructions and delays a paid switch, then retries against the same credit', async () => {
+void test('one Super Admin helps, checks proof and records the fee. Missing proof delays the scheduled switch until it can use the same credit', async () => {
   const f = await conversionFixture(true, true);
   try {
-    const credit = await conversionBank(f);
+    const credit = await conversionBank(f, ['reviewer']);
     await f.enable();
     await f.enable(true, 'conversionPayments');
     await saveConversionFees(f.db, 'reviewer', f.environment, {
@@ -373,20 +373,66 @@ void test('an unavailable original hides instructions and delays a paid switch, 
       fees: { self: 1000, assisted: 2500, waivedShops: [] },
       reason: 'Fictional ordinary maker fee.',
     });
+    const queue = async () =>
+      (
+        await conversionQueue(f.db, {
+          ...f.ctx(reviewer),
+          role: reviewer,
+          page: 1,
+        })
+      ).requests.map((row) => row.step);
+    assert.equal(
+      (await f.read()).helpers.filter((h) => h.id === 'reviewer').length,
+      1,
+    );
+    await f.act('grant', 'owner', { helperId: 'reviewer' });
+    assert.deepEqual(await queue(), ['grant']);
+    const invited = await f.read(reviewer);
+    assert.equal(invited.assisting, true);
+    assert.equal(invited.agreement, null);
+    assert.equal(invited.evidence, null);
+    await f.act('note', reviewer, {
+      note: 'Use the number on your business papers.',
+    });
+    assert.deepEqual(await queue(), []);
     await sendConversionEvidence(f.db, f.ctx(), await form(f));
+    assert.deepEqual(await queue(), ['evidence']);
+    await assert.rejects(
+      f.act('verifyEvidence', reviewer, verify),
+      /Open each/,
+    );
     await openAll(f);
-    await f.act('verifyEvidence', reviewer, verify);
+    const checked = await f.prepare('verifyEvidence', reviewer, verify);
+    await changeConversion(f.db, f.ctx(reviewer), checked);
+    await changeConversion(f.db, f.ctx(reviewer), checked);
+    await assert.rejects(
+      f.act('submit', 'owner', { accepted: false }),
+      /owner/,
+    );
     await f.act('submit');
+    assert.deepEqual(await queue(), ['submit']);
+    assert.equal((await f.read(reviewer)).assisting, false);
+    await assert.rejects(
+      f.act('note', reviewer, { note: 'Another suggestion.' }),
+      /chosen helper/,
+    );
     await f.act('approve', reviewer);
+    assert.deepEqual(await queue(), ['fee_hold']);
+    assert.equal((await f.read()).quote.due, 2500);
     assert.ok((await f.read()).payment?.account);
     const pan = [...f.objects.values()][1],
       original = pan.body;
     pan.body = original.slice(1);
     assert.equal((await f.read()).payment?.account, undefined);
     pan.body = original;
-    await credit();
+    await assert.rejects(
+      credit({ actor: 'reviewer', conflicts: ['reviewer'] }),
+      /personal interest/,
+    );
+    const bank = await credit({ actor: 'reviewer' });
     const effective = Date.now() + 400;
     await f.act('schedule', reviewer, { effective });
+    assert.deepEqual(await queue(), ['schedule']);
     await new Promise((resolve) => setTimeout(resolve, 430));
     const run = () =>
       applyDueConversions(
@@ -403,6 +449,44 @@ void test('an unavailable original hides instructions and delays a paid switch, 
     assert.equal(await run(), 1);
     assert.equal(await run(), 0);
     assert.equal((await f.read()).status, 'applied');
+    assert.deepEqual(await queue(), []);
+    assert.equal(
+      f.sqlite
+        .prepare('SELECT created_by FROM company_money_receipts WHERE id=?')
+        .get(bank.id)?.created_by,
+      'reviewer',
+    );
+    assert.equal(
+      f.sqlite
+        .prepare(
+          'SELECT created_by FROM manual_receipt_uses WHERE receipt_id=?',
+        )
+        .get(bank.id)?.created_by,
+      'reviewer',
+    );
+    assert.equal(
+      f.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM company_receipt_conflicts WHERE receipt_id=? AND user_id='reviewer'",
+        )
+        .get(bank.id)?.n,
+      1,
+    );
+    assert.equal(
+      f.sqlite
+        .prepare('SELECT accepted_by FROM seller_agreement_acceptance_history')
+        .get()?.accepted_by,
+      f.actorId,
+    );
+    assert.deepEqual(
+      f.sqlite
+        .prepare(
+          "SELECT DISTINCT actor_id FROM audit_logs WHERE action IN ('seller.conversion.note','seller.conversion.verifyEvidence','seller.conversion.fee_hold','seller.conversion.schedule','seller.conversion.applied')",
+        )
+        .all()
+        .map((row) => row.actor_id),
+      ['reviewer'],
+    );
     assert.equal(
       f.sqlite.prepare('SELECT COUNT(*) AS n FROM manual_receipt_uses').get()
         ?.n,

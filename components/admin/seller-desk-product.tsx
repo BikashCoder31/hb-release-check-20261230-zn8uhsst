@@ -50,7 +50,7 @@ export function SellerDeskProduct({ factFields, view, caseId, disabled, reason, 
       <ProductReviewConfirmation checked={reviewedAll} onChange={setReviewedAll} />
       {canPublish
         ? <button type="button" data-desk-action="approve" className={(marked.length?secondary:primary)+' disabled:opacity-50'} disabled={!reviewReady||!publishReady} onClick={()=>void decide('approve_and_publish')}>{marked.length?'Approve anyway':'Approve & publish'}</button>
-        : <p className="text-sm">Publication requires an independent reviewer with publishing access.</p>}
+        : <p className="text-sm">You need publishing access to make this product live.</p>}
       <button type="button" className={secondary+' disabled:opacity-50'} disabled={!reviewReady} onClick={()=>void decide('approve_only')}>Approve for later</button>
     </fieldset>
     <details className="min-w-0 rounded-lg border border-[#E4DACA] px-3">

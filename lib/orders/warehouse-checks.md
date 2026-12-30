@@ -17,7 +17,7 @@ If a step fails, choose **Report a problem** and explain what happened. Confirm 
 
 ## Fees and reports
 
-**Warehouse bills** starts off. To try a fee, open **Settings → Control Centre → Warehouse bills**. First check the equipment and open a bin. Turn on both Parcel storage and Warehouse stock for the same shops. Choose the shops and set the fee from Rs 0 to Rs 10,000 for one receipt. Zero is free. A second Super Admin must approve a start or fee change. Choose a future start in Nepal time if needed. To stop new bills now, pause the setting. Check History before saving a new rule to restart.
+**Warehouse bills** starts off. To try a fee, open **Settings → Control Centre → Warehouse bills**. First check the equipment and open a bin. Turn on both Parcel storage and Warehouse stock for the same shops. Choose the shops and set the fee from Rs 0 to Rs 10,000 for one receipt. Zero is free. Choose a future start in Nepal time if needed. To start billing or change a fee, review the request in **Approvals**. You can approve your own request as Super Admin. To stop new bills now, pause the setting. Check History before saving a new rule to restart.
 
 1. In **Orders → Warehouse stock**, choose **New receipt**. Check the shop, number of packs and fee with the owner. The fee applies once to the whole lot. A changed fee requires a fresh receipt preview. Free or earlier receipts never gain a charge.
 2. The shop owner opens **Seller Studio → Earnings → Warehouse bills**. The owner can decline, or check the saved price and agree to pay it. Only acceptance issues a bill. A pause, shop restriction, closed storage or expired equipment check blocks new bills. Declines stay available. No money is taken from earnings.

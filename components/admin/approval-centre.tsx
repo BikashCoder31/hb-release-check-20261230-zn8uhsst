@@ -44,7 +44,7 @@ export function ApprovalCentre({
       <p className="mt-1 text-sm leading-6 text-muted-foreground">
         {report
           ? 'Your Super Admin decisions apply directly after the required checks. Check the start date before you confirm.'
-          : 'Open a list to check the request. Leave your own requests for another reviewer.'}
+          : 'Open a list to check a request. You can also decide requests you prepared.'}
       </p>
       {!approvals && (
         <output className="mt-2 block text-sm">

@@ -73,7 +73,7 @@ export function RegisteredConversion({
     hold = status === 'fee_hold',
     finished = status === 'applied';
   const owner = audience === 'owner',
-    helper = audience === 'admin';
+    helper = p.assisting;
   const open = waiting || scheduled || correct || hold;
   const plannedPayment = scheduled && quote.due > 0;
   const documentsWaiting = p.evidence?.stage === 'waiting';
@@ -286,8 +286,10 @@ export function RegisteredConversion({
               )}
               {(hold || plannedPayment) && p.payment.payer && (
                 <p>
-                  Finance must match the exact reference and owner ID{' '}
-                  {p.payment.payer} to independent bank evidence.{' '}
+                  Match the reference and owner ID {p.payment.payer} to the bank
+                  record.{' '}
+                  {p.payment.stage === 'waiting' &&
+                    'You can record the payment even if you approved the request. '}
                   <Link
                     className="underline"
                     href="/admin/payments?view=incoming"

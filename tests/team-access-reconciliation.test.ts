@@ -87,9 +87,8 @@ void test('legacy approval creates the same durable original-source obligation',
   f.sqlite.prepare("INSERT INTO staff_permission_requests(id,user_id,permissions_json,expected_version,reason,proposed_by,proposed_at,status) VALUES('legacy-impact','delegate','[]',1,'Original pending access change','reviewer',?,'pending')").run(f.now-1000);
   f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('foreign','super_admin',1)");
   const decision={requestId:'legacy-impact',decision:'approve',reason:'Apply the exact original pending revocation and retain its affected source.',now:f.now} as const;
-  await assert.rejects(decideStaffPermissions(f.db,{...decision,actorId:'reviewer'}),/another Super Admin/);
-  assert.equal(f.sqlite.prepare("SELECT status FROM staff_permission_requests WHERE id='legacy-impact'").get()!.status,'pending');
-  await decideStaffPermissions(failedWorker(f.db),{...decision,actorId:'foreign'});
+  await decideStaffPermissions(failedWorker(f.db),{...decision,actorId:'reviewer'});
+  assert.equal(f.sqlite.prepare("SELECT decided_by FROM staff_permission_requests WHERE id='legacy-impact'").get()!.decided_by,'reviewer');
   assert.equal(f.sqlite.prepare("SELECT permissions_json FROM staff_permission_profiles WHERE user_id='delegate'").get()!.permissions_json,'[]');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM team_governance_tasks WHERE kind='access_reconciliation' AND json_extract(source_reference_json,'$.snapshotKind')='review_task'").get()!.n,1);
   const event=f.sqlite.prepare("SELECT id FROM team_governance_events WHERE action='access_changed' AND source_id='delegate'").get()!;

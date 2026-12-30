@@ -17,7 +17,7 @@ import {
 import { packedWeightMaxGrams } from '@/lib/shipping/packed-weight';
 
 const title: Record<CombinedAction, string> = {
-  propose: 'Send for review',
+  propose: 'Save quote',
   approve: 'Approve pickup',
   cancel: 'Cancel plan',
   book: 'Record pickup',
@@ -29,7 +29,7 @@ const title: Record<CombinedAction, string> = {
 };
 const status = {
   ready: 'Ready to check',
-  propose: 'Waiting for review',
+  propose: 'Quote saved',
   approve: 'Pickup approved',
   cancel: 'Plan cancelled',
   book: 'With courier',
@@ -161,8 +161,8 @@ function Editor({
         {action === 'propose' && (
           <>
             <p>
-              Keep each shop’s seal intact. Use one outer package. A second
-              Super Admin must check the quote before pickup.
+              Keep each shop’s seal intact. Use one outer package. After saving,
+              you can check the quote and approve pickup yourself.
             </p>
             <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <label className="min-w-0 font-semibold">
@@ -233,6 +233,7 @@ function Editor({
         )}
         {action === 'approve' && (
           <p>
+            Check the saved details against the written quote and the seal.
             Approval holds both parcels here until a pickup is recorded or the
             plan is cancelled. Arrange pickup once with the courier.
           </p>

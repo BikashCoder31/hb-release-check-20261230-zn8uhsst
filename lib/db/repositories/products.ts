@@ -1359,9 +1359,6 @@ export async function reviewProduct(
   const omitDiscount = originalPrice !== undefined;
   if (omitDiscount && (options.action !== 'approve' || !Number.isSafeInteger(originalPrice) || originalPrice <= 0))
     throw new ProductReviewConflictError('Select a valid previous price to leave out during approval.');
-  const authority = options.form || omitDiscount ? await staffMutationGuard(database, options.actorId,
-    options.action === 'publish' ? 'product.publish' : 'product.review',
-    ProductReviewConflictError, options.action === 'unpublish' || omitDiscount ? 'super_admin' : undefined) : null;
   if (options.action === 'unpublish') {
     const allowed = await database.prepare(
       `SELECT 1 FROM users JOIN user_roles ON user_roles.user_id = users.id
@@ -1369,6 +1366,10 @@ export async function reviewProduct(
     ).bind(options.actorId).first();
     if (!allowed) throw new ProductReviewConflictError('Only an active Super Admin can unpublish products.');
   }
+  const authority = await staffMutationGuard(database, options.actorId,
+    options.action === 'publish' ? 'product.publish' : 'product.review',
+    ProductReviewConflictError, options.action === 'unpublish' || omitDiscount ? 'super_admin' : undefined);
+  const canReviewShop = (ownerId: string) => ownerId !== options.actorId || authority.role === 'super_admin';
   const catalogDigest = options.form ? await digestFormRequest({ productId: options.productId,
     actorId: options.actorId, action: options.action, reason: options.reason,
     versionId: options.form.versionId, answers: options.form.answers,
@@ -1385,7 +1386,7 @@ export async function reviewProduct(
           WHERE products.id=? LIMIT 1`).bind(options.productId)
           .first<{ status: ProductStatus; requestId: string | null; sellerUserId: string }>();
         if (currentReplay?.status !== transition.to || currentReplay.requestId !== options.requestId ||
-          currentReplay.sellerUserId === options.actorId)
+          !canReviewShop(currentReplay.sellerUserId))
           throw new Error('The product has changed after the prior review.');
         return transition.to;
       }
@@ -1395,17 +1396,17 @@ export async function reviewProduct(
   }
   const current = await database
     .prepare(
-      `SELECT products.status, seller_profiles.user_id AS sellerUserId, products.compare_at_price_paisa AS compareAtPricePaisa
+      `SELECT products.status, products.seller_id AS sellerId, seller_profiles.user_id AS sellerUserId, products.compare_at_price_paisa AS compareAtPricePaisa
        FROM products
        INNER JOIN seller_profiles ON seller_profiles.id = products.seller_id
        WHERE products.id = ? LIMIT 1`,
     )
     .bind(options.productId)
-    .first<{ status: ProductStatus; sellerUserId: string; compareAtPricePaisa: number | null }>();
+    .first<{ status: ProductStatus; sellerId: string; sellerUserId: string; compareAtPricePaisa: number | null }>();
   if (!current) throw new ProductReviewConflictError('Product not found.');
-  if (current.sellerUserId === options.actorId) {
+  if (!canReviewShop(current.sellerUserId)) {
     throw new ProductReviewConflictError(
-      'Staff cannot review their own product.',
+      'Only a Super Admin can review a product from their own shop.',
     );
   }
   if (
@@ -1441,8 +1442,9 @@ export async function reviewProduct(
         transition.from,
         ...(omitDiscount ? [originalPrice] : []),
       ),
-    ...(options.form || omitDiscount ? productActionGuard(database, `EXISTS(SELECT 1 FROM products WHERE id=?
-      AND status=? AND review_request_id=?)`, [options.productId, transition.to, options.requestId]) : []),
+    ...productActionGuard(database, `EXISTS(SELECT 1 FROM products p JOIN seller_profiles s ON s.id=p.seller_id
+      WHERE p.id=? AND p.status=? AND p.review_request_id=? AND p.seller_id=? AND s.user_id=?)`,
+      [options.productId, transition.to, options.requestId, current.sellerId, current.sellerUserId]),
     database
       .prepare(
         `INSERT INTO moderation_events (
@@ -1488,7 +1490,7 @@ export async function reviewProduct(
       requestId: options.requestId, versionId: options.form.versionId,
       subjectType: 'product', subjectId: options.productId, actorId: options.actorId,
       answers: options.form.answers, now: options.now })] : []),
-    ...(authority?.statements ?? []),
+    ...authority.statements,
   ];
   statements.push(...productActionGuard(database,'NOT EXISTS(SELECT 1 FROM product_publication_links WHERE product_id=?)',[options.productId]));
   let results;

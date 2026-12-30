@@ -17,11 +17,11 @@ type Choice = keyof typeof labels;
 const descriptions = {
   check: 'Test every key with sample data. This opens no seller files.',
   protect:
-    'Check the current file and keys. Another Super Admin must approve the new copy within 30 minutes.',
+    'Check the current file and keys. You can approve the copy yourself within 30 minutes. The file in use stays the same until you approve.',
   recoverOriginal:
-    'Check the first file against the saved record. Another Super Admin must approve a new protected copy.',
+    'Check the original against the saved record. You can approve a new protected copy in the next step.',
   recoverPrevious:
-    'Check the earlier protected copy against the saved record. Another Super Admin must approve a new protected copy.',
+    'Check the earlier copy against the saved record. You can approve a new protected copy in the next step.',
   approve:
     'Make a new copy with the current key. We will switch readers to it only after both sets of keys open it. Older files will stay in storage.',
   cancel: 'Close this request. The file in use will stay the same.',
@@ -196,10 +196,10 @@ function Actions({
             ? 'Copies are paused. You can still cancel this request.'
             : row.pending.stale
               ? 'This request is out of date. Cancel it to start again.'
-              : !info.configured || !info.reviewer
-                ? 'Check the keys and staff access above before approval.'
+              : !info.configured
+                ? 'Check the keys and storage above before approval.'
                 : row.pending.own
-                  ? 'Another Super Admin must review your request.'
+                  ? 'You requested this copy. Check the document number and source, then confirm again to approve it.'
                   : 'Check the source and approve before the time below.'}
         </p>
         {info.enabled && !row.pending.stale && (
@@ -207,9 +207,7 @@ function Actions({
         )}
         <div className="flex flex-wrap gap-2">
           {info.enabled &&
-            !row.pending.own &&
             !row.pending.stale &&
-            info.reviewer &&
             info.configured &&
             pick('approve')}
           {pick('cancel')}
@@ -218,7 +216,6 @@ function Actions({
     );
   if (!info.configured) return null;
   if (!row) return pick('check');
-  if (!info.reviewer) return null;
   return (
     <div className="flex flex-wrap items-start gap-3">
       {pick('protect')}
@@ -336,12 +333,6 @@ export function ProofMaintenance({
             earlier files for missing keys before a copy.
           </p>
         )}
-        {!info.reviewer && (
-          <p className="rounded-lg bg-amber-50 p-3">
-            A second active Super Admin is needed to approve a copy. Ask the
-            account owner to check staff access.
-          </p>
-        )}
         {!info.enabled ? (
           <p>
             Checks and copies are paused. A Super Admin can turn on “Protect
@@ -390,8 +381,11 @@ export function ProofMaintenance({
         {info.pending > 0 && (
           <p>Open requests come first, including any that have expired.</p>
         )}
-        {info.enabled && info.configured && info.reviewer && (
-          <p>Request a new copy to use the latest key.</p>
+        {info.enabled && info.configured && (
+          <p>
+            Request one copy at a time. You can approve your own request within
+            30 minutes. Enter your password again to confirm the switch.
+          </p>
         )}
         <ul className="divide-y divide-[#dfd5c8]">
           {info.rows.map((row) => (
@@ -402,7 +396,6 @@ export function ProofMaintenance({
                 info.revision,
                 info.enabled,
                 info.configured,
-                info.reviewer,
                 row.pending?.stale,
               ].join(':')}
               className="grid min-w-0 gap-2 py-4"

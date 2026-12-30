@@ -1181,7 +1181,7 @@ export async function changeInventory(
           snapshot.raw
       )
         throw new InventoryError(
-          'The shop or stock record does not match the last receipt. Ask another Super Admin to check the history.',
+          'The shop or stock record does not match the last receipt. Check the shop owner and stock history before trying again.',
         );
       statements.push(
         ...offerGuard(db, `EXISTS(${lotProof} AND HEX(a.next_json)=HEX(?))`, [

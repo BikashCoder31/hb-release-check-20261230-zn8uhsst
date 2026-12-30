@@ -8,7 +8,6 @@ import { controlPanel, saveControl } from '../lib/control-centre/management';
 import {
   parseRule,
   needsConfirmation,
-  requiresIndependentReview,
   prerequisites,
   initialRule,
   featureKeys,
@@ -118,8 +117,8 @@ void test('a delivery budget is checked again if another order spends money befo
   const f = makeDatabase();
   try {
     const now = Date.now();
-    f.sqlite.exec(`INSERT INTO user_roles VALUES('operator','super_admin');
-    ALTER TABLE orders ADD COLUMN delivery_rate_snapshot_json TEXT;
+    f.sqlite
+      .exec(`ALTER TABLE orders ADD COLUMN delivery_rate_snapshot_json TEXT;
     CREATE TABLE order_delivery_shipment_allocations(order_id TEXT,allocation_source TEXT,shipment_ordinal INTEGER);
     UPDATE orders SET delivery_rate_snapshot_json='{"subsidy":{"amountPaisa":7500}}';
     INSERT INTO order_delivery_shipment_allocations VALUES('past','platform-delivery-offer-v1',1),('past','platform-delivery-offer-v1',2);
@@ -137,7 +136,11 @@ void test('a delivery budget is checked again if another order spends money befo
       rule,
       reason: 'Check the full remaining discount',
     };
-    await saveControl(f.db, 'owner', proposal, now);
+    await assert.rejects(
+      saveControl(f.db, 'owner', proposal, now, [], false),
+      /review steps/,
+    );
+    await saveControl(f.db, 'owner', proposal, now, [], true);
     const request = (await controlPanel(f.db, now + 1)).requests[0];
     assert.equal(request.change.key, key);
     f.sqlite
@@ -149,6 +152,11 @@ void test('a delivery budget is checked again if another order spends money befo
       decision: 'approve',
       reason: 'Check remaining total',
     };
+    await assert.rejects(
+      saveControl(f.db, 'owner', review, now + 2),
+      /full discount/,
+    );
+    f.sqlite.exec("INSERT INTO user_roles VALUES('operator','super_admin')");
     await assert.rejects(
       saveControl(f.db, 'operator', review, now + 2),
       /full discount/,
@@ -719,22 +727,23 @@ void test('every control supports an audited pause and restore, with shop scope 
         );
         continue;
       }
-      if (requiresIndependentReview(key, { ...original, mode: 'on' }, starts)) {
-        await assert.rejects(
-          saveControl(
-            f.db,
-            'owner',
-            { ...pause, key, rule: { ...original, mode: 'on' }, starts },
-            now,
-          ),
-          /second Super Admin/,
+      const approve = async () => {
+        const panel = await controlPanel(f.db, now);
+        assert.equal(panel.secondReviewer, false);
+        const request = panel.requests.find((r) => r.change.key === key);
+        assert.ok(request, key);
+        await saveControl(
+          f.db,
+          'owner',
+          {
+            key,
+            id: request.id,
+            decision: 'approve',
+            reason: 'Checked the exact setting and time',
+          },
+          now + 1,
         );
-        assert.equal(
-          (await readControl(f.db, key, 'one', starts)).enabled,
-          false,
-        );
-        continue;
-      }
+      };
       for (const parent of prerequisites(key).reverse()) {
         const current = await readControl(f.db, parent, 'one', now);
         if (current.setting.rule.mode === 'on') continue;
@@ -820,6 +829,21 @@ void test('every control supports an audited pause and restore, with shop scope 
         },
         now,
       );
+      if (
+        [
+          'returnExtensions',
+          'ncmWeights',
+          'packingPhotos',
+          'assistedPacking',
+        ].includes(key)
+      ) {
+        assert.equal(
+          (await readControl(f.db, key, 'one', starts)).enabled,
+          false,
+          key,
+        );
+        await approve();
+      }
       await assert.rejects(f.db.batch(before.guards()));
       assert.equal(
         (await readControl(f.db, key, 'one', starts - 1)).enabled,
@@ -845,6 +869,7 @@ void test('every control supports an audited pause and restore, with shop scope 
         },
         now,
       );
+      if (key === 'ncmWeights') await approve();
       const restored = await readControl(f.db, key, 'one', starts + 1);
       assert.deepEqual(restored.setting.rule, original, key);
       assert.equal(restored.setting.planned, null, key);
@@ -1053,7 +1078,7 @@ void test('approval requests freeze the change, survive a refused decision and c
     };
     await assert.rejects(
       saveControl(f.db, 'owner', enable, now, [], false),
-      /review team/,
+      /review steps/,
     );
     await saveControl(f.db, 'owner', enable, now);
     const getPanel = () => controlPanel(f.db, now + 1);
@@ -1072,8 +1097,12 @@ void test('approval requests freeze the change, survive a refused decision and c
       reason: 'Checked pilot list',
     };
     await assert.rejects(
-      saveControl(f.db, 'owner', answer),
-      /Another Super Admin/,
+      saveControl(f.db, 'operator', { ...answer, decision: 'withdraw' }),
+      /Only the sender/,
+    );
+    await assert.rejects(
+      saveControl(f.db, 'owner', { ...answer, decision: 'decline' }),
+      /Withdraw/,
     );
     await assert.rejects(
       saveControl(f.db, 'operator', { ...answer, rule: pause.rule }),
@@ -1119,6 +1148,60 @@ void test('approval requests freeze the change, survive a refused decision and c
   } finally {
     f.dispose();
   }
+});
+void test('the sender can approve a protected change with another owner active, but setup and start time are checked again', async (t) => {
+  const f = makeDatabase();
+  t.after(() => f.dispose());
+  f.sqlite.exec("INSERT INTO user_roles VALUES('operator','super_admin')");
+  const now = Date.now();
+  const key = 'proofMaintenance';
+  const starts = now + 300000;
+  const proposal = {
+    ...pause,
+    key,
+    starts,
+    rule: { ...initialRule(key), mode: 'on' },
+    reason: 'Test protected copies',
+  };
+  await saveControl(f.db, 'owner', proposal, now, [], true, async () => null);
+  const [pending] = (await controlPanel(f.db, now)).requests;
+  const decision = {
+    key,
+    id: pending.id,
+    decision: 'approve',
+    reason: 'Checked recovery',
+  };
+  const decide = (at: number, issue: string | null = null) =>
+    saveControl(f.db, 'owner', decision, at, [], undefined, async () => issue);
+  await assert.rejects(decide(now + 1, 'Check storage'), /Check storage/);
+  await assert.rejects(decide(starts), /ended/);
+  assert.equal((await readControl(f.db, key, null, starts)).enabled, false);
+  assert.equal((await controlPanel(f.db, now + 2)).requests[0].id, pending.id);
+  await decide(now + 3);
+  await assert.rejects(decide(now + 4), /ended/);
+  assert.equal((await readControl(f.db, key, null, starts - 1)).enabled, false);
+  assert.equal((await readControl(f.db, key, null, starts)).enabled, true);
+  const saved = await controlPanel(f.db, now + 4);
+  assert.equal(saved.requests.length, 0);
+  assert.equal(saved.history.length, 1);
+  assert.deepEqual(saved.history[0].request, {
+    actor: 'Owner',
+    at: now,
+    reason: proposal.reason,
+  });
+  assert.equal(saved.history[0].actor, 'Owner');
+  assert.equal(saved.history[0].reason, decision.reason);
+  assert.deepEqual(
+    f.sqlite
+      .prepare('SELECT action,actor_id FROM audit_logs ORDER BY rowid')
+      .all()
+      .map((r) => [r.action, r.actor_id]),
+    [
+      ['control.requested', 'owner'],
+      ['control.approved', 'owner'],
+      ['control.changed', 'owner'],
+    ],
+  );
 });
 void test('decline, withdraw, expiry, and a later urgent pause all keep an old request from reopening orders', async () => {
   const f = makeDatabase();

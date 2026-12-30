@@ -19,7 +19,7 @@ import { listAdminOrderParcels } from '../lib/operations/parcels';
 import { findOrderTracking } from '../lib/db/repositories/order-tracking';
 
 void test(
-  'Two staff enable combined shipping, approve one pickup and show both buyer tracking cards on phone and desktop',
+  'Super Admin works alone or with a reviewer to enable, approve and track shared pickups on phone and desktop',
   { timeout: 120000 },
   async () => {
     // Substitute only the signed-in test session and password proof.
@@ -110,7 +110,7 @@ void test(
         { width, returning: false },
         { width, returning: true },
       ])) {
-        const f = await combinedFixture();
+        const f = await combinedFixture(true, { solo: !returning });
         state.actor = 'owner';
         state.db = f.database;
         const page = await browser.newPage({
@@ -219,55 +219,60 @@ void test(
             .fill('Test the shared pickup process.');
           await button('Preview change').click();
           await page.getByLabel('Your password').fill('fixture proof');
-          await button('Send for approval').click();
-          await button('Check pending changes · 1').waitFor();
-          state.actor = 'reviewer';
-          if (width === 320 && !returning) {
-            // The last valid manual courier disappears after the preview.
-            const pending = (await controlPanel(f.db)).requests.find(
-              (r) => r.change.key === 'combinedShipping',
-            )!;
-            await saveDeliveryPartner(f.db, 'owner', {
-              ...f.partner,
-              status: 'not_in_use',
-              expectedRevision: 1,
-              requestId: 'stop-before-approval',
-            });
-            const blocked = await settings.POST(
-              post(
-                '/api/admin/control-centre',
-                {
-                  key: 'combinedShipping',
-                  decision: 'approve',
-                  id: pending.id,
-                  reason: 'Check setup again before approval.',
-                  password: 'fixture proof',
-                },
-                state.actor,
-              ),
-            );
-            assert.equal(blocked.status, 409);
-            assert.match(await blocked.text(), /manual courier/);
-            assert.equal((await f.desk()).active, false);
-            await saveDeliveryPartner(f.db, 'owner', {
-              ...f.partner,
-              expectedRevision: 2,
-              requestId: 'restore-before-approval',
-            });
+          if (!returning) {
+            await button('Confirm change').click();
+            await page.getByText('Send parcels together saved.').waitFor();
+          } else {
+            await button('Send for approval').click();
+            await button('Check pending changes · 1').waitFor();
+            state.actor = 'reviewer';
+            if (width === 320) {
+              // The last valid manual courier disappears after the preview.
+              const pending = (await controlPanel(f.db)).requests.find(
+                (r) => r.change.key === 'combinedShipping',
+              )!;
+              await saveDeliveryPartner(f.db, 'owner', {
+                ...f.partner,
+                status: 'not_in_use',
+                expectedRevision: 1,
+                requestId: 'stop-before-approval',
+              });
+              const blocked = await settings.POST(
+                post(
+                  '/api/admin/control-centre',
+                  {
+                    key: 'combinedShipping',
+                    decision: 'approve',
+                    id: pending.id,
+                    reason: 'Check setup again before approval.',
+                    password: 'fixture proof',
+                  },
+                  state.actor,
+                ),
+              );
+              assert.equal(blocked.status, 409);
+              assert.match(await blocked.text(), /manual courier/);
+              assert.equal((await f.desk()).active, false);
+              await saveDeliveryPartner(f.db, 'owner', {
+                ...f.partner,
+                expectedRevision: 2,
+                requestId: 'restore-before-approval',
+              });
+            }
+            await page.reload();
+            await button('Approvals').click();
+            await page
+              .getByRole('combobox', { name: 'Decision', exact: true })
+              .selectOption('approve');
+            await page
+              .getByLabel('Reason for this decision')
+              .fill('Verified the operating controls.');
+            await page.getByLabel('Your password').fill('fixture proof');
+            await button('Approve change').click();
+            await page
+              .getByText('Send parcels together approved and saved.')
+              .waitFor();
           }
-          await page.reload();
-          await button('Approvals').click();
-          await page
-            .getByRole('combobox', { name: 'Decision', exact: true })
-            .selectOption('approve');
-          await page
-            .getByLabel('Reason for this decision')
-            .fill('Verified the operating controls.');
-          await page.getByLabel('Your password').fill('fixture proof');
-          await button('Approve change').click();
-          await page
-            .getByText('Send parcels together approved and saved.')
-            .waitFor();
           state.actor = 'owner';
           await desk();
           const save = async (name: string) => {
@@ -278,7 +283,7 @@ void test(
             await fit();
             await button(name).click();
           };
-          await button('Send for review').click();
+          await button('Save quote').click();
           await page
             .getByRole('combobox', { name: /Courier/ })
             .selectOption('hand');
@@ -286,15 +291,20 @@ void test(
           await page.getByLabel(/Quoted fee/).fill('145.25');
           await page.getByLabel('Quote number').fill('TEST-001');
           await page.getByLabel('Outer seal number').fill('SEAL-002');
-          await save('Send for review');
-          await page.getByText(/Ask a different Super Admin/).waitFor();
-          assert.equal(await button('Approve pickup').count(), 0);
-          state.actor = 'reviewer';
-          await desk();
+          await save('Save quote');
+          await button('Approve pickup').waitFor();
+          assert.equal(await button('Record pickup').count(), 0);
+          if (returning) {
+            state.actor = 'reviewer';
+            await desk();
+          }
           await page.getByText(/Quote NPR 145.25/).waitFor();
           await button('Approve pickup').click();
           await save('Approve pickup');
           await button('Record pickup').waitFor();
+          const approved = (await f.desk()).rows[0].plan!;
+          assert.equal(approved.maker, 'owner');
+          assert.equal(approved.reviewer, returning ? 'reviewer' : 'owner');
           await page.goto(origin + '/parcels');
           await page.getByText(/One pickup is approved/).waitFor();
           assert.equal(await page.getByRole('combobox').count(), 0);

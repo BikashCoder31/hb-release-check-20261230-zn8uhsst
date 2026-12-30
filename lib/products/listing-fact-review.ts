@@ -14,13 +14,22 @@ class FactPermissionError extends OfferError {
   }
 }
 
-const independent =
-  'EXISTS(SELECT 1 FROM products p JOIN seller_profiles s ON s.id=p.seller_id WHERE p.id=? AND s.user_id<>?)';
+type FactSource = { productId: string; draftId: string; ownerId: string };
+
+// The submitted draft must still belong to the shop selling this product.
+// The reviewer may also be that owner, but needs current Super Admin access.
+const matchedSource = `EXISTS(SELECT 1 FROM products p
+  JOIN seller_profiles s ON s.id=p.seller_id
+  JOIN product_publication_links l ON l.product_id=p.id
+  JOIN product_intake_drafts d ON d.id=l.draft_id AND d.seller_id=s.id
+  WHERE p.id=? AND d.id=? AND d.owner_id=? AND s.user_id=d.owner_id)`;
+const sourceValues = (candidate: FactSource) =>
+  [candidate.productId, candidate.draftId, candidate.ownerId];
 
 export async function canVerifyListingFacts(
   db: D1Database,
   actor: string,
-  productId: string,
+  candidate: FactSource,
 ) {
   if (!(await showControl(db, 'verifyListingFacts'))) return false;
   try {
@@ -33,8 +42,8 @@ export async function canVerifyListingFacts(
     );
     return Boolean(
       await db
-        .prepare('SELECT 1 WHERE ' + independent)
-        .bind(productId, actor)
+        .prepare('SELECT 1 WHERE ' + matchedSource)
+        .bind(...sourceValues(candidate))
         .first(),
     );
   } catch (error) {
@@ -50,10 +59,7 @@ type CheckedMaterials = {
 export async function reviewListingFacts(
   db: D1Database,
   actor: string,
-  candidate: {
-    productId: string;
-    ownerId: string;
-  },
+  candidate: FactSource,
   snapshot: IntakeSnapshot,
   facts: FactCheck | undefined,
   approved: boolean,
@@ -79,19 +85,18 @@ export async function reviewListingFacts(
           'New checks are paused. Refresh before approving this item.',
         );
       if (
-        candidate.ownerId === actor ||
         !(await db
-          .prepare('SELECT 1 WHERE ' + independent)
-          .bind(candidate.productId, actor)
+          .prepare('SELECT 1 WHERE ' + matchedSource)
+          .bind(...sourceValues(candidate))
           .first())
       )
         throw new FactPermissionError(
-          'A different Super Admin must check these details.',
+          'The shop or product changed. Open the latest submission to check the proof.',
         );
       guards.push(
         ...authority.statements,
         ...control.guards(),
-        ...offerGuard(db, independent, [candidate.productId, actor]),
+        ...offerGuard(db, matchedSource, sourceValues(candidate)),
       );
     }
   }

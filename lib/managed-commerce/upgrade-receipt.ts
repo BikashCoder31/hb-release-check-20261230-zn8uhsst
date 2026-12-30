@@ -130,7 +130,6 @@ export async function ownerUpgradeAction(
     amount = quote.due;
     if (
       row.reviewer === actorId ||
-      row.reviewer === quote.helperId ||
       !amount ||
       amount !== body.amount ||
       row.paid

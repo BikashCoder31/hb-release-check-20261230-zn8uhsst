@@ -47,7 +47,7 @@ import {
 import { directory, updateNames } from '@/lib/control-centre/directory';
 import {
   hasResponseWindow,
-  requiresIndependentReview,
+  requiresReview,
   needsConfirmation,
   currentSetting,
   type GiftOptions,
@@ -1105,9 +1105,7 @@ export function ControlCentre({
       )}
       {view === 'Approvals' && (
         <section className="space-y-3" aria-label="Feature approvals">
-          <h2 className="font-bold">
-            Changes waiting for a second Super Admin
-          </h2>
+          <h2 className="font-bold">Changes waiting for approval</h2>
           <p className="text-sm">
             Each request lasts up to one day. If the setting changes first,
             check it again and send a new request. Times are shown in Nepal
@@ -1282,7 +1280,7 @@ function impact(
   if (name === 'accountProtection')
     return 'Only the links in My account change. People can still open their security and privacy settings.';
   if (name === 'proofMaintenance')
-    return 'Only Super Admin can use this tool. Each copy needs a second Super Admin to approve it.';
+    return 'Only Super Admin can use this tool. You can check and approve each copy yourself.';
   if (!features[name].shops)
     return 'Who uses this · ' + audience[name].join(' · ');
   const { changed, packing } = affectedShops(panel, name, rule, at, setup);
@@ -1386,16 +1384,13 @@ function Editor({
     preview?.starts ?? panel.now,
     preview?.rule,
   );
-  const missingReviewer =
-    !!preview &&
-    !panel.secondReviewer &&
-    requiresIndependentReview(name, preview.rule, preview.starts);
   const blocked =
-    missingReviewer ||
-    (!!warning && !!preview && ['on', 'selected'].includes(preview.rule.mode));
+    !!warning && !!preview && ['on', 'selected'].includes(preview.rule.mode);
   const protectedChange =
     preview && needsConfirmation(name, preview.rule, preview.starts);
-  const forReview = protectedChange && panel.secondReviewer;
+  const forReview =
+    !!preview &&
+    requiresReview(name, preview.rule, preview.starts, panel.secondReviewer);
   async function confirm() {
     if (!preview || busy || blocked) return;
     setBusy(true);
@@ -1416,7 +1411,7 @@ function Editor({
           ...(protectedChange
             ? {
                 password: password.current?.value,
-                expectsReview: panel.secondReviewer,
+                expectsReview: forReview,
               }
             : {}),
         }),
@@ -1433,7 +1428,7 @@ function Editor({
         saved(
           next,
           feature.name +
-            ' sent for review. The current choice stays in place until a second Super Admin approves.',
+            ' sent for review. Open Approvals to check and approve it yourself. The current setting stays in place until approval.',
         );
         return;
       }
@@ -1581,8 +1576,8 @@ function Editor({
               <div className="rounded-xl bg-[#fff5df] p-3 space-y-2">
                 <p>
                   {forReview
-                    ? 'A second Super Admin must check this change. The old setting stays in place until then.'
-                    : 'You are the only active Super Admin. Confirm your password to save this change.'}
+                    ? 'Enter your password to send this change. You can approve it yourself in Approvals. The current setting stays in place until approval.'
+                    : 'Enter your password to save this change.'}
                 </p>
                 <label className="block font-semibold">
                   Your password
@@ -1975,17 +1970,7 @@ function Editor({
             {error}
           </p>
         )}
-        {missingReviewer && (
-          <p className="rounded-xl bg-[#fff5df] p-3">
-            A different Super Admin must approve this change.{' '}
-            <Link className="font-semibold underline" href="/admin/team">
-              Check team access
-            </Link>{' '}
-            first. You can still pause this feature now.
-          </p>
-        )}
         {blocked &&
-          !missingReviewer &&
           (name !== 'reviewRewards' || setup?.rewardLedger !== false) && (
             <p className="font-semibold">
               Complete the setup above before turning this on. You can still
@@ -2057,7 +2042,7 @@ function Approval({
     ? setupNote(key, setup, change.starts ?? now, rule)
     : null;
   const mine = request.actor === actor;
-  const [choice, choose] = useState(mine ? 'withdraw' : '');
+  const [choice, choose] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deadline = Math.min(
@@ -2065,11 +2050,12 @@ function Approval({
     change.starts ?? request.expires,
     change.currentStart ?? request.expires,
   );
-  const label = mine
-    ? 'Withdraw request'
-    : choice === 'decline'
-      ? 'Decline request'
-      : 'Approve change';
+  const label =
+    choice === 'withdraw'
+      ? 'Withdraw request'
+      : choice === 'decline'
+        ? 'Decline request'
+        : 'Approve change';
   return (
     <article className="max-w-2xl space-y-3 rounded-2xl border bg-white p-4 text-sm [overflow-wrap:anywhere]">
       <h3 className="text-base font-bold">{feature.name}</h3>
@@ -2108,8 +2094,8 @@ function Approval({
         <SetupFacts feature={key} setup={setup} now={now} />
         {warning && (
           <p className="rounded-lg bg-[#fff5df] p-3">
-            {warning} Check setup before approving. You can still decline or
-            withdraw.
+            {warning} Check setup before approving. You can still{' '}
+            {mine ? 'withdraw' : 'decline'} this request.
           </p>
         )}
       </div>
@@ -2155,7 +2141,7 @@ function Approval({
                     ? change.starts
                       ? ' approved and scheduled.'
                       : ' approved and saved.'
-                    : mine
+                    : choice === 'withdraw'
                       ? ' withdrawn. The setting stays the same.'
                       : ' declined. The setting stays the same.'),
               );
@@ -2170,32 +2156,31 @@ function Approval({
             }
           }}
         >
-          <p>Decide before {taskTime(deadline)}.</p>
-          {mine ? (
-            <p>
-              Another Super Admin must check your request. You can withdraw it
-              and keep the current setting.
-            </p>
-          ) : (
-            <label className="block font-semibold">
-              Decision
-              <select
-                className={field}
-                value={choice}
-                required
-                disabled={busy}
-                onChange={(e) => choose(e.target.value)}
-              >
-                <option value="">Choose a decision</option>
-                <option disabled={!!warning} value="approve">
-                  Approve as shown
+          <p>Decide before {taskTime(deadline)} Nepal time.</p>
+          <label className="block font-semibold">
+            Decision
+            <select
+              className={field}
+              value={choice}
+              required
+              disabled={busy}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">Choose a decision</option>
+              <option disabled={!!warning} value="approve">
+                Approve as shown
+              </option>
+              {mine ? (
+                <option value="withdraw">
+                  Withdraw and keep the current setting
                 </option>
+              ) : (
                 <option value="decline">
                   Decline and keep the current setting
                 </option>
-              </select>
-            </label>
-          )}
+              )}
+            </select>
+          </label>
           {choice && (
             <>
               <label className="block font-semibold">
@@ -2207,6 +2192,9 @@ function Approval({
                   required
                 />
               </label>
+              {mine && (
+                <p>Enter your password again to confirm your decision.</p>
+              )}
               <label className="block font-semibold">
                 Your password
                 <input

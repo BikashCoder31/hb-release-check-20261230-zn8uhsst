@@ -209,8 +209,8 @@ export async function reviewRouteTransition(db:D1Database,input:{applicationId:s
   const statements:D1PreparedStatement[]=[...authority.statements,...guard(db,`EXISTS(SELECT 1 FROM seller_route_transition_applications WHERE id=? AND version=? AND status='submitted' AND requested_by=?)`,[row.id,row.version,row.requestedBy])];
   if(input.action==='approve') {
     const original=snapshot(row);const terms=await getRegisteredSellerTerms(db,input.now);
-    if(row.requestedBy===input.actorId||original.quote?.helperId===input.actorId)
-      throw new RouteTransitionError('A different active Super Admin must approve this request.');
+    if(row.requestedBy===input.actorId)
+      throw new RouteTransitionError('The maker cannot approve their own request.');
     statements.push(...guard(db,'EXISTS(SELECT 1 FROM seller_route_transition_applications WHERE id=? AND HEX(registered_terms_snapshot_json)=HEX(?))',[row.id,row.snapshotJson]));
     if(!await retainedRegisteredSellerTerms(terms,original))throw new RouteTransitionError('Seller terms changed. Request corrections and ask the maker to accept the current terms.');
     const current=await evidence(db,row.sellerId,original.evidence.map(item=>item.id),row.taxMode,input.now);
@@ -242,7 +242,7 @@ async function applyOne(db:D1Database,row:TransitionRow,now:number,invocation?:A
   await owner(db,row.sellerId,row.requestedBy,now);
   const current=await evidence(db,row.sellerId,original.evidence.map(item=>item.id),row.taxMode,now);
   if(JSON.stringify(current)!==JSON.stringify(original.evidence))throw new RouteTransitionError('Registration or tax evidence changed. Renew the private evidence review.');
-  if(!row.reviewedBy||row.reviewedBy===row.requestedBy||row.reviewedBy===original.quote?.helperId)throw new RouteTransitionError('This transition requires a recorded Super Admin decision.');
+  if(!row.reviewedBy||row.reviewedBy===row.requestedBy)throw new RouteTransitionError('This transition requires a recorded Super Admin decision.');
   const reviewer=await staffMutationGuard(db,row.reviewedBy,'seller.application.review',RouteTransitionError,'super_admin');
   const requestId=`route-transition-apply:${row.id}`;
   const acceptance=await prepareSellerCommissionAcceptance(db,{sellerId:row.sellerId,actorId:row.requestedBy,context:original.context,requestId,

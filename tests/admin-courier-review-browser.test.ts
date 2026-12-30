@@ -24,7 +24,7 @@ registerHooks({ resolve(specifier, context, next) {
   return mock[specifier] ? { url: 'data:text/javascript,' + encodeURIComponent(mock[specifier]), shortCircuit: true } : next(specifier, context);
 } });
 
-for (const operator of ['reviewer','cash-only']) void test(operator + ' keyboard review of a courier bank match keeps the original amount, verifies proof and saves exactly once', { timeout: 90_000 }, async t => {
+for (const [operator, ownOrder] of [['reviewer', false], ['cash-only', false], ['reviewer', true], ['cash-only', true]] as const) void test(operator + (ownOrder ? ' own order' : '') + ' keyboard review of a courier bank match checks eligibility and proof', { timeout: 90_000 }, async t => {
   const fixture = await incomingParcelFixture();
   t.after(fixture.dispose);
   assert.ok(fixture.sqlite.prepare('PRAGMA database_list').all().every(row => row.file === ''));
@@ -47,7 +47,9 @@ for (const operator of ['reviewer','cash-only']) void test(operator + ' keyboard
     payerReference: 'Original courier remittance', evidenceReference: 'FICTIONAL-BANK-PROOF',
     completedCreditConfirmed: true, conflictUserIds: [], reason: 'Checked the completed courier credit in the isolated statement fixture.',
   });
+  if (ownOrder) fixture.sqlite.prepare('UPDATE orders SET customer_id=? WHERE id=?').run(operator, fixture.orderId);
   const cash = await readCourierCashWorkspace(fixture.db, operator);
+  assert.equal(cash.parcels[0].canMatch, !ownOrder || operator === 'reviewer');
   const api = await import('../app/api/admin/payments/route');
   assert.equal(cash.totals.remainingPaisa, amount);
   const bundle = await build({
@@ -68,7 +70,7 @@ for (const operator of ['reviewer','cash-only']) void test(operator + ' keyboard
   });
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 845 } });
+  const page = await browser.newPage({ viewport: { width: ownOrder ? 1280 : 390, height: 845 } });
   page.setDefaultTimeout(8000);
   const failures: string[] = [];
   page.on('pageerror', event => failures.push(event.message));
@@ -88,6 +90,14 @@ for (const operator of ['reviewer','cash-only']) void test(operator + ' keyboard
   });
   await page.goto(origin);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  if (ownOrder && operator === 'cash-only') {
+    await page.getByText(/Only Super Admin can match cash/).waitFor();
+    assert.equal(await page.getByRole('checkbox', { name: 'Match ' + fixture.order.orderNumber }).count(), 0);
+    assert.equal(posts, 0);
+    assert.deepEqual(failures, []);
+    return;
+  }
+  if (ownOrder) await page.getByText(/This is your order or shop/).waitFor();
   await page.getByRole('checkbox', { name: 'Match ' + fixture.order.orderNumber }).check();
   const review = page.getByRole('button', { name: 'Review payment' });
   await page.getByLabel('Amount received in our bank').fill('0.01');
@@ -113,9 +123,11 @@ for (const operator of ['reviewer','cash-only']) void test(operator + ' keyboard
   assert.equal(after.totals.remainingPaisa, 0);
   assert.equal(after.totals.matchedBankPaisa, amount);
   assert.equal(after.parcels.length, 0);
-  assert.deepEqual(after.recentMatches.map(row => [row.orderId, row.parcelId, row.amountPaisa]), [
+  assert.deepEqual(after.recentMatches.map(row => [row.orderId, row.parcelId, row.amountPaisa]), ownOrder ? [] : [
     [fixture.orderId, fixture.jobId, amount],
   ]);
+  const audit = fixture.sqlite.prepare("SELECT next_json FROM audit_logs WHERE action='cod.company_receipt.reconciled' AND actor_id=? AND subject_id=?").get(operator, fixture.jobId)!;
+  assert.equal(JSON.parse(String(audit.next_json)).ownOrder, ownOrder);
   fixture.sqlite.prepare('UPDATE orders SET customer_id=? WHERE id=?').run(operator, fixture.orderId);
   assert.deepEqual((await readCourierCashWorkspace(fixture.db, operator)).recentMatches, []);
   assert.deepEqual(failures, []);

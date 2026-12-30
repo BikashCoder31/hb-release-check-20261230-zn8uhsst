@@ -213,7 +213,8 @@ void test(
                   const audience =
                     path === '/maker'
                       ? 'owner'
-                      : path === '/helper' || path === '/helper-queue'
+                      : !paid &&
+                          (path === '/helper' || path === '/helper-queue')
                         ? 'admin'
                         : 'super_admin';
                   const actor = f.ctx(audience).actorId;
@@ -467,6 +468,9 @@ void test(
             await go('/maker');
             if (mode !== 'self') {
               await page.getByText('Ask a staff member for help').click();
+              await page
+                .getByLabel('Choose a helper')
+                .selectOption(paid ? 'reviewer' : 'helper');
               await button('Invite helper').click();
               await page.getByText('Helper invited', { exact: true }).waitFor();
               await go('/helper-queue');
@@ -608,6 +612,9 @@ void test(
               await page
                 .getByText('Approved but payment is on hold', { exact: true })
                 .waitFor();
+              await page
+                .getByText(/You can record the payment even if you approved/)
+                .waitFor();
               assert.equal(
                 await button('Match credit and activate').count(),
                 0,
@@ -615,7 +622,7 @@ void test(
               await go('/maker');
               await page.getByText(/SAMPLE-BANK-012/).waitFor();
               await fits();
-              await credit();
+              await credit({ actor: 'reviewer' });
               await go('/review');
               await page.getByText(/Finance found one verified/).waitFor();
               await fits();

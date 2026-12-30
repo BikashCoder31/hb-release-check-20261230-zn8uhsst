@@ -11,6 +11,7 @@ import {
   checkedProof,
   copyKey,
   proofUuid,
+  readProofSelection,
   writeCheckedProofCopy,
   type Activation,
 } from './proof-current';
@@ -104,6 +105,7 @@ type Entry = {
   action: string;
   at: number;
   payload: string;
+  requestId: string;
 };
 type Document = {
   id: string;
@@ -119,25 +121,71 @@ const decisions =
   "subject_type='seller_document' AND action IN ('proof.prepared.saved','proof.cancelled.saved','proof.activated.saved')";
 const events = `${decisions} AND subject_id=?
   ORDER BY created_at DESC,id DESC LIMIT 1`;
-const latest = (db: D1Database, id: string) =>
-  db
+async function latest(db: D1Database, id: string) {
+  const { results } = await db
     .prepare(
-      'SELECT id,actor_id AS actor,action,created_at AS at,next_json AS payload FROM audit_logs WHERE ' +
-        events,
+      `SELECT id,actor_id AS actor,action,created_at AS at,next_json AS payload,request_id AS requestId
+       FROM audit_logs WHERE ${decisions} AND subject_id=? ORDER BY created_at DESC,id DESC LIMIT 2`,
     )
     .bind(id)
-    .first<Entry>();
-const proposalPair = `SELECT c.id,c.command_result_json AS receipt FROM audit_logs c
-  JOIN audit_logs p ON p.subject_type=c.subject_type AND p.subject_id=c.subject_id
-   AND p.actor_id=c.actor_id AND p.request_id=c.request_id AND p.created_at=c.created_at
-  WHERE p.id=? AND p.subject_type='seller_document' AND p.action='proof.prepared.saved'
-   AND c.action='proof.prepared' AND c.command_key IS NOT NULL`;
-async function proposalReceipt(db: D1Database, id: string) {
+    .all<Entry>();
+  return results[0]
+    ? { ...results[0], predecessor: results[1]?.id ?? null }
+    : null;
+}
+const proposalPair = `SELECT id,command_result_json AS receipt,command_key AS commandKey,command_digest AS digest
+  FROM audit_logs WHERE subject_type='seller_document' AND action='proof.prepared'
+  AND subject_id=? AND HEX(subject_id)=HEX(?) AND HEX(actor_id)=HEX(?) AND HEX(request_id)=HEX(?) AND created_at=?`;
+async function proposalReceipt(
+  db: D1Database,
+  id: string,
+  last: Entry & { predecessor: string | null },
+  pending: Proposal,
+) {
+  if (
+    !last.actor ||
+    !proofUuid(last.requestId) ||
+    !Number.isSafeInteger(last.at) ||
+    last.at > Date.now() ||
+    last.at + lifetime <= Date.now() ||
+    last.id !== (await successor(id, last.predecessor))
+  )
+    return null;
+  const values = [id, id, last.actor, last.requestId, last.at];
   const row = await db
     .prepare(proposalPair)
-    .bind(id)
-    .first<{ id: string; receipt: string }>();
-  return row && JSON.parse(row.receipt)?.id === id ? row : null;
+    .bind(...values)
+    .first<{
+      id: string;
+      receipt: string;
+      commandKey: string;
+      digest: string;
+    }>();
+  if (!row || JSON.parse(row.receipt)?.id !== last.id) return null;
+  // Reuse the original command contract. This binds the requester, document,
+  // source choice and control revision even when one person does both steps.
+  const original = await commandReceipt(
+    db,
+    {
+      actorId: last.actor,
+      requestId: last.requestId,
+      expectedRevision: last.predecessor,
+      now: last.at,
+    },
+    { action: 'proof.prepared', subjectType: 'seller_document', subjectId: id },
+    { action: pending.mode, controlRevision: pending.revision },
+  );
+  if (
+    !original.replayed ||
+    (original.result as { id?: unknown })?.id !== last.id
+  )
+    return null;
+  return () =>
+    offerGuard(
+      db,
+      `EXISTS(${proposalPair} AND id=? AND HEX(command_result_json)=HEX(?) AND HEX(command_key)=HEX(?) AND HEX(command_digest)=HEX(?))`,
+      [...values, row.id, row.receipt, row.commandKey, row.digest],
+    );
 }
 function request(row: Entry | null) {
   if (row?.action !== 'proof.prepared.saved') return null;
@@ -258,9 +306,6 @@ const historyLabels = {
   'proof.interrupted': 'Check stopped. Review the file in use.',
   'proof.copy_started': 'Copy started',
 } as const;
-const secondAdmin = `EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id
-  JOIN user_credentials c ON c.user_id=u.id
-  WHERE r.role='super_admin' AND u.status='active' AND u.id<>?)`;
 export async function proofInventory(
   db: D1Database,
   bindings: SellerProofBindings,
@@ -270,10 +315,6 @@ export async function proofInventory(
   const authority = await staff(db, actor);
   const control = await readControl(db, 'proofMaintenance');
   const setup = await proofRecoveryReadiness(db, bindings);
-  const reviewer = !!(await db
-    .prepare('SELECT 1 WHERE ' + secondAdmin)
-    .bind(actor)
-    .first());
   const counts = await proofRecordSummary(db);
   const pages = Math.max(1, Math.ceil(counts.total / 12));
   page = Number.isSafeInteger(page) ? Math.min(Math.max(1, page), pages) : 1;
@@ -301,10 +342,11 @@ export async function proofInventory(
       const canReview = !!(
         pending &&
         last?.actor &&
+        pending.active === (active?.id ?? null) &&
         (await staff(db, last.actor)
           .then(() => true)
           .catch(() => false)) &&
-        (await proposalReceipt(db, last.id).catch(() => null))
+        (await proposalReceipt(db, d.id, last, pending).catch(() => null))
       );
       return {
         id: d.id,
@@ -322,7 +364,6 @@ export async function proofInventory(
                 until: last.at + lifetime,
                 stale:
                   !canReview ||
-                  last.at + lifetime <= Date.now() ||
                   pending.revision !== control.setting.revision ||
                   (setup.ready &&
                     !(await recoverySamplesMatch(
@@ -361,7 +402,6 @@ export async function proofInventory(
     revision: control.setting.revision,
     configured: setup.ready,
     setup,
-    reviewer,
     rows,
     history: history.results.map((r) => ({
       title: historyLabels[r.action],
@@ -562,16 +602,17 @@ export async function saveProofMaintenance(
       await save({ count: checks.length, challenges: checks });
       return;
     }
-    const [document, active, last] = await Promise.all([
+    const [document, selection, last] = await Promise.all([
       db
         .prepare(
           'SELECT ' + projection + ' FROM seller_documents d WHERE d.id=?',
         )
         .bind(id)
         .first<Document>(),
-      activeProof(db, id),
+      readProofSelection(db, id),
       latest(db, id),
     ]);
+    const { active } = selection;
     if (
       !document ||
       document.id !== id ||
@@ -595,9 +636,16 @@ export async function saveProofMaintenance(
       steps.push(() =>
         offerGuard(
           db,
-          `EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND action=? AND created_at=?
+          `EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND action=? AND created_at=? AND HEX(request_id)=HEX(?)
           AND HEX(next_json)=HEX(?) AND HEX(COALESCE(actor_id,''))=HEX(?))`,
-          [last.id, last.action, last.at, last.payload, last.actor ?? ''],
+          [
+            last.id,
+            last.action,
+            last.at,
+            last.requestId,
+            last.payload,
+            last.actor ?? '',
+          ],
         ),
       );
     }
@@ -605,32 +653,31 @@ export async function saveProofMaintenance(
       await save({ proposal });
       return;
     }
-    if (mode(action)) steps.push(() => offerGuard(db, secondAdmin, [actor]));
+    steps.push(() =>
+      offerGuard(db, selection.guard.sql, selection.guard.values),
+    );
     if (action === 'approve') {
       if (
         !pending ||
         !last?.actor ||
-        last.actor === actor ||
+        last.requestId === requestId ||
         pending.revision !== controlRevision ||
-        pending.active !== (active?.id ?? null) ||
-        last.at + lifetime <= Date.now()
+        pending.active !== (active?.id ?? null)
       )
         throw stale();
-      const other = await staff(db, last.actor);
-      const paired = await proposalReceipt(db, last.id);
+      // The route reauthenticates each action. Check the requester's current
+      // permission too if someone else submitted the request.
+      if (last.actor !== actor) {
+        const requester = await staff(db, last.actor);
+        steps.push(() => requester.statements);
+      }
+      const paired = await proposalReceipt(db, id, last, pending);
       if (!paired) throw stale();
-      steps.push(
-        () =>
-          offerGuard(
-            db,
-            `EXISTS(${proposalPair} AND c.id=? AND HEX(c.command_result_json)=HEX(?))`,
-            [last.id, paired.id, paired.receipt],
-          ),
-        () => other.statements,
-        () =>
-          offerGuard(db, checkoutCommitClock(db) + ' < ?', [
-            last.at + lifetime,
-          ]),
+      steps.push(paired, () =>
+        offerGuard(db, `${checkoutCommitClock(db)} BETWEEN ? AND ?`, [
+          last.at,
+          last.at + lifetime - 1,
+        ]),
       );
     }
     const source = mode(action) ? action : pending!.mode;

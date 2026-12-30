@@ -592,7 +592,7 @@ export const features = {
     enabled: false,
     shops: true,
     description: 'Start a checked change for the same shop and owner.',
-    on: 'Each shop still needs checks, signed terms, fee clearance and independent review.',
+    on: 'Each shop still needs checks, signed terms, fee clearance and final review.',
     off: 'Stop new requests and activation. Keep corrections, cancellation, quotes and history.',
   },
   conversionAssistance: {
@@ -614,7 +614,7 @@ export const features = {
     shops: true,
     description:
       'Match a verified company bank credit to one approved seller fee.',
-    on: 'An independent reviewer must check the owner, exact amount and reference. Free requests still need no payment.',
+    on: 'Check the owner, exact amount and reference. Free requests still need no payment.',
     off: 'Pause new fee instructions and matching. Keep previous quotes, credits and open finance work.',
   },
   proofMaintenance: {
@@ -625,7 +625,7 @@ export const features = {
     shops: false,
     description:
       'Check recovery and make protected copies of older seller proofs.',
-    on: 'Two Super Admins check the work. Keep the original so a document can be recovered.',
+    on: 'Test recovery and approve each copy. Keep the original so the document can be recovered.',
     off: 'Pause new checks and copies. Keep access checks, saved copies and history.',
   },
   orderAdjustments: {
@@ -1053,13 +1053,18 @@ export type Change = {
   cancelled?: boolean;
   replaced?: Planned;
 };
-export const protectedControls: Feature[] = [
+// These changes always need a separate decision, even on a one-person team.
+// The sender can make that decision. An immediate pause stays available.
+const separateDecisions: Feature[] = [
   'returnExtensions',
   'warehouseBilling',
   'deliverySubsidy',
   'ncmWeights',
   'packingPhotos',
   'assistedPacking',
+];
+export const protectedControls: Feature[] = [
+  ...separateDecisions,
   'orders',
   'opening',
   'upgradeReview',
@@ -1073,22 +1078,15 @@ export const protectedControls: Feature[] = [
   'combinedShipping',
   'warehouseInventory',
 ];
-// Financial commitments, sensitive evidence and acting for a seller need
-// a second active owner. An immediate pause is always available.
-export function requiresIndependentReview(
+export function requiresReview(
   key: Feature,
   rule: Rule,
   starts: number | null,
+  secondReviewer: boolean,
 ) {
   return (
-    [
-      'ncmWeights',
-      'deliverySubsidy',
-      'warehouseBilling',
-      'packingPhotos',
-      'assistedPacking',
-      'returnExtensions',
-    ].includes(key) && needsConfirmation(key, rule, starts)
+    needsConfirmation(key, rule, starts) &&
+    (secondReviewer || separateDecisions.includes(key))
   );
 }
 export function needsConfirmation(

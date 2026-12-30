@@ -79,7 +79,7 @@ const stale =
   'The shop, agreement or fee changed. Reload this page before continuing.';
 const denied = () =>
   new ManagedMakerAuthorizationError(
-    'Use the current owner, chosen helper or an independent Super Admin.',
+    'Open this request as the owner, the chosen helper or a Super Admin who does not own this shop.',
   );
 const active = (status?: Status) =>
   status === 'submit' ||
@@ -149,15 +149,19 @@ async function inspect(db: D1Database, ctx: Context) {
           .first())
   )
     return null;
+  // Help grants only a note. A Super Admin checks waiting papers under
+  // their separate review permission before returning to the helper view.
+  const canHelp = state?.status === 'grant' || state?.status === 'note';
+  const assisting =
+    canHelp &&
+    state.helper?.id === actorId &&
+    (role === 'admin' || (role === 'super_admin' && !waiting));
   const staff: D1PreparedStatement[] = [];
   if (role !== 'owner') {
     if (
       !state ||
-      (role === 'admin' &&
-        (state.helper?.id !== actorId ||
-          !['grant', 'note'].includes(state.status))) ||
-      (role === 'super_admin' &&
-        (state.helper?.id === actorId ||
+      (!assisting &&
+        (role !== 'super_admin' ||
           (!active(state.status) && !complete && !record)))
     )
       return null;
@@ -180,14 +184,14 @@ async function inspect(db: D1Database, ctx: Context) {
   }
   // A pause must leave removal, earlier notes and the submitted quote intact.
   const assistance =
-    role !== 'super_admin' && !complete && !active(state?.status)
+    (role === 'owner' || assisting) && !complete && !active(state?.status)
       ? await readControl(db, 'conversionAssistance', sellerId, now).catch(
           () => null,
         )
       : null;
   const assistanceEnabled = control.enabled && !!assistance?.enabled;
   const savedEvidence =
-    record && !complete && role !== 'admin'
+    record && !complete && !assisting
       ? await conversionEvidence(
           ctx.storage,
           sellerId,
@@ -220,7 +224,6 @@ async function inspect(db: D1Database, ctx: Context) {
               state?.status === 'correct'),
         )
       : null);
-  const canHelp = state?.status === 'grant' || state?.status === 'note';
   const helper =
     state && (canHelp || active(state.status)) ? state.helper : null;
   const path = state?.status === 'note' ? 'assisted' : 'self';
@@ -238,7 +241,7 @@ async function inspect(db: D1Database, ctx: Context) {
         };
   const fingerprint = current?.fingerprint ?? state?.fingerprint ?? '';
   const payment =
-    quote.due && role !== 'admin'
+    quote.due && !assisting
       ? await conversionPayment(db, {
           sellerId,
           owner,
@@ -292,6 +295,7 @@ async function inspect(db: D1Database, ctx: Context) {
     );
   const view = {
     evidence,
+    assisting,
     key,
     revision,
     enabled: control.enabled,
@@ -325,7 +329,7 @@ async function inspect(db: D1Database, ctx: Context) {
     history: history.results
       .flatMap((row) => {
         const event = JSON.parse(row.data) as Entry;
-        if (role === 'admin' || event.owner !== owner) return [];
+        if (assisting || event.owner !== owner) return [];
         const plan = paidTiming(row, event.reviewer);
         const step = {
           at: row.at,
@@ -397,9 +401,10 @@ async function inspect(db: D1Database, ctx: Context) {
 export async function conversionPanel(db: D1Database, ctx: Context) {
   const info = await inspect(db, ctx);
   if (!info) return null;
-  if (ctx.role === 'admin' && !info.view.assistanceEnabled) return null;
+  if (info.view.assisting && !info.view.assistanceEnabled) return null;
   if (
     ctx.role === 'super_admin' &&
+    !(info.view.assisting && info.state?.status === 'grant') &&
     info.state?.evidence &&
     !active(info.state.status) &&
     info.state.status !== 'applied' &&
@@ -408,7 +413,7 @@ export async function conversionPanel(db: D1Database, ctx: Context) {
     return null;
   // An invited helper can send a note. They cannot see proof, bank facts,
   // the legal name, the maker's accepted document or older decisions.
-  if (ctx.role === 'admin')
+  if (info.view.assisting)
     return {
       ...info.view,
       evidence: null,
@@ -451,6 +456,7 @@ export async function changeConversion(
       : role === 'admin'
         ? ['note']
         : [
+            'note',
             'correct',
             'reject',
             'approve',
@@ -513,6 +519,7 @@ export async function changeConversion(
     });
   const receipt = await read();
   if (receipt.replayed) return;
+  if (action === 'note' && !view.assisting) throw denied();
   if (!current || view.revision !== revision || body.key !== view.key)
     throw new UpgradeConflict(stale);
   const continuing = state?.status === 'correct';
@@ -632,7 +639,6 @@ export async function changeConversion(
           helper.id,
           'seller.application.review',
           ManagedMakerAuthorizationError,
-          'admin',
         )
       ).statements,
     );
@@ -670,7 +676,6 @@ export async function changeConversion(
               info.helper.id,
               'seller.application.review',
               ManagedMakerAuthorizationError,
-              'admin',
             )
           ).statements,
         );
@@ -684,8 +689,7 @@ export async function changeConversion(
       if (
         !state?.agreement ||
         state.agreement.acceptedBy !== owner ||
-        state.agreement.context !== current.agreement.context ||
-        state.helper?.id === actorId
+        state.agreement.context !== current.agreement.context
       )
         throw denied();
       next.reviewer = actorId;

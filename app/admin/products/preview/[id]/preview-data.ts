@@ -65,27 +65,27 @@ export async function readProductPreviewSource(
     return draft ? { ...draft, actorId: actor.id, caseId: null } : null;
   }
 
-  const canReview = async () => {
+  const reviewRole = async () => {
     try {
-      await staffMutationGuard(db, actor.id, 'product.review', PreviewPermissionError);
-      return true;
+      return (await staffMutationGuard(db, actor.id, 'product.review', PreviewPermissionError)).role;
     } catch (error) {
-      if (error instanceof PreviewPermissionError) return false;
+      if (error instanceof PreviewPermissionError) return null;
       throw error;
     }
   };
-  if (!await canReview()) return null;
+  const role = await reviewRole();
+  if (!role) return null;
   const candidate = await db.prepare(`SELECT ${sourceColumns}
     FROM product_intake_cases c
     JOIN product_intake_drafts d ON d.id=c.draft_id
     JOIN product_intake_workspace_versions v ON v.id=c.version_id AND v.draft_id=d.id
     ${sellerJoin}
-    WHERE c.id=? AND d.owner_id<>?
+    WHERE c.id=? AND (d.owner_id<>? OR ?=1)
       AND NOT EXISTS(SELECT 1 FROM product_publication_candidates candidate
         JOIN product_publication_heads head ON head.current_version_id=candidate.id
         WHERE candidate.case_id=c.id AND candidate.workspace_version_id=v.id)`)
-    .bind(id, actor.id).first<PreviewSource>();
-  if (!candidate || !await canReview()) return null;
+    .bind(id, actor.id, Number(role === 'super_admin')).first<PreviewSource>();
+  if (!candidate || await reviewRole() !== role) return null;
   return { ...candidate, actorId: actor.id, caseId: id };
 }
 

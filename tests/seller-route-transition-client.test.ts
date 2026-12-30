@@ -49,7 +49,7 @@ void test('owned transition form retains current-terms acceptance and required a
     assert.equal(await form.locator('[name="custom.context_note"]').inputValue(),'Original private review context');
     await page.getByText('Read the English Registered Seller agreement · 9% commission',{exact:true}).waitFor();
     await form.getByRole('button',{name:'Retry original transition request'}).click();
-    await page.getByText(/Transition saved for independent review/).waitFor();
+    await page.getByText(/Request sent to Super Admin/).waitFor();
     assert.equal(sent.length,2);assert.deepEqual(sent[1],sent[0]);
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('hastabazaar:registered-transition:maker-user:maker')),null);
   }finally{await browser.close();}

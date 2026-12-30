@@ -78,7 +78,7 @@ export function ParcelControls({
     try {
       const response = await fetch(`/api/admin/orders/${orderId}/parcels`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(body.failureReason || body.cause ? { [ACTOR_INTENT_HEADER]: actorId } : {}) },
+        headers: { 'Content-Type': 'application/json', ...(body.failureReason || body.cause || body.action === 'reject_remittance' ? { [ACTOR_INTENT_HEADER]: actorId } : {}) },
         body: JSON.stringify({ ...body, requestId: typeof body.requestId === 'string' ? body.requestId : crypto.randomUUID() }),
       });
       const result = (await response.json().catch(() => null)) as { error?: string; code?: string; ok?: boolean } | null;
@@ -195,33 +195,32 @@ export function ParcelControls({
                       Nepal time · still due {money(r.outstandingPaisa ?? 0)}
                     </p>
                   ) : null}
-                  {r.status === 'pending' ? (
+                  {r.kind === 'remittance' && r.status === 'pending' ? (
                     <div className="mt-2 flex flex-wrap gap-3">
-                      {r.kind === 'remittance' && canReviewIncoming && (isSuperAdmin || (r.riderId !== actorId && r.maker !== actorId)) ? (
+                      {canReviewIncoming && (isSuperAdmin || (r.riderId !== actorId && r.maker !== actorId)) ? (
                         <Link className="rounded border p-2 underline" href={incomingParcelHref(orderId,p.id,r.id,returnTo??'/admin/orders/'+encodeURIComponent(orderId))}>Review exact remittance in Incoming payments</Link>
                       ) : <span>Actual company receipt and allocation require an eligible Finance reviewer in Incoming payments.</span>}
                       <button
+                        type="button"
                         className="min-h-11 rounded border p-2"
-                        disabled={busy || (p.method !== 'own_rider' && !isSuperAdmin) || r.riderId === actorId || (r.maker === actorId && !isSuperAdmin)}
-                        onClick={() =>
-                          void send({
+                        disabled={busy || !isSuperAdmin}
+                        onClick={async () => {
+                          if (!await askBeforeChange(
+                            `Check ${r.reference} for ${money(r.amountPaisa)}. Rejecting this claim keeps it in history. The amount still due stays the same.`,
+                            'Reject claim',
+                          )) return;
+                          await send({
                             jobId: p.id,
                             version: p.version,
                             action: 'reject_remittance',
                             cashRecordId: r.id,
                             note: 'Staff review rejected the remittance evidence.',
-                          })
-                        }
+                          });
+                        }}
                       >
-                        Reject
+                        Reject claim
                       </button>
-                      {p.method !== 'own_rider' && !isSuperAdmin ? (
-                        <span>Super Admin confirmation required.</span>
-                      ) : r.riderId === actorId || (r.maker === actorId && !isSuperAdmin) ? (
-                        <span>
-                          Rejecting this claim requires another eligible reviewer.
-                        </span>
-                      ) : null}
+                      {!isSuperAdmin && <span>Only Super Admin can reject this claim.</span>}
                     </div>
                   ) : null}
                 </div>

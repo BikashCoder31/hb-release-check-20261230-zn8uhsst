@@ -104,19 +104,28 @@ export async function reviewers(db: D1Database, ctx: Context) {
   if (!owner || owner.sellerId !== ctx.sellerId || owner.stage !== 'active')
     return [];
   const users = await db
-    .prepare(`SELECT u.id,u.display_name AS name,p.permissions_json AS profile FROM users u JOIN user_roles r ON r.user_id=u.id
+    .prepare(`SELECT u.id,u.display_name AS name,p.permissions_json AS profile,
+    EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND HEX(r.role)=HEX('super_admin')) AS isSuper
+    FROM users u
     LEFT JOIN staff_permission_profiles p ON p.user_id=u.id
-    WHERE r.role='admin' AND u.status='active' AND u.id<>? AND NOT EXISTS(SELECT 1 FROM user_roles sr WHERE sr.user_id=u.id AND sr.role='super_admin')
+    WHERE HEX(u.status)=HEX('active') AND u.id<>?
+    AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND HEX(r.role) IN (HEX('admin'),HEX('super_admin')))
     ORDER BY u.display_name,u.id`)
     .bind(ctx.actorId)
-    .all<{ id: string; name: string; profile: string | null }>();
-  return users.results.flatMap(({ id, name, profile }) => {
+    .all<{
+      id: string;
+      name: string;
+      profile: string | null;
+      isSuper: number;
+    }>();
+  return users.results.flatMap(({ id, name, profile, isSuper }) => {
     try {
       const permissions =
-        profile === null
+        isSuper || profile === null
           ? undefined
           : validateAdminPermissions(JSON.parse(profile));
-      return can({ role: 'admin', permissions }, 'seller.application.review')
+      const role = isSuper ? 'super_admin' : 'admin';
+      return can({ role, permissions }, 'seller.application.review')
         ? [{ id, name }]
         : [];
     } catch {
@@ -200,14 +209,13 @@ async function assistanceAccess(db: D1Database, ctx: Context) {
     actorId,
     'seller.application.review',
     UpgradeConflict,
-    'admin',
   );
   const owner = await db
     .prepare('SELECT user_id AS id FROM seller_profiles WHERE id=?')
     .bind(sellerId)
     .first<{ id: string }>();
   if (!owner || owner.id === actorId)
-    throw new UpgradeConflict('Another staff member must help this maker.');
+    throw new UpgradeConflict('The shop owner cannot act as the staff helper.');
   const [state, assistance] = await Promise.all([
     currentHelp(db, sellerId, owner.id, now),
     readControl(db, 'upgradeAssistance', sellerId, now),
@@ -385,7 +393,6 @@ export async function changeUpgradeHelp(
         body.helperId,
         'seller.application.review',
         UpgradeConflict,
-        'admin',
       );
       const named = await db
         .prepare('SELECT display_name AS name FROM users WHERE id=?')

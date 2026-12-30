@@ -1,6 +1,7 @@
 import { assertCurrentCustomerScope, CURRENT_CUSTOMER_ROLE_SQL } from '../auth/customer-scope';
 import { readControl } from '../control-centre/access';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
+import { activePayoutSuperAdminSql as activeSuperAdmin } from '../payments/payout-actor-scope';
 import { publicProductEligibility } from '../products/eligibility';
 import { offerGuard, productStaffPartyGuards } from '../products/offer-support';
 import { commandReceipt } from '../workflows/contracts';
@@ -124,7 +125,7 @@ export async function saveReviewAction(db: D1Database, actorId: string, id: stri
     const source = `FROM product_reviews r JOIN products p ON p.id=r.product_id JOIN seller_profiles s ON s.id=p.seller_id
       WHERE HEX(r.id)=HEX(?) AND r.status='published' AND ${verifiedReviewSql('r')}
       ${voting ? `AND r.customer_id<>? AND s.user_id<>? AND ${publicProductEligibility('p')}`
-        : action.kind === 'decision' ? 'AND r.customer_id<>?' : 'AND HEX(r.customer_id)=HEX(?)'}`;
+        : action.kind === 'decision' ? `AND (r.customer_id<>? OR ${activeSuperAdmin('r.customer_id')})` : 'AND HEX(r.customer_id)=HEX(?)'}`;
     const params = voting ? [id, actorId, actorId] : [id, actorId];
     const review = await db.prepare(`SELECT r.product_id AS productId, r.title,r.body,r.rating,r.updated_at AS version,r.customer_id AS author ${source}`)
       .bind(...params).first<ReviewEdit & {productId: string; author: string; rating: number}>();

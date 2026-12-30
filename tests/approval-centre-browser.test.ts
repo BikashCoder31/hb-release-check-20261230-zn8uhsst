@@ -3,12 +3,11 @@ import test from 'node:test';
 import { origin } from './helpers/cancellation-fulfillment-fixture';
 import { completeVersionFixture } from './helpers/complete-version-fixture';
 import { verifyControlledForm } from './helpers/controlled-form-browser';
-import { pendingDecisionBlock } from '../lib/admin/pending-decision';
 import { showControl } from '../lib/control-centre/access';
 import { getAdminWorkSummary } from '../lib/db/repositories/admin-workspace';
 import { getGovernanceOverview } from '../lib/db/repositories/operations';
 
-void test('Today follows the approval setting while a second reviewer can still decide a pending promotion on phone and desktop',
+void test('Today follows the approval setting and a Super Admin can decide their own pending promotion on phone and desktop',
   { timeout: 180000 }, async () => {
     const api = await import('../app/api/admin/governance/route');
     await verifyControlledForm(
@@ -22,7 +21,7 @@ void test('Today follows the approval setting while a second reviewer can still 
       createRoot(document.querySelector('main')).render(props.initial ? <ControlCentre {...props}/> :
         location.pathname === '/admin/governance' ?
           <div className="min-w-0 [overflow-wrap:anywhere] [&_[data-slot=tabs-list]]:h-auto [&_[data-slot=tabs-list]]:max-w-full [&_[data-slot=tabs-list]]:flex-wrap [&_[data-slot=tabs-list]]:justify-start [&_[data-slot=tabs-trigger]]:min-h-11 [&_[data-slot=tabs-trigger]]:flex-none">
-            <GovernanceConsole data={props.data} actorId="reviewer" superAdmin ownDecisionBlock={props.blocked}
+            <GovernanceConsole data={props.data} actorId="reviewer" superAdmin
               initialSection={new URLSearchParams(location.search).get('view') === 'promotions' ? 'promotions' : 'rules'}/>
           </div> :
           <><h1>Today</h1>{props.visible && <ApprovalCentre approvals={props.approvals}/>}</>);`,
@@ -43,7 +42,6 @@ void test('Today follows the approval setting while a second reviewer can still 
             props: async () => ({
               visible: await showControl(f.db, 'approvalCentre'),
               approvals: (await getAdminWorkSummary(f.db, 'super_admin', undefined, admin)).approvals,
-              blocked: pendingDecisionBlock(f.db, admin, admin),
               data: await getGovernanceOverview(f.db, 'super_admin'),
             }),
             send: api.POST,
@@ -63,8 +61,8 @@ void test('Today follows the approval setting while a second reviewer can still 
         assert.equal(await link.count(), 0);
         await page.goto(origin + '/admin/governance?view=promotions');
         const mine = page.getByRole('article').filter({ hasText: 'My pottery' });
-        await mine.getByText(/another Super Admin/).waitFor();
-        assert.equal(await mine.getByRole('button').count(), 0);
+        await mine.getByRole('button', { name: 'Approve placement' }).waitFor();
+        await mine.getByRole('button', { name: 'Reject proposal' }).waitFor();
         await fit();
         await switchMode('on');
         await page.goto(entry);
@@ -73,13 +71,13 @@ void test('Today follows the approval setting while a second reviewer can still 
         await fit();
         await link.click();
         const other = page.getByRole('article').filter({ hasText: 'Team pottery' });
-        await other.getByRole('button', { name: 'Approve placement' }).click();
+        await mine.getByRole('button', { name: 'Approve placement' }).click();
         await fit();
         const saved = page.waitForResponse(response => response.url() === origin + '/api/admin/governance');
         await page.getByRole('button', { name: 'Confirm decision' }).click();
         assert.equal((await saved).status(), 200);
-        await other.getByText('active', { exact: true }).waitFor();
-        await mine.getByText(/another Super Admin/).waitFor();
+        await mine.getByText('active', { exact: true }).waitFor();
+        await other.getByRole('button', { name: 'Approve placement' }).waitFor();
         await page.goto(entry);
         await link.waitFor();
         assert.match(await link.innerText(), /1/);

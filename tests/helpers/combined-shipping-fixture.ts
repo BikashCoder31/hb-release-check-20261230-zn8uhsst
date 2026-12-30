@@ -15,7 +15,7 @@ import {
   type CombinedAction,
 } from '../../lib/orders/combined-shipping';
 
-async function order(prepaid = true) {
+async function order(prepaid: boolean, solo: boolean) {
   const f = await commerceOrderFixture(true, 0, prepaid);
   try {
     for (const [table, file] of [
@@ -48,8 +48,9 @@ async function order(prepaid = true) {
           'utf8',
         ),
       );
-    f.sqlite
-      .exec(`INSERT INTO users(id,auth_subject,email,display_name,locale,status,created_at,updated_at) VALUES ('reviewer','reviewer','reviewer@example.test','Review','en-NP','active',1,1);
+    if (!solo)
+      f.sqlite
+        .exec(`INSERT INTO users(id,auth_subject,email,display_name,locale,status,created_at,updated_at) VALUES ('reviewer','reviewer','reviewer@example.test','Review','en-NP','active',1,1);
  INSERT INTO user_roles(user_id,role,assigned_at) VALUES ('reviewer','super_admin',1);`);
     if (prepaid) {
       const ctx = (
@@ -97,8 +98,8 @@ async function order(prepaid = true) {
   }
 }
 
-export async function combinedFixture(prepaid = true) {
-  const f = await custodyFixture(() => order(prepaid));
+export async function combinedFixture(prepaid = true, { solo = false } = {}) {
+  const f = await custodyFixture(() => order(prepaid, solo));
   try {
     const { db } = f;
     const partner = {
@@ -132,7 +133,7 @@ export async function combinedFixture(prepaid = true) {
         (r) => r.change.key === key,
       );
       if (pending)
-        await saveControl(db, 'reviewer', {
+        await saveControl(db, solo ? 'owner' : 'reviewer', {
           key,
           decision: 'approve',
           id: pending.id,

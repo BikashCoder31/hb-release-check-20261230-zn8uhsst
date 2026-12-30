@@ -52,9 +52,9 @@ void test('verified owner accepts current terms, independent approval activates 
     const decision = await prepare('approve', 'super_admin');
     await assert.rejects(
       changeConversion(db, { ...ctx(), role: 'super_admin' }, decision),
-      /independent/,
+      /does not own/,
     );
-    await assert.rejects(changeConversion(db, ctx(), decision), /independent/);
+    await assert.rejects(changeConversion(db, ctx(), decision), /does not own/);
     await changeConversion(db, ctx('super_admin'), decision);
     await changeConversion(db, ctx('super_admin'), decision);
     assert.equal((await read()).status, 'applied');
@@ -120,7 +120,7 @@ void test('revocable private note, frozen fees, correction, no collection and ca
     await act('revoke');
     await assert.rejects(
       changeConversion(db, ctx('admin'), suggest),
-      /independent/,
+      /chosen helper/,
     );
     await act('grant', 'owner', { helperId: 'helper' });
     await act('note', 'admin', {
@@ -198,7 +198,9 @@ void test('late offer cart blocks registration at commit and stays intact after 
     await act('approve', 'super_admin');
     assert.equal((await read()).status, 'applied');
     assert.equal(
-      sqlite.prepare("SELECT quantity FROM cart_offer_lines WHERE id='chosen-cup'").get()?.quantity,
+      sqlite
+        .prepare("SELECT quantity FROM cart_offer_lines WHERE id='chosen-cup'")
+        .get()?.quantity,
       2,
     );
   } finally {
@@ -215,7 +217,9 @@ void test('a new offer stock count invalidates a registration review without ove
     await act('submit');
     assert.equal((await read('super_admin')).listings[0].stock, 7);
     f.setBeforeBatch(() => {
-      sqlite.exec("UPDATE offer_stock SET available=4, revision=revision+1 WHERE offer_id='blue-cup'");
+      sqlite.exec(
+        "UPDATE offer_stock SET available=4, revision=revision+1 WHERE offer_id='blue-cup'",
+      );
     });
     await assert.rejects(act('approve', 'super_admin'), /changed/);
     assert.equal((await read()).status, 'submit');
@@ -399,7 +403,7 @@ import {
 } from '../lib/managed-commerce/conversion-queue';
 import { upgradeFeePanel } from '../lib/managed-commerce/upgrade-fees';
 
-void test('Only the invited helper and independent reviewers get work. Pausing keeps recovery available and cancellation supersedes the due job', async () => {
+void test('Only the invited helper and eligible reviewers get work. Pausing keeps recovery available and cancellation supersedes the due job', async () => {
   const f = await conversionFixture();
   try {
     const { ctx, db, enable, act, read, sellerId, environment, sqlite } = f;
@@ -420,6 +424,17 @@ void test('Only the invited helper and independent reviewers get work. Pausing k
       'step',
     ]);
     assert.deepEqual(await queue('super_admin'), []);
+    const suggestion = await f.prepare('note', 'admin', {
+      note: 'Please check your registration.',
+    });
+    await assert.rejects(
+      changeConversion(db, ctx('super_admin'), suggestion),
+      /chosen helper/,
+    );
+    await assert.rejects(
+      changeConversion(db, ctx('admin'), { ...suggestion, action: 'approve' }),
+      /chosen helper/,
+    );
     await act('revoke');
     assert.deepEqual(await queue('admin'), []);
     await act('grant', 'owner', { helperId: 'helper' });
@@ -463,17 +478,60 @@ void test('a shop can finish registration or remove help while invitations and s
   try {
     const { db, ctx, act, prepare, read, enable, sellerId } = f;
     const key = 'conversionAssistance';
-    const set = async (mode: 'paused' | 'selected', starts: number | null = null) => {
+    const set = async (
+      mode: 'paused' | 'selected',
+      starts: number | null = null,
+    ) => {
       const { setting } = await readControl(db, key, sellerId);
       await saveControl(db, 'reviewer', {
-        key, revision: setting.revision, currentStart: setting.planned?.at ?? null,
-        starts, reason: 'Review invitations for this maker.',
-        rule: { mode, shops: mode === 'selected' ? [sellerId] : [], checks: [] },
+        key,
+        revision: setting.revision,
+        currentStart: setting.planned?.at ?? null,
+        starts,
+        reason: 'Review invitations for this maker.',
+        rule: {
+          mode,
+          shops: mode === 'selected' ? [sellerId] : [],
+          checks: [],
+        },
       });
     };
     const queue = async (now = Date.now()) =>
-      (await conversionQueue(db, { ...ctx('admin'), role: 'admin', page: 1, now })).requests;
+      (
+        await conversionQueue(db, {
+          ...ctx('admin'),
+          role: 'admin',
+          page: 1,
+          now,
+        })
+      ).requests;
     await enable();
+    await act('grant', 'owner', { helperId: 'reviewer' });
+    const check = await prepare('note', 'super_admin', {
+      note: 'Review the sample business name.',
+    });
+    await set('paused');
+    assert.deepEqual(
+      (
+        await conversionQueue(db, {
+          ...ctx('super_admin'),
+          role: 'super_admin',
+          page: 1,
+        })
+      ).requests,
+      [],
+    );
+    assert.equal(await conversionPanel(db, ctx('super_admin')), null);
+    await assert.rejects(
+      changeConversion(db, ctx('super_admin'), check),
+      /help is paused/,
+    );
+    await act('revoke');
+    await set('selected');
+    await assert.rejects(
+      changeConversion(db, ctx('super_admin'), check),
+      /chosen helper/,
+    );
     const invite = await prepare('grant', 'owner', { helperId: 'helper' });
     f.setBeforeBatch(() => set('paused'));
     await assert.rejects(changeConversion(db, ctx(), invite), /changed/);
@@ -482,7 +540,9 @@ void test('a shop can finish registration or remove help while invitations and s
     await set('selected');
     await changeConversion(db, ctx(), invite);
     assert.equal((await queue()).length, 1);
-    const note = await prepare('note', 'admin', { note: 'Check your new registration.' });
+    const note = await prepare('note', 'admin', {
+      note: 'Check your new registration.',
+    });
     const starts = Date.now() + 300000;
     await set('paused', starts);
     assert.equal((await queue(starts - 1)).length, 1);
@@ -500,7 +560,9 @@ void test('a shop can finish registration or remove help while invitations and s
     assert.deepEqual(await queue(), []);
     assert.equal(await conversionPanel(db, ctx('admin')), null);
     await enable();
-    const accepted = await prepare('note', 'admin', { note: 'Check your business proof.' });
+    const accepted = await prepare('note', 'admin', {
+      note: 'Check your business proof.',
+    });
     await changeConversion(db, ctx('admin'), accepted);
     await set('paused');
     await changeConversion(db, ctx('admin'), accepted);

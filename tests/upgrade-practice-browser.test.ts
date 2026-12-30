@@ -181,12 +181,7 @@ void test(
           const origin = 'http://localhost:3018';
           const context = { params: Promise.resolve({ id: sellerId }) };
           const go = async (path: string) => {
-            const userId =
-              path === '/maker'
-                ? f.actorId
-                : path === '/helper'
-                  ? 'helper'
-                  : 'reviewer';
+            const userId = path === '/maker' ? f.actorId : 'reviewer';
             globalThis.practiceIdentity = {
               userId,
               email: userId + '@local.hastabazaar.test',
@@ -223,10 +218,10 @@ void test(
                           }
                         : path === '/helper'
                           ? {
-                              actor: 'helper',
+                              actor: 'reviewer',
                               sellerId,
                               help: await staffUpgradeHelp(db, {
-                                actorId: 'helper',
+                                actorId: 'reviewer',
                                 sellerId,
                                 environment: f.context.environment,
                                 now: Date.now(),
@@ -319,7 +314,7 @@ void test(
               .getByRole('dialog')
               .getByRole('button', { name, exact: true })
               .click();
-          const direct = (path: string, actor: string) =>
+          const direct = (path: string, actor: string, body = {}) =>
             new Request(origin + path, {
               method: 'POST',
               headers: {
@@ -327,7 +322,7 @@ void test(
                 'x-hastabazaar-actor': actor,
                 'Content-Type': 'application/json',
               },
-              body: '{}',
+              body: JSON.stringify(body),
             });
           globalThis.practiceIdentity = {
             userId: 'helper',
@@ -440,11 +435,19 @@ void test(
                 direct(
                   '/api/admin/managed-program/maker/assistance',
                   'reviewer',
+                  {
+                    action: 'suggest',
+                    requestId: crypto.randomUUID(),
+                    revision: null,
+                    legalName: 'Uninvited helper',
+                    registrationAuthority: 'Sample office',
+                    taxMode: 'PAN',
+                  },
                 ),
                 context,
               )
             ).status,
-            403,
+            409,
           );
           await page.getByLabel('Staff help fee in NPR').fill('12.50');
           await page
@@ -456,7 +459,7 @@ void test(
           await page.getByText('Practice fees saved.').waitFor();
           await go('/maker');
           await page.getByText('Ask a reviewer for help').click();
-          await page.getByLabel('Shop reviewer').selectOption('helper');
+          await page.getByLabel('Shop reviewer').selectOption('reviewer');
           await page.getByRole('button', { name: 'Allow staff help' }).click();
           await confirm('Allow staff help');
           await page.getByText(/Waiting for a draft/).waitFor();

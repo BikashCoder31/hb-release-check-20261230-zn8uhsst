@@ -258,10 +258,7 @@ export function ServiceChecks({
             {times(recovery.lastPassedAt)}
           </p>
         ) : (
-          <p>
-            Test recovery with the current keys before a second Super Admin
-            approves a copy.
-          </p>
+          <p>Test recovery with the current keys before you approve a copy.</p>
         )}
         <div className="flex flex-wrap gap-x-5 gap-y-1">
           <Link href="/admin/proof-maintenance" className={action}>

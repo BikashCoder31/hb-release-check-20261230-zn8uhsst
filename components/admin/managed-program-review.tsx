@@ -218,7 +218,7 @@ export function ManagedProgramReview({ transitionReviewer, sellerId, workspace, 
         <p className="break-all text-sm">Verify receiving-account reference: {item.acceptedTerms.payoutAccountReference??'Missing — request corrections'}. Written settlement reference: {item.acceptedTerms.settlementTermsReference??'Missing — request corrections'}.</p>
         <ul className="space-y-2 text-sm">{item.acceptedTerms.evidence.map(document=><li key={document.id}><Link className="underline" href={`/api/admin/seller-documents/${encodeURIComponent(document.id)}`}>Open private {document.kind.replaceAll('_',' ')} certificate</Link></li>)}</ul>
       </details>:<p className="text-sm">The original accepted seller terms need renewed review before this transition can apply.</p>}
-      {item.status === 'submitted' && (transitionReviewer===null||transitionReviewer&&transitionReviewer===item.acceptedTerms?.quote?.helperId) ? <p>A different Super Admin must review this request.</p> : item.status === 'submitted' ? <form data-form-id="staff.managed-transition-decision" className="grid gap-2 sm:grid-cols-2" onSubmit={send}>
+      {item.status === 'submitted' && transitionReviewer===null ? <p>Only a Super Admin who does not own this shop can review the request.</p> : item.status === 'submitted' ? <form data-form-id="staff.managed-transition-decision" className="grid gap-2 sm:grid-cols-2" onSubmit={send}>
       <FormGuide formId="staff.managed-transition-decision" />
 
         <input type="hidden" name="expectedVersion" value={item.version??1}/>

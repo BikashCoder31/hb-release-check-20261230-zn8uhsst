@@ -175,7 +175,7 @@ export default async function SellerApplicationPage({
     readSellerReviewEvidence(database,id,staff,query?.correction),
   ]);
   const {observedAt,readiness}=evidence;
-  const upgradeHelp=staff.role==='admin'&&evidence.kind!=='missing'&&!overview
+  const upgradeHelp=can(staff,'seller.application.review')&&evidence.kind!=='missing'&&!overview
     ?await staffUpgradeHelp(database,{actorId:staff.id,sellerId:id,environment:upgradeEnvironment(),now:observedAt}):null;
   const conversion=conversionRuntime()&&evidence.kind!=='missing'&&!overview&&can(staff,'seller.application.review')
     ?await conversionPanel(database,{storage:conversionStorage(),actorId:staff.id,sellerId:id,role:staff.role,environment:upgradeEnvironment(),now:observedAt}).catch(()=>null):null;

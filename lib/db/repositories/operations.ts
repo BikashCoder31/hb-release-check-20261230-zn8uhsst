@@ -1,5 +1,5 @@
 import { validateSellerFormSubmission } from '../../forms/submission';
-import { requireIndependentDecision } from '../../admin/pending-decision';
+import { requirePendingDecision } from '../../admin/pending-decision';
 import { currentFormVersionCondition } from '../../forms/native-version';
 import { formAnswerSourceSql } from '../../forms/answer-proof';
 import { checkoutCommitClock } from '../../checkout/commit-policy-guards';
@@ -1906,7 +1906,7 @@ export async function performGovernanceAction(
       throw new OperationsConflictError(
         'Only a pending promotion can be decided.',
       );
-    requireIndependentDecision(options.actorId, target.createdBy, OperationsConflictError);
+    requirePendingDecision(options.actorRole, options.actorId, target.createdBy, OperationsConflictError);
     const status =
       options.action === 'promotion.approve' ? 'active' : 'rejected';
     statements.push(

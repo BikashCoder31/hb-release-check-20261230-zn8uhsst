@@ -1,4 +1,4 @@
-import { requireIndependentDecision } from '../admin/pending-decision';
+import { requirePendingDecision } from '../admin/pending-decision';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import {payoutRegistrationBlocker,payoutRegistrationGuards} from '../payments/payout-registration-readiness';
 import { buildFormAnswerInsert } from '../db/repositories/form-answers';
@@ -244,7 +244,7 @@ export async function transitionManagedPayout(db: D1Database, input: ManagedFina
   if (previous) return { payoutId: input.payoutId, requestId: input.requestId, status: previous.status!, simulation: true };
   const row = await payout(db, input.payoutId);
   if(input.action==='approve'){
-    requireIndependentDecision(input.actorId, row.preparedBy, ManagedSettlementError);
+    requirePendingDecision(authority.role, input.actorId, row.preparedBy, ManagedSettlementError);
     const blocker=await payoutRegistrationBlocker(db,row.sellerId,'managed',input.now,row.destination);
     if(blocker)throw new ManagedSettlementError(blocker);
   }

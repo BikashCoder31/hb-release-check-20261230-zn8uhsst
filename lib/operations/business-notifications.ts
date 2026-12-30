@@ -1,3 +1,4 @@
+import { activePayoutSuperAdminSql } from '../payments/payout-actor-scope';
 import { companyOwnedItemSql } from '../payments/company-owned';
 import { isRiderPortalEnabled } from '../riders/availability';
 import { sellerNotificationEmail } from '../sellers/registration-email';
@@ -538,17 +539,6 @@ export async function deliverBusinessEmails(
         row.orderNumber = source?.orderNumber;
         row.currentStatus = source?.status;
         if (authorized) authorized = await isCurrentCaseNotice(db, { ...row, channel: 'email' });
-        if (
-          source &&
-          row.audience === 'staff' &&
-          row.requiredPermission === 'refund.approve.high_value'
-        )
-          authorized = authorized && !!(await db
-            .prepare(
-              "SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval' AND approved_by<>?",
-            )
-            .bind(row.relatedId, row.userId)
-            .first());
       }
       if (
         row &&
@@ -607,8 +597,8 @@ export async function deliverBusinessEmails(
               : "('approved','failed')";
           authorized = !!(await db
             .prepare('SELECT 1 FROM payouts WHERE id=? AND status IN ' + states +
-              (row.requiredPermission === 'payout.approve' ? ' AND prepared_by<>?' : ''))
-            .bind(row.relatedId, ...(row.requiredPermission === 'payout.approve' ? [row.userId] : []))
+              (row.requiredPermission === 'payout.approve' ? ` AND prepared_by IS NOT NULL AND (prepared_by<>? OR ${activePayoutSuperAdminSql('?')})` : ''))
+            .bind(row.relatedId, ...(row.requiredPermission === 'payout.approve' ? [row.userId, row.userId] : []))
             .first());
         } else if (row.relatedType === 'payout_request') {
           authorized = !!(await db
@@ -621,7 +611,7 @@ export async function deliverBusinessEmails(
           authorized = !!(await db
             .prepare(
               row.template === 'business.promotion.proposed'
-                ? "SELECT 1 FROM promotions WHERE id=? AND status='pending_approval' AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.id<>promotions.created_by AND u.status='active' AND r.role='super_admin')"
+                ? "SELECT 1 FROM promotions WHERE id=? AND status='pending_approval' AND created_by IS NOT NULL AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.status='active' AND r.role='super_admin')"
                 : "SELECT 1 FROM promotions WHERE id=? AND created_by=? AND status IN ('active','rejected')",
             )
             .bind(row.relatedId, row.userId)
@@ -645,7 +635,7 @@ export async function deliverBusinessEmails(
             .prepare(
               row.template === 'business.permissions.rejected'
                 ? "SELECT 1 FROM staff_permission_requests WHERE id=? AND proposed_by=? AND status='rejected'"
-                : "SELECT 1 FROM staff_permission_requests WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.id<>staff_permission_requests.proposed_by AND u.id<>staff_permission_requests.user_id AND u.status='active' AND r.role='super_admin')",
+                : "SELECT 1 FROM staff_permission_requests WHERE id=? AND status='pending' AND proposed_by IS NOT NULL AND EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.id<>staff_permission_requests.user_id AND u.status='active' AND r.role='super_admin')",
             )
             .bind(row.relatedId, row.userId)
             .first());
@@ -1154,6 +1144,8 @@ export async function operationalBusinessNotificationStatements(
       "EXISTS(SELECT 1 FROM staff_permission_requests WHERE id=? AND status='pending')";
     guardValues = [e.sourceId];
     staffPermission = 'admin.permissions.manage';
+    staffGuard = 'EXISTS(SELECT 1 FROM staff_permission_requests WHERE id=? AND user_id<>u.id AND proposed_by IS NOT NULL)';
+    staffGuardValues = [e.sourceId];
   } else if (e.kind === 'permissions.rejected') {
     relatedType = 'staff_permission_request';
     subject = 'Your permission change proposal was rejected';
@@ -1304,10 +1296,9 @@ export async function operationalBusinessNotificationStatements(
     for (const row of rows.results) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
-      if (row.id === e.actorId && ['permissions.proposed', 'promotion.proposed', 'payout.prepared'].includes(e.kind)) continue;
       if(row.role!=='super_admin'&&!ordinaryStaffEvent)continue;
       if(e.kind==='product.discount_suggestion'&&row.role!=='super_admin'&&row.id!==discountReviewOwner)continue;
-      if (row.role !== 'super_admin' && (!staffPermission || (row.id === e.actorId && !['payout.prepared', 'permissions.proposed', 'promotion.proposed', 'team.governance', 'team.handoff', 'system.incident','workflow.assignment'].includes(e.kind)))) continue;
+      if (row.role !== 'super_admin' && (!staffPermission || (row.id === e.actorId && !['team.governance', 'team.handoff', 'system.incident','workflow.assignment'].includes(e.kind)))) continue;
       let recipientPermission:Permission = row.role === 'super_admin' ? 'admin.invite' : staffPermission!;
       let selected: readonly Permission[] = defaultAdminPermissions;
       if (row.json !== null) {
@@ -1534,7 +1525,7 @@ export async function caseBusinessNotificationStatements(
         'staff',
         'refund.approve.high_value',
         'high-value:' + row.id,
-        "EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role='super_admin') AND EXISTS(SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval' AND approved_by<>u.id)",
+        "EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role='super_admin') AND EXISTS(SELECT 1 FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval' AND approved_by IS NOT NULL)",
         [e.sourceId],
       );
 

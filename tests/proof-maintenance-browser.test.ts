@@ -14,7 +14,7 @@ import { canPractise } from '../lib/staging/service-checks';
 import { requireDatabase } from '../lib/db/d1';
 
 void test(
-  'Super Admin recovery, second approval and pause on phone and desktop',
+  'One Super Admin can request and confirm a protected copy, recover and pause on phone and desktop',
   { timeout: 120000 },
   async () => {
     const bundle = await build({
@@ -146,28 +146,31 @@ void test(
             "UPDATE user_roles SET role='admin' WHERE user_id='owner'",
           );
           await page.reload();
-          await page.getByText(/A second active Super Admin/).waitFor();
-          assert.equal(await button('Request a copy').count(), 0);
-          f.sqlite.exec(
-            "UPDATE user_roles SET role='super_admin' WHERE user_id='owner'",
-          );
-          await page.reload();
+          await page.getByText(/You can approve your own request/).waitFor();
+          assert.equal(await button('Request a copy').count(), 1);
           await save('Test recovery');
           await page.getByText(/Recovery check passed/).waitFor();
           await page.getByText(/saved sample still opens/).waitFor();
           assert.equal(f.calls.gets.length, 0);
           await save('Request a copy');
-          await page
-            .getByText(/Another Super Admin must review your request/)
-            .waitFor();
-          assert.equal(await button('Approve and switch').count(), 0);
-          actor = 'owner';
-          await page.reload();
+          await page.getByText(/You requested this copy/).waitFor();
+          assert.equal(f.files.size, 1);
+          await button('Approve and switch').click();
+          assert.equal(await page.getByLabel('Your current password').inputValue(), '');
+          assert.equal(await page.getByRole('checkbox').isChecked(), false);
+          await button('Go back').click();
           await save('Approve and switch');
           await page.getByText(/A verified copy is in use/).waitFor();
+          assert.equal(f.files.size, 2);
+          f.sqlite.exec(
+            "UPDATE user_roles SET role='super_admin' WHERE user_id='owner'",
+          );
+          await page.reload();
           await page.getByText('Recover an older file').click();
           await save('Use retained original');
-          actor = 'person';
+          await page.getByText(/You requested this copy/).waitFor();
+          assert.equal(await button('Approve and switch').count(), 1);
+          if (width === 1366) actor = 'owner';
           await page.reload();
           await save('Approve and switch');
           await page.getByText(/0 still use the original/).waitFor();

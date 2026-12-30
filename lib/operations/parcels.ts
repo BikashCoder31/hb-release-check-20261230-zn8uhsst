@@ -1209,43 +1209,29 @@ async function runParcel(
         );
       }
     } else {
+      // A Super Admin can reject a claim they made, including as a rider.
+      // Only Incoming payments can post cash against a verified receipt.
+      if (authority.role !== 'super_admin')
+        throw new ParcelConflictError('An authorized reviewer must review this pending remittance.');
       const record = await db
         .prepare(
-          "SELECT amount_paisa AS amount,created_by AS maker,rider_user_id AS riderId FROM parcel_cash_records WHERE id=? AND shipping_job_id=? AND kind='remittance' AND status='pending'",
+          "SELECT amount_paisa AS amount,created_by AS maker,rider_user_id AS riderId,evidence_reference AS reference FROM parcel_cash_records WHERE id=? AND shipping_job_id=? AND kind='remittance' AND status='pending'",
         )
         .bind(o.cashRecordId ?? '', o.jobId)
-        .first<{ amount: number; maker: string; riderId: string | null }>();
-      if (
-        !record ||
-        (p.method !== 'own_rider' && authority.role !== 'super_admin')
-      )
-        throw new ParcelConflictError('An authorized reviewer must review this pending remittance.');
+        .first<{ amount: number; maker: string; riderId: string | null; reference: string }>();
+      if (!record)
+        throw new ParcelConflictError('Refresh the parcel and check the pending claim.');
       if (o.action === 'approve_remittance') throw new ParcelConflictError('Match an actual company receipt and approved deductions in Incoming payments before confirming this remittance.');
-      if (
-        record.riderId === o.actorId ||
-        (record.maker === o.actorId && authority.role !== 'super_admin')
-      )
-        throw new ParcelConflictError(
-          'An authorized reviewer must reject this pending remittance.',
-        );
-      statements.push(
-        ...assertion(
-          db,
-          "EXISTS(SELECT 1 FROM parcel_cash_records WHERE id=? AND shipping_job_id=? AND status='pending' AND (rider_user_id IS NULL OR rider_user_id<>?) AND (created_by<>? OR ?='super_admin'))",
-          [o.cashRecordId, o.jobId, o.actorId, o.actorId, authority.role],
-        ),
-      );
       statements.push(
         db
           .prepare(
-            'UPDATE parcel_cash_records SET status=?,approved_by=?,approved_at=? WHERE id=?',
+            `UPDATE parcel_cash_records SET status='rejected',approved_by=?,approved_at=?
+             WHERE id=? AND shipping_job_id=? AND kind='remittance' AND status='pending'
+               AND amount_paisa=? AND HEX(created_by)=HEX(?) AND HEX(evidence_reference)=HEX(?)
+               AND COALESCE(HEX(rider_user_id),'')=COALESCE(HEX(?),'')`,
           )
-          .bind(
-            'rejected',
-            o.actorId,
-            o.now,
-            o.cashRecordId,
-          ),
+          .bind(o.actorId, o.now, o.cashRecordId, o.jobId, record.amount, record.maker, record.reference, record.riderId),
+        ...assertion(db, 'changes()=1'),
       );
     }
   } else {

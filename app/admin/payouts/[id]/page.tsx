@@ -30,7 +30,7 @@ export default async function PayoutDetailPage({ params }: { params: Promise<{ i
   const canProcess = can(staff, 'payout.mark_paid');
   const approvalStage = ['prepared', 'scheduled'].includes(payout.status);
   const decisionBlock = approvalStage && canApprove
-    ? pendingDecisionBlock(db, staff.id, payout.preparedBy) : null;
+    ? pendingDecisionBlock(staff.role, staff.id, payout.preparedBy) : null;
   const approving = approvalStage && canApprove && !bank?.pendingChange && !decisionBlock;
   const transferHref = withAdminReturnTo('/admin/payments/payouts?model=registered&payout=' + encodeURIComponent(payout.id), '/admin/payouts/' + encodeURIComponent(id));
   const workflow = {

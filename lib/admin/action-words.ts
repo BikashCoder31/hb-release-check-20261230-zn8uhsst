@@ -1,6 +1,6 @@
 export const actionWords:Readonly<Record<string,string>>={
   'control.changed':'Changed a Control Centre setting',
-  'control.requested':'Asked another Super Admin to check a setting',
+  'control.requested':'Sent a setting for review',
   'control.approved':'Approved a Control Centre change',
   'control.declined':'Declined a Control Centre change',
   'control.withdrawn':'Withdrew a proposed Control Centre change',

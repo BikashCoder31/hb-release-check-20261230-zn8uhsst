@@ -29,7 +29,7 @@ export async function prepareNativeFee({
         .all()
         .every((row) => row.file === ''),
     );
-    const credit = await conversionBank(f);
+    const credit = await conversionBank(f, ['reviewer']);
     await f.enable();
     await f.enable(true, 'conversionPayments');
     await saveConversionFees(f.db, 'reviewer', f.environment, {
@@ -42,7 +42,7 @@ export async function prepareNativeFee({
     await f.act('submit');
     await f.act('approve', 'super_admin');
     const request = await f.read();
-    const bank = await credit();
+    const bank = await credit({ actor: 'reviewer' });
     const prior = await credit({ amount: 1234, reference: 'PREVIOUS-RETURN' });
     const approvalId = request.revision;
     assert.ok(approvalId);

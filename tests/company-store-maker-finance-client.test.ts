@@ -19,6 +19,12 @@ void test('approved retained simulation offers review and cancellation without f
     summary:{calculatedPaisa:91000,earnedPaisa:91000,heldPaisa:0,eligiblePaisa:91000,payablePaisa:0,reservedPaisa:91000,paidPaisa:0,refundOffsetPaisa:0,balancePaisa:91000,blockedPaisa:0,needsReconciliation:false},
     preview:{amountPaisa:0,balancePaisa:91000,receivingReference:'SIM-REVIEWED',needsReview:false,hasUnpaidReservation:true,snapshotDigest:'a'.repeat(64)},
     payments:[],paymentCount:1,blockers:[],moreBlockers:false};
+  for (const preparedBy of ['reviewer', 'another-staff', undefined]) {
+    maker.payments=[{id:'pending-payment',number:'SIM-PENDING',amountPaisa:91000,status:'prepared',preparedBy,scheduledFor:1800000000000,updatedAt:1,destination:'SIM-REVIEWED',providerReference:null}];
+    const html=renderToStaticMarkup(createElement(ManagedSettlementControls,{ownerId:'reviewer',workspace:{makers:[maker],nextCursor:null},asOf:1800000000000,simulationAllowed:true}));
+    assert.equal(html.includes('aria-label="Approve payment for Fictional maker"'), Boolean(preparedBy));
+    assert.equal(html.includes('Check who prepared'), !preparedBy);
+  }
   for(const scheduledFor of [1800000000000,1800000060000]){
     maker.payments=[{id:'retained-payment',number:'SIM-RETAINED',amountPaisa:91000,status:'approved',scheduledFor,updatedAt:1,destination:'SIM-REVIEWED',providerReference:null}];
     const html=renderToStaticMarkup(createElement(ManagedSettlementControls,{ownerId:'reviewer',workspace:{makers:[maker],nextCursor:null},asOf:1800000000000,simulationAllowed:true}));

@@ -5962,22 +5962,32 @@ void test('Super Admin carrier remittance posts directly with audit and exact re
   } finally {await f.dispose();}
 });
 
-void test('parcel remittance approval requires company receipt and rejection retains staff separation', async () => {
+void test('remittance approval requires a receipt and a Super Admin may reject their own rider claim without settling cash', async () => {
   const f=await parcelFixture(); const db=f.db;
   try {
     const p=(await listParcels(db,'order-1'))[0];
     await db.prepare(`INSERT INTO parcel_cash_records(id,shipping_job_id,kind,amount_paisa,evidence_reference,status,created_by,created_at,rider_user_id)
       VALUES ('staff-cash',?,'remittance',100,'LOCAL-STAFF','pending','admin-1',1,NULL),
       ('rider-cash',?,'remittance',100,'LOCAL-RIDER','pending','super-1',1,'super-1')`).bind(p.id,p.id).run();
-    for(const [id,actorId] of [['staff-cash','admin-1'],['rider-cash','super-1']]) {
-      for(const action of ['approve_remittance','reject_remittance']) {
-        const error = id === 'rider-cash' && action === 'approve_remittance' ? /actual company receipt/ : /authorized reviewer/;
-        await assert.rejects(operateParcel(db,{jobId:p.id,actorId,action,cashRecordId:id,version:p.version,
-          requestId:id+action,note:'SIMULATED boundary regression.',now:Date.now()}), error);
-      }
+    for(const [id,actorId,action,error] of [
+      ['staff-cash','admin-1','approve_remittance',/authorized reviewer/],
+      ['staff-cash','admin-1','reject_remittance',/authorized reviewer/],
+      ['rider-cash','super-1','approve_remittance',/actual company receipt/],
+    ] as const) {
+      await assert.rejects(operateParcel(db,{jobId:p.id,actorId,action,cashRecordId:id,version:p.version,
+        requestId:id+action,note:'SIMULATED boundary regression.',now:Date.now()}), error);
     }
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM parcel_cash_records WHERE status='pending'").first<{n:number}>())?.n,2);
     assert.equal((await listParcels(db,'order-1'))[0].version,p.version);
+    const reject = {jobId:p.id,actorId:'super-1',action:'reject_remittance',cashRecordId:'rider-cash',
+      version:p.version,requestId:'reject-own-rider-cash',note:'SIMULATED claim does not match the handover.',now:Date.now()};
+    await operateParcel(db, reject);
+    await operateParcel(db, reject);
+    await assert.rejects(operateParcel(db, {...reject, requestId:'repeat-own-rejection'}));
+    const claim=await db.prepare("SELECT status,created_by,approved_by,rider_user_id,evidence_reference FROM parcel_cash_records WHERE id='rider-cash'").first();
+    assert.deepEqual({...claim},{status:'rejected',created_by:'super-1',approved_by:'super-1',rider_user_id:'super-1',evidence_reference:'LOCAL-RIDER'});
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action='parcel.reject_remittance' AND actor_id='super-1'").first<{n:number}>())?.n,1);
+    assert.equal((await listParcels(db,'order-1'))[0].remittedPaisa,0);
   } finally {await f.dispose();}
 });
 

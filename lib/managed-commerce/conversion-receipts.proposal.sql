@@ -15,10 +15,13 @@ CREATE UNIQUE INDEX conversion_credit_once ON manual_receipt_uses(receipt_id) WH
 CREATE TRIGGER conversion_credit_required BEFORE INSERT ON manual_receipt_uses
 WHEN NEW.kind='seller_conversion' AND (NEW.state<>'allocated' OR NEW.revision<>0 OR NOT EXISTS(
  SELECT 1 FROM audit_logs a JOIN seller_profiles s ON s.id=a.subject_id
+ JOIN users reviewer ON reviewer.id=a.actor_id AND reviewer.status='active'
+ JOIN user_roles approval ON approval.user_id=reviewer.id AND approval.role='super_admin'
  JOIN company_money_receipts r ON r.id=NEW.receipt_id
  JOIN company_payment_account_current c ON c.version_id=r.account_version_id AND c.currency='NPR'
  WHERE a.id=NEW.target_id AND a.subject_type='seller_conversion' AND a.action='seller.conversion.fee_hold'
- AND a.actor_id=NEW.created_by AND s.user_id<>a.actor_id AND r.created_by NOT IN (s.user_id,a.actor_id)
+ AND a.actor_id=NEW.created_by AND s.user_id<>a.actor_id AND r.created_by<>s.user_id
+ AND (r.created_by<>COALESCE(json_extract(a.command_result_json,'$.helper.id'),'') OR r.created_by=a.actor_id)
  AND json_extract(a.command_result_json,'$.owner')=s.user_id AND json_extract(a.command_result_json,'$.quote.due')=NEW.amount_minor
  AND r.payer_reference='REG-'||a.id AND r.payer_user_id=s.user_id AND r.kind='bank_credit' AND r.status='verified'
  AND r.bank_at>=a.created_at AND r.confirmed_at>=r.bank_at AND r.amount_minor=NEW.amount_minor AND r.currency='NPR'
@@ -27,7 +30,10 @@ WHEN NEW.kind='seller_conversion' AND (NEW.state<>'allocated' OR NEW.revision<>0
  AND NOT EXISTS(SELECT 1 FROM company_receipt_reversals z WHERE z.receipt_id=r.id)
  AND NOT EXISTS(SELECT 1 FROM manual_receipt_uses u WHERE u.receipt_id=r.id)
  AND NOT EXISTS(SELECT 1 FROM seller_recovery_allocations z WHERE z.receipt_id=r.id)
- AND NOT EXISTS(SELECT 1 FROM company_receipt_conflicts x WHERE x.receipt_id=r.id AND x.user_id IN (a.actor_id,r.created_by))))
+ AND NOT EXISTS(SELECT 1 FROM company_receipt_conflicts x WHERE x.receipt_id=r.id AND x.user_id IN (a.actor_id,r.created_by)
+   AND NOT (r.created_by=a.actor_id AND x.recorded_by=a.actor_id AND EXISTS(
+     SELECT 1 FROM company_payment_account_versions v,json_each(v.conflicts_json) interest
+     WHERE v.id=r.account_version_id AND interest.value=a.actor_id)))))
 BEGIN SELECT RAISE(ABORT,'conversion_verified_credit_required'); END;
 --> statement-breakpoint
 -- Install the readiness view last. The app requires this opt-in marker.

@@ -5,7 +5,7 @@ import { offerGuard } from './offer-support';
 import { publicPairs, topics, type Pair } from './question-contract';
 import {
   consistentAnswer,
-  independentReviewer,
+  questionReviewer,
   lastEvent,
   productSource,
   questionAuthority,
@@ -169,18 +169,16 @@ async function update(
   )
     throw new QuestionDenied();
   if (actor.role === 'staff') {
-    const args = [t.product, actor.id, t.product, actor.id];
+    const { predicate, values } = questionReviewer(db, actor.id, t);
     if (
-      actor.id === t.owner ||
-      actor.id === t.customer ||
       !['pending', 'published'].includes(t.status) ||
       !(await db
-        .prepare('SELECT 1 WHERE ' + independentReviewer())
-        .bind(...args)
+        .prepare('SELECT 1 WHERE ' + predicate)
+        .bind(...values)
         .first())
     )
       throw new QuestionDenied();
-    guards.push(...offerGuard(db, independentReviewer(), args));
+    guards.push(...offerGuard(db, predicate, values));
   }
   if (typeof action === 'string' && productionActions.includes(action)) {
     fields(body, [

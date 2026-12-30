@@ -342,7 +342,7 @@ void test('ambiguous, premature, wrong amount, wrong payer or conflicted bank cr
     { amount: 999 },
     { bankAt: 1 },
     { payer: 'helper' },
-    { actor: 'reviewer' },
+    { conflicts: ['reviewer'] },
     { reference: 'OTHER-PURPOSE' },
     {},
   ]) {

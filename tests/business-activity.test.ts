@@ -64,6 +64,7 @@ void test('every measured action has its own sentence and linked technical actio
  const {recordedActionMatrix,groupActivity}=await import('../lib/db/repositories/business-activity');
  const {actionWords}=await import('../lib/admin/action-words');
  for(const row of recordedActionMatrix)assert.ok(Object.hasOwn(actionWords,row.action),row.action);
+ assert.equal(recordedActionMatrix.find(row=>row.action==='payout.approve')?.outcome,'Payout approval recorded');
  const first={id:'1',action:'order.preparation.command',actorId:'a',actorName:'A',subjectType:'order',subjectId:'one',createdAt:5,requestId:'test'};
  const result=groupActivity([first,{...first,id:'2',action:'order.seller.start_packing'},{...first,id:'3',subjectId:'two'},{...first,id:'4',requestId:null}]);
  assert.equal(result.length,3);

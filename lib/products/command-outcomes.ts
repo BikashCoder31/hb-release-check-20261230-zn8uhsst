@@ -70,7 +70,8 @@ export async function readProductCommandOutcome(db:D1Database,actorId:string,nam
   }
  }else if(input.kind==='concern_report'||input.kind==='concern_case'){
   await exactSource(db,input.kind==='concern_case'?'product_priority_cases':'products',input.sourceId);
-  const view=input.kind==='concern_case'?await getProductConcern(db,actorId,input.sourceId):await listProductConcerns(db,actorId,input.sourceId);
+  if(input.kind==='concern_case'&&namespace!=='admin')throw new OutcomeAuthorityError('Open this review in the staff workspace.');
+  const view=input.kind==='concern_case'?await getProductConcern(db,actorId,input.sourceId,Date.now(),namespace==='admin'):await listProductConcerns(db,actorId,input.sourceId,namespace==='admin');
   if(view.staff!==(namespace==='admin'))throw new OutcomeAuthorityError('Use your exact current Product concern workspace.');
   guards.push(...await offerAuthority(db,actorId,view.productId,view.staff));
   if(input.kind==='concern_case')guards.push(...offerGuard(db,'EXISTS(SELECT 1 FROM product_priority_cases WHERE id=? AND product_id=?)',[input.sourceId,view.productId]));

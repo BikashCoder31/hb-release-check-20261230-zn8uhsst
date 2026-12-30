@@ -50,7 +50,7 @@ async function staffAuthority(db:D1Database,actorId:string,row:CaseSource){
  try{authority=await staffMutationGuard(db,actorId,'product.review',AssistanceAuthorityError);}
  catch(error){if(!(error instanceof AssistanceAuthorityError))throw error;productReview=false;authority=await staffMutationGuard(db,actorId,'support.manage',AssistanceAuthorityError);}
  if(row.ownerId===actorId&&authority.role!=='super_admin')throw new AssistanceAuthorityError('Ask a Super Admin to review a product from your own shop.');
- return {productReview,superAdmin:authority.role==='super_admin'&&actorId!==row.ownerId,statements:[...authority.statements,...offerGuard(db,
+ return {productReview,superAdmin:authority.role==='super_admin',statements:[...authority.statements,...offerGuard(db,
  'EXISTS(SELECT 1 FROM product_intake_drafts d JOIN seller_profiles s ON s.id=d.seller_id WHERE d.id=? AND d.owner_id=? AND s.user_id=d.owner_id AND (?=1 OR d.owner_id<>?))',[row.draftId,row.ownerId,Number(authority.role==='super_admin'),actorId])]};
 }
 function currentCase(db:D1Database,row:CaseSource,ctx:CommandContext,versionId:string){
@@ -177,7 +177,7 @@ export async function triageProductIntake(db:D1Database,ctx:CommandContext,input
 export async function proposeProductIntakeChanges(db:D1Database,ctx:CommandContext,input:{caseId:string;versionId:string;patch:unknown;sourceNote:string;sellerRequested?:true;replaceProposalId?:string|null}){
  const row=await source(db,input.caseId),authority=await staffAuthority(db,ctx.actorId,row),patch=patchInput(input.patch,input.sellerRequested===true),sourceNote=boundedNote(input.sourceNote,'source of these proposed facts');
  const correction=input.sellerRequested===true;
- if(correction&&!authority.superAdmin)throw new AssistanceAuthorityError('A Super Admin outside this shop must confirm the seller’s request.');
+ if(correction&&!authority.superAdmin)throw new AssistanceAuthorityError('A Super Admin must confirm the seller’s request.');
  const action='product.intake.changes_proposed',receipt=await commandReceipt(db,ctx,{action,subjectType:'product_intake',subjectId:row.id},input);
  type Result={caseId:string;correctionCaseId?:string;proposalId:string;revision:number};
  if(receipt.replayed)return receipt.result as Result;

@@ -289,7 +289,7 @@ void test('shop pilot, quote controls, role boundaries, stale listing, concurren
     f.dispose();
   }
 });
-void test('staff cannot approve an answer as its buyer and loss of permission or withdrawal wins a concurrent review', async () => {
+void test('ordinary staff cannot approve their own question and loss of permission or withdrawal wins a concurrent review', async () => {
   const f = await fixture();
   try {
     const { db, question, step, racing, current, publicView, sqlite } = f;
@@ -297,7 +297,7 @@ void test('staff cannot approve an answer as its buyer and loss of permission or
     await saveQuestion(db, seller, await step(seller, 'answer', answer));
     await saveQuestion(db, customer, await step(customer, 'consent'));
     sqlite.exec(
-      "INSERT INTO user_roles(user_id,role,assigned_at) VALUES('customer','super_admin',1)",
+      "INSERT INTO user_roles(user_id,role,assigned_at) VALUES('customer','admin',1)",
     );
     const self: QuestionActor = { role: 'staff', id: customer.id };
     assert.equal(await current(self), undefined);
@@ -335,6 +335,36 @@ void test('staff cannot approve an answer as its buyer and loss of permission or
   } finally {
     f.dispose();
   }
+});
+
+void test('Super Admin can moderate a fixed answer in their own conversation only after both parties agree', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const { db, question, current, step, sqlite, publicView, racing } = f;
+  sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('customer','super_admin',1),('registered-owner','admin',1)");
+  const buyerStaff: QuestionActor = { role: 'staff', id: customer.id };
+  const shopStaff: QuestionActor = { role: 'staff', id: seller.id };
+  await saveQuestion(db, customer, question());
+  await saveQuestion(db, seller, await step(seller, 'answer', answer));
+  assert.equal(await current(buyerStaff), undefined);
+  const consent = await step(customer, 'consent');
+  await assert.rejects(saveQuestion(db, buyerStaff, { ...consent, role: 'staff', action: 'publish' }), /account/);
+  await saveQuestion(db, customer, consent);
+  const approve = await step(buyerStaff, 'publish');
+  assert.equal(await current(shopStaff), undefined);
+  await assert.rejects(saveQuestion(db, shopStaff, approve), /account/);
+  assert.doesNotMatch(JSON.stringify(await current(buyerStaff)), /sister|private note|quantity|estimate/);
+  await assert.rejects(saveQuestion(racing(() => {
+    sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='customer' AND role='super_admin'");
+  }), buyerStaff, approve), /changed/);
+  assert.deepEqual((await publicView())?.approved, []);
+  sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='registered-owner' AND role='admin'");
+  await saveQuestion(db, shopStaff, approve);
+  await saveQuestion(db, shopStaff, approve);
+  assert.deepEqual((await publicView())?.approved, ['wrapYes1']);
+  await saveQuestion(db, customer, await step(customer, 'withdraw'));
+  await saveQuestion(db, shopStaff, approve);
+  assert.deepEqual((await publicView())?.approved, []);
 });
 
 void test('conflicting public answers cannot both be approved, and custom work stays private even with an estimate', async () => {

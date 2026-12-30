@@ -1,4 +1,5 @@
 'use client';
+import { missingPreparerMessage } from '@/lib/admin/pending-decision';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import { FormGuide } from '@/components/forms/form-guide';
 import Link from 'next/link';
@@ -50,13 +51,11 @@ const date = (value: number) =>
 
 export function GovernanceConsole({
   initialSection = 'rules',
-  ownDecisionBlock,
   data,
   superAdmin,
   actorId,
 }: {
   initialSection?: 'rules' | 'promotions';
-  ownDecisionBlock?: string | null;
   data: GovernanceOverview;
   superAdmin: boolean;
   actorId: string;
@@ -430,8 +429,8 @@ export function GovernanceConsole({
                         <br />
                         {date(item.startsAt)} – {date(item.endsAt)} (Nepal time)
                       </p>
-                      {superAdmin && item.status === 'pending_approval' && item.createdBy === actorId ? (
-                        <p className="text-sm">{ownDecisionBlock || 'Ask another Super Admin to check the request you prepared.'}</p>
+                      {superAdmin && item.status === 'pending_approval' && !item.createdBy?.trim() ? (
+                        <p className="text-sm">{missingPreparerMessage}</p>
                       ) : superAdmin && item.status === 'pending_approval' ? (
                           <div className="flex gap-2">
                             {(['approve', 'reject'] as const).map((action) => (

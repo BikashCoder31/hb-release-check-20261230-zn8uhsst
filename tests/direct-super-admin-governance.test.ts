@@ -144,28 +144,25 @@ void test('promotion legacy retry checks current authority and rejects changed w
   } finally { f.sqlite.close(); }
 });
 
-void test('a promoted submitter cannot decide their own pending placement even as the only active Super Admin', async () => {
-  const f = fixture();
-  try {
-    await performGovernanceAction(f.db, { ...promotion, actorId: 'admin', actorRole: 'admin' });
-    const id = String(f.sqlite.prepare('SELECT id FROM promotions').get()!.id);
-    f.sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='admin'");
-    const ownDecision = { ...promotion, actorId: 'admin', action: 'promotion.approve',
-      requestId: 'placement-decision', data: { id } };
-    for (const action of ['promotion.approve', 'promotion.reject']) {
-      await assert.rejects(performGovernanceAction(f.db, { ...ownDecision, action }), /another Super Admin/);
-    }
-    f.sqlite.exec("UPDATE users SET status='disabled' WHERE id='super'");
-    await assert.rejects(performGovernanceAction(f.db, ownDecision), /another Super Admin/);
-    f.sqlite.exec("UPDATE users SET status='active' WHERE id='super'");
-    assert.equal(f.sqlite.prepare('SELECT status FROM promotions').get()!.status, 'pending_approval');
-    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE request_id='placement-decision'").get()!.n, 0);
-    const independent = { ...ownDecision, actorId: 'super' };
-    await performGovernanceAction(f.db, independent);
-    await performGovernanceAction(f.db, independent);
-    assert.equal(f.sqlite.prepare('SELECT approved_by FROM promotions').get()!.approved_by, 'super');
-    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE request_id='placement-decision'").get()!.n, 1);
-  } finally { f.sqlite.close(); }
+void test('a promoted submitter may decide their own pending placement with or without another Super Admin', async () => {
+  for (const action of ['promotion.approve', 'promotion.reject']) {
+    const f = fixture();
+    try {
+      await performGovernanceAction(f.db, { ...promotion, actorId: 'admin', actorRole: 'admin' });
+      const id = String(f.sqlite.prepare('SELECT id FROM promotions').get()!.id);
+      const decision = { ...promotion, actorId: 'admin', action, requestId: 'placement-decision', data: { id } };
+      await assert.rejects(performGovernanceAction(f.db, decision), /permission/);
+      f.sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='admin'");
+      if (action === 'promotion.approve') f.sqlite.exec("UPDATE users SET status='disabled' WHERE id='super'");
+      await performGovernanceAction(f.db, decision);
+      await performGovernanceAction(f.db, decision);
+      const record = f.sqlite.prepare('SELECT created_by, approved_by, status FROM promotions').get()!;
+      assert.equal(record.created_by, 'admin');
+      assert.equal(record.approved_by, 'admin');
+      assert.equal(record.status, action === 'promotion.approve' ? 'active' : 'rejected');
+      assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE request_id='placement-decision'").get()!.n, 1);
+    } finally { f.sqlite.close(); }
+  }
 });
 
 void test('promotion creation rolls back active placement, audit and form when Super Admin authority changes', async () => {
@@ -179,17 +176,16 @@ void test('promotion creation rolls back active placement, audit and form when S
   } finally { f.sqlite.close(); }
 });
 
-void test('pending staff changes require an independent Super Admin', async () => {
+void test('a Super Admin may decide their own pending staff changes with or without a second reviewer', async () => {
   for (const decision of ['approve', 'reject'] as const) {
     const f = fixture();
     try {
       f.sqlite.exec("INSERT INTO staff_permission_profiles(user_id,permissions_json,version,updated_by,updated_at) VALUES ('admin','[]',0,'super',1)");
       f.sqlite.exec("INSERT INTO staff_permission_requests(id,user_id,permissions_json,expected_version,reason,proposed_by,proposed_at) VALUES ('existing','admin','[\"order.manage\"]',0,'Existing pending work','super',1)");
       const input={actorId:'super',requestId:'existing',decision,reason:'Review existing pending work',now:100};
-      await assert.rejects(decideStaffPermissions(f.db,input), /another Super Admin/);
-      assert.equal(f.sqlite.prepare("SELECT status FROM staff_permission_requests WHERE id='existing'").get()?.status,'pending');
-      f.sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='other'");
-      await decideStaffPermissions(f.db, {...input, actorId:'other'});
+      if (decision === 'reject') f.sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='other'");
+      await decideStaffPermissions(f.db, input);
+      assert.equal(f.sqlite.prepare("SELECT decided_by FROM staff_permission_requests WHERE id='existing'").get()?.decided_by,'super');
       assert.equal(f.sqlite.prepare("SELECT status FROM staff_permission_requests WHERE id='existing'").get()?.status, decision === 'approve' ? 'approved' : 'rejected');
       assert.equal((await getStaffPermissionProfile(f.db, 'admin')).version, decision === 'approve' ? 1 : 0);
     } finally { f.sqlite.close(); }

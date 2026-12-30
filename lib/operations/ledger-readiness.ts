@@ -148,7 +148,7 @@ const fingerprints = {
         '213f2406297911de628004283cf88bedc76b7d858ab136daa0e2da3d9910e1d1',
       ],
       installed: [
-        '05684381148f2ef9a19bcca73bae5f160a97efcdf7a3f96b893a4f4041e08def',
+        '7a7295fb1fbd4f693ae5e44739f24a3aeb8292d6ec7f667bf3438159ba158bf9',
       ],
     },
     reviews: {
@@ -171,8 +171,8 @@ const fingerprints = {
         '3d5f5db1561a003a293b9902f3e379ebf0755de677b39073239fbfb2d5c2f2b0',
       ],
       installed: [
-        '482371f4d1d793e1a1332b841ab7364187ea4345ab5245a5b05bfa996e6a3fc1',
-        'f634ad7a3d410a5078e2ac25e00af0ad07347f3dd34e8b22fdfc19c0dfec2732',
+        '7b570316839a69d82bf6671439aa8785b4435d334ad4d789f84eeda12f548e53',
+        '0101bc2a11f65d1907aef19f379ce2e2b2074648ffd3be6d3ac2ca8df8492d52',
       ],
     },
     // The original guard runs before or after the schedule guard depending

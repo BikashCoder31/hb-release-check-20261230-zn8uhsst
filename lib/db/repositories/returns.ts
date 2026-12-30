@@ -1,6 +1,6 @@
 import { checkExchange, exchangeChanged, exchangeDeadline, exchangeReceiptSql, exchangeTextFunction, savedExchange, type ExchangeSelection } from '../../returns/exchanges';
 import { offerGuard, productReadGuardConflict } from '../../products/offer-support';
-import { requireIndependentDecision } from '../../admin/pending-decision';
+import { requirePendingDecision } from '../../admin/pending-decision';
 import { guestReceiptMatchSql } from '../../orders/receipt-access';
 import { companyOwnedItemSql, independentOrderItemSql } from '../../payments/company-owned';
 import { routeNewReviewTask } from '../../workflows/review-tasks';
@@ -1640,7 +1640,7 @@ export async function decideHighValueRefund(
     throw new ReturnConflictError('You cannot review a refund for a return request that you created or an order that you own.');
   const toStatus = options.approve ? 'approved' : 'rejected';
   const refundStatus = options.approve ? 'approved' : 'rejected';
-  requireIndependentDecision(options.actorId, current.approvedBy, ReturnConflictError);
+  requirePendingDecision(authority.role, options.actorId, current.approvedBy, ReturnConflictError);
   const outcomeGuardId = crypto.randomUUID();
   const results = await database.batch([
     database

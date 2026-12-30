@@ -38,8 +38,26 @@ void test('pending parcel remittance hands off to its exact authorized Incoming 
   f.sqlite.prepare("UPDATE shipping_parcels SET method='own_rider',rider_user_id='reviewer' WHERE shipping_job_id=?").run(jobId);
   f.sqlite.prepare("UPDATE parcel_cash_records SET rider_user_id='reviewer' WHERE id=?").run(claimId);
   const ownClaim = {...props, parcels:await listAdminOrderParcels(f.db,f.orderId), records:await parcelCashRecords(f.db,f.orderId),canReviewIncoming:true};
-  assert.match(renderToStaticMarkup(React.createElement(ParcelControls,ownClaim)),/>Review exact remittance in Incoming payments</);
-  assert.doesNotMatch(renderToStaticMarkup(React.createElement(ParcelControls,{...ownClaim,isSuperAdmin:false})),/>Review exact remittance in Incoming payments</);
+  const solo=renderToStaticMarkup(React.createElement(ParcelControls,ownClaim));
+  assert.match(solo,/>Review exact remittance in Incoming payments</);
+  assert.match(solo,/<button(?![^>]*disabled)[^>]*>Reject claim</);
+  const staff=renderToStaticMarkup(React.createElement(ParcelControls,{...ownClaim,isSuperAdmin:false}));
+  assert.doesNotMatch(staff,/>Review exact remittance in Incoming payments</);
+  assert.match(staff,/<button[^>]*disabled[^>]*>Reject claim</);
   await assert.rejects(operateParcel(f.db,{jobId,actorId:'reviewer',action:'approve_remittance',version:1,cashRecordId:claimId,requestId:'focus-no-proof-for-own-claim',note:'Actual company money is required even for the original rider.',now:Date.now()}),/actual company receipt/);
+  const rejection={jobId,actorId:'reviewer',action:'reject_remittance',version:1,cashRecordId:claimId,requestId:'focus-reject-own-claim',note:'Check the receipt number on this claim again.',now:Date.now()};
+  const race=(sql:string)=>({
+    prepare:f.db.prepare.bind(f.db),
+    batch:async(statements:D1PreparedStatement[])=>{
+      f.sqlite.exec(sql);
+      return f.db.batch(statements);
+    },
+  }) as D1Database;
+  await assert.rejects(operateParcel(race("UPDATE users SET status='suspended' WHERE id='reviewer'"),rejection));
+  f.sqlite.exec("UPDATE users SET status='active' WHERE id='reviewer'");
+  await assert.rejects(operateParcel(race("UPDATE parcel_cash_records SET amount_paisa=amount_paisa+1 WHERE status='pending'"),rejection));
+  assert.equal(f.sqlite.prepare('SELECT status FROM parcel_cash_records WHERE id=?').get(claimId)!.status,'pending');
+  assert.equal(f.sqlite.prepare('SELECT version FROM shipping_parcels WHERE shipping_job_id=?').get(jobId)!.version,1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='parcel.reject_remittance'").get()!.n,0);
  }finally{f.dispose();}
 });

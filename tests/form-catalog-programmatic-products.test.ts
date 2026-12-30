@@ -141,6 +141,35 @@ void test('product review route requires published staff context before its tran
   } finally { sqlite.close(); }
 });
 
+void test('one active Super Admin can start, approve and publish their own legacy product with one receipt per step', async () => {
+  const { sqlite, wrapper, database } = fixture();
+  try {
+    const actorId = 'seller-user';
+    sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('seller-user','admin',1)");
+    const options = {
+      actorId, productId: 'review-product', action: 'start_review' as const,
+      requestId: 'legacy-start', reason: 'Review this exact cup and the saved proof.',
+      now, form: form('staff.product-review'),
+    };
+    await assert.rejects(reviewProduct(database, options), /own shop/);
+    const promote = () => sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='seller-user' AND role='admin'");
+    promote();
+    wrapper.beforeBatch = () => sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='seller-user' AND role='super_admin'");
+    await assert.rejects(reviewProduct(database, options));
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM moderation_events').get()?.n, 0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM form_answer_sets').get()?.n, 0);
+    promote();
+    for (const [action, status] of [['start_review', 'under_review'], ['approve', 'approved'], ['publish', 'published']] as const) {
+      const input = { ...options, action, requestId: 'legacy-' + action };
+      assert.equal(await reviewProduct(database, input), status);
+      assert.equal(await reviewProduct(database, input), status);
+    }
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM moderation_events WHERE actor_id=?').get(actorId)?.n, 3);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM form_answer_sets WHERE actor_id=?').get(actorId)?.n, 3);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM audit_logs WHERE actor_id=? AND subject_id='review-product'").get(actorId)?.n, 3);
+  } finally { sqlite.close(); }
+});
+
 void test('homepage route requires published context and never accepts protected decision answers', async () => {
   const { sqlite } = fixture();
   try {

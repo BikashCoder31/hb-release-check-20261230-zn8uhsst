@@ -411,8 +411,8 @@ const taskGuides: Readonly<
   ],
   '/admin/customers': ['Find a customer and check their orders.', ['Search by name, phone, email or order number.', 'Choose a name to see recent orders.', 'Check the courier’s notes before asking a Super Admin to turn on confirmation calls.']],
   '/admin/orders/inventory': ['Record where a shop keeps its items.', ['Check the shop, item and quantity before a move.', 'Record each change and keep the receipt.']],
-  '/admin/orders/combined-shipping': ['Send sealed parcels from the same site together.', ['Check the paid order, parcel numbers, weight and quote.', 'Get approval before recording a shared pickup.']],
-  '/admin/proof-maintenance': ['Protect private seller documents.', ['Check that recovery works before preparing a copy.', 'Have a different Super Admin check the copy.']],
+  '/admin/orders/combined-shipping': ['Send sealed parcels from the same site together.', ['Check the paid order, parcel numbers, weight and quote.', 'Approve the quote before recording the shared pickup.']],
+  '/admin/proof-maintenance': ['Protect private seller documents.', ['Check that recovery works before preparing a copy.', 'Review your request and confirm the copy within 30 minutes.']],
   '/admin/orders/custody': ['Find and release stored parcels.', [
     'Choose the site and bin that hold the parcel.',
     'Check the parcel number when you put it away or move it.',

@@ -46,28 +46,29 @@ export async function conversionQueue(
   // existing decisions even when new assistance or activation is paused.
   const filters: string[] = [];
   const values: string[] = [];
-  if (role === 'admin') {
-    const key = 'conversionAssistance';
-    const selected =
-      extract === 'JSON_VALUE'
-        ? "SELECT HEX(shop) FROM JSON_TABLE(?, '$[*]' COLUMNS (shop VARCHAR(191) PATH '$')) selected_shops"
-        : 'SELECT HEX(value) FROM json_each(?)';
-    for (const feature of [key, ...prerequisites(key)] as const) {
-      const {
-        setting: { rule },
-      } = await readControl(db, feature, null, now);
-      if (allowed(rule)) continue;
-      if (rule.mode !== 'selected') return { page, requests: [], more: false };
-      filters.push(`AND HEX(s.id) IN (${selected})`);
-      values.push(JSON.stringify(rule.shops));
+  const key = 'conversionAssistance';
+  const selected =
+    extract === 'JSON_VALUE'
+      ? "SELECT HEX(shop) FROM JSON_TABLE(?, '$[*]' COLUMNS (shop VARCHAR(191) PATH '$')) selected_shops"
+      : 'SELECT HEX(value) FROM json_each(?)';
+  for (const feature of [key, ...prerequisites(key)] as const) {
+    const rule = await readControl(db, feature, null, now)
+      .then(({ setting }) => setting.rule)
+      .catch(() => null);
+    if (rule && allowed(rule)) continue;
+    if (rule?.mode !== 'selected') {
+      filters.push('AND 0=1');
+      break;
     }
+    filters.push(`AND HEX(s.id) IN (${selected})`);
+    values.push(JSON.stringify(rule.shops));
   }
   const waiting = `${extract}(a.command_result_json,'$.evidence.stage')='waiting'`;
+  const invitation = `${extract}(a.command_result_json,'$.status')='grant' AND HEX(${helper})=HEX(?) ${filters.join(' ')}`;
   const roleScope =
     role === 'admin'
-      ? `${extract}(a.command_result_json,'$.status')='grant' AND HEX(${helper})=HEX(?)`
-      : `(${waiting} OR ${extract}(a.command_result_json,'$.status') IN ('submit','correct','schedule','fee_hold'))
-    AND HEX(COALESCE(${helper},''))<>HEX(?)`;
+      ? invitation
+      : `((${invitation}) OR ${waiting} OR ${extract}(a.command_result_json,'$.status') IN ('submit','correct','schedule','fee_hold'))`;
   const rows = (
     await db
       .prepare(`SELECT s.id AS sellerId,s.trading_name AS name,
@@ -76,7 +77,6 @@ export async function conversionQueue(
    JOIN seller_participation_profiles p ON p.seller_id=s.id
    JOIN users u ON u.id=s.user_id AND u.status='active'
    WHERE a.subject_type='seller_conversion' AND ${roleScope}
-   ${filters.join(' ')}
    AND HEX(${extract}(a.command_result_json,'$.owner'))=HEX(s.user_id)
    AND s.user_id<>? AND p.participation_route='managed_maker' AND p.application_stage='active'
    AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='customer')
@@ -147,7 +147,10 @@ export async function registrationEntry(
       .bind(sellerId, actorId)
       .first();
     if (earlier) return 'Practice request and history';
-    if (maker && (await upgradeOptions(db, { ...ctx, now })).options.help.granted)
+    if (
+      maker &&
+      (await upgradeOptions(db, { ...ctx, now })).options.help.granted
+    )
       return 'Manage staff help with practice registration';
   }
   // Readiness has its own shop rule. A pause still allows corrections and history.

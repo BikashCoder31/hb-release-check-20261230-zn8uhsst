@@ -141,8 +141,12 @@ void test('verified photos, votes, text changes and private feedback respect con
   assert.equal((await call(reviewId, f.buyerId, second)).status, 200);
   const approval = {...decision, publish: true, previous: (await own())!.previous, requestId: crypto.randomUUID()};
   await assert.rejects(saveReviewAction(f.db, 'reviewer', reviewId, {...decision, requestId: crypto.randomUUID()}, true), /changed/);
-  await saveReviewAction(f.db, 'reviewer', reviewId, approval, true);
-  await saveReviewAction(f.db, 'reviewer', reviewId, approval, true);
+  f.sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES(?,'admin',1)").run(f.buyerId);
+  await assert.rejects(saveReviewAction(f.db, f.buyerId, reviewId, approval, true), /unavailable/);
+  f.sqlite.prepare("UPDATE user_roles SET role='super_admin' WHERE user_id=? AND role='admin'").run(f.buyerId);
+  await assert.rejects(saveReviewAction(f.db, f.buyerId, reviewId, vote), /unavailable/);
+  await saveReviewAction(f.db, f.buyerId, reviewId, approval, true);
+  await saveReviewAction(f.db, f.buyerId, reviewId, approval, true);
   assert.equal((await listReviewsForModeration(f.db, 10, 'edits')).length, 0);
   assert.equal((await own())?.action, 'review.edit_accepted');
   assert.equal((await publicPage()).reviews[0].body, edit.body);

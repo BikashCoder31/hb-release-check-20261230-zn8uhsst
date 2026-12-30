@@ -169,7 +169,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams?: Pro
     const canProcess = can(staff, 'payout.mark_paid');
     const approvalStage = ['prepared', 'scheduled'].includes(payout.status);
     const decisionBlock = approvalStage && canApprove
-      ? pendingDecisionBlock(database, staff.id, payout.preparedBy) : null;
+      ? pendingDecisionBlock(staff.role, staff.id, payout.preparedBy) : null;
     const approving = approvalStage && canApprove && !bank?.pendingChange && !decisionBlock;
     const historyHref = '/admin/payouts/' + encodeURIComponent(payout.id);
     const transferHref = withAdminReturnTo('/admin/payments/payouts?model=registered&payout=' + encodeURIComponent(payout.id), boardHref);

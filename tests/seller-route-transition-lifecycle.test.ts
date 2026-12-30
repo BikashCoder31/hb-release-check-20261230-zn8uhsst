@@ -559,7 +559,7 @@ function upgradeTeam(f:TransitionFixture){
   const owner=f.input;
   const helper={...owner,actorId:'helper'};
   const options=async()=>(await upgradeOptions(f.db,owner,true)).options;
-  const grant=async()=>changeUpgradeHelp(f.db,owner,{action:'grant',revision:(await options()).help.revision,requestId:crypto.randomUUID(),helperId:'helper'});
+  const grant=async(helperId='helper')=>changeUpgradeHelp(f.db,owner,{action:'grant',revision:(await options()).help.revision,requestId:crypto.randomUUID(),helperId});
   const suggest=async()=>({action:'suggest',revision:(await options()).help.revision,requestId:crypto.randomUUID(),legalName:'Sample maker',registrationAuthority:'Sample office',taxMode:'PAN'});
   const policy=async(mode:string,shops:string[]=[])=>saveControl(f.db,'reviewer',{key:'upgradeAssistance',rule:{mode,shops,checks:[]},
     revision:(await readControl(f.db,'upgradeAssistance')).setting.revision,currentStart:null,starts:null,reason:'Set up the practice staff check'});
@@ -625,16 +625,19 @@ void test('only the chosen reviewer can draft, and revocation and a pause win ra
   }finally{f.dispose();}
 });
 
-void test('staff fee stays fixed through corrections, only the owner can practise paying after independent approval, and scheduled processing waits',async()=>{
+void test('one Super Admin drafts, corrects and approves the fixed fee, then activation waits for the maker to practise paying',async()=>{
   const f=await fixture();
   try{
-    const {owner,helper,grant,suggest,options,prices}=upgradeTeam(f);
-    await prices(1200,4500);await grant();
+    const {owner,grant,suggest,options,prices}=upgradeTeam(f);
+    const helper={...owner,actorId:'reviewer'};
+    const reviewers=(await options()).help.reviewers!;
+    assert.equal(reviewers.filter(item=>item.id===helper.actorId).length,1);
+    await prices(1200,4500);await grant(helper.actorId);
     const before=(await options()).quoteKey;
     const sent=await suggest();
     await changeUpgradeHelp(f.db,helper,sent,true);await changeUpgradeHelp(f.db,helper,sent,true);
     const current=await options();
-    assert.equal(current.quote.due,4500);assert.equal(current.quote.helperName,'Sample helper');
+    assert.equal(current.quote.due,4500);assert.equal(current.quote.helperId,helper.actorId);
     assert.equal(current.help.draft?.legalName,'Sample maker');
     await assert.rejects(submitRegisteredSellerTransition(f.db,{...owner,quoteKey:before}),/changed/);
     await assert.rejects(submitRegisteredSellerTransition(f.db,owner),/changed/);
@@ -650,18 +653,20 @@ void test('staff fee stays fixed through corrections, only the owner can practis
     await reviewRouteTransition(f.db,{...approve,action:'request_changes',requestId:'correct-sample'});
     await resubmitRegisteredSellerTransition(f.db,{...owner,requestId:'corrected-sample',expectedVersion:2,applicationId});
     await assert.rejects(reviewRouteTransition(f.db,{...approve,expectedVersion:1}),/current submitted/);
-    f.sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('helper','super_admin',1)").run();
-    await assert.rejects(reviewRouteTransition(f.db,{...approve,actorId:'helper'}),/different active Super Admin/);
+    await assert.rejects(reviewRouteTransition(f.db,{...approve,actorId:'helper'}),/permission/);
     await reviewRouteTransition(f.db,{...approve,expectedVersion:3});
     assert.equal(await applyDueRouteTransitions(f.db,approve.now,owner.environment),0);
     const quote=JSON.parse(String(f.sqlite.prepare('SELECT registered_terms_snapshot_json AS data FROM seller_route_transition_applications WHERE id=?').get(applicationId)?.data)).quote;
     assert.deepEqual(quote,current.quote);
     const payment={...pay,version:4};
+    await assert.rejects(ownerUpgradeAction(f.db,helper,payment),/Only the maker/);
     await assert.rejects(ownerUpgradeAction(f.db,owner,{...payment,amount:1}),/unpaid/);
     await assert.rejects(ownerUpgradeAction(f.db,{...owner,environment:resolveRuntimeEnvironment({})},payment),/forbidden/);
     await ownerUpgradeAction(f.db,owner,payment);await ownerUpgradeAction(f.db,owner,payment);
     await assert.rejects(ownerUpgradeAction(f.db,owner,{...payment,version:5,requestId:'second-practice-payment'}),/unpaid/);
     assert.equal(f.sqlite.prepare("SELECT count(*) n FROM audit_logs WHERE action='seller.upgrade_fee.simulated'").get()?.n,1);
+    assert.equal(f.sqlite.prepare("SELECT actor_id FROM audit_logs WHERE action='seller.upgrade_fee.simulated'").get()?.actor_id,owner.actorId);
+    assert.equal(f.sqlite.prepare("SELECT reviewed_by FROM seller_route_transition_applications WHERE id=?").get(applicationId)?.reviewed_by,helper.actorId);
     assert.equal(await applyDueRouteTransitions(f.db,approve.now,owner.environment),1);
     assert.equal(await applyDueRouteTransitions(f.db,approve.now,owner.environment),0);
   }finally{f.dispose();}

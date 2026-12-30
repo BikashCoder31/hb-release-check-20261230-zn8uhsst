@@ -218,7 +218,7 @@ export async function readCourierCashWorkspace(db: D1Database, actorId: string) 
     ORDER BY c.created_at,c.id`).bind(...parcelIds).all<{
       id: string; jobId: string; evidenceReference: string; remainingPaisa: number;
     }>()).results : [];
-  if(canRecord)await staffMutationGuard(db,actorId,'job.cash',FinanceAccessError);
+  if(canRecord)await staffMutationGuard(db,actorId,'job.cash',FinanceAccessError,authority.role);
   else await staffReadGuard(db,actorId,cashView,FinanceAccessError);
   const blockedReceipts = new Set(receiptConflicts?.results.map(receipt => receipt.id));
   const receipts = allReceipts
@@ -226,7 +226,13 @@ export async function readCourierCashWorkspace(db: D1Database, actorId: string) 
       && !r.reversalHold && r.unallocatedMinor > 0 && !blockedReceipts.has(r.id))
     .map(({ id, transactionIdentity, bankAt, amountMinor, unallocatedMinor, revision }) =>
       ({ id, transactionIdentity, bankAt, amountMinor, unallocatedMinor, revision }));
-  return { now: Number(clock.now), totals, parcels, differences: differences.results, costs, receipts, recentMatches: recentMatches?.results ?? [] };
+  // A delegated cash job alone does not cover the operator's own order or shop.
+  const outstanding = parcels.map(parcel => ({
+    ...parcel,
+    canMatch: canRecord && !parcel.correctionHeld &&
+      (!parcel.personalInterest || authority.role === 'super_admin'),
+  }));
+  return { now: Number(clock.now), totals, parcels: outstanding, differences: differences.results, costs, receipts, recentMatches: recentMatches?.results ?? [] };
 }
 
 export async function getManualPaymentWorkspace(db:D1Database,actorId:string,orderFilter:string|null=null,focus?:IncomingParcelFocus){

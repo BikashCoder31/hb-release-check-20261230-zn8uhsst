@@ -2,7 +2,7 @@ import { checkoutCommitClock } from '../checkout/commit-policy-guards';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import { offerGuard } from '../products/offer-support';
 import {
-  requiresIndependentReview,
+  requiresReview,
   protectedControls,
   needsConfirmation,
   parseRule,
@@ -180,11 +180,8 @@ export async function planReview(
     throw new ControlConflict(
       'There is an open request for this feature. Check Approvals first.',
     );
-  if (!two && requiresIndependentReview(change.key, change.rule, change.starts))
-    throw new ControlConflict(
-      'Ask a second Super Admin to review this change. Check Team access before trying again.',
-    );
-  if (!two) return { hold: false, statements: guards };
+  if (!requiresReview(change.key, change.rule, change.starts, two))
+    return { hold: false, statements: guards };
   const record: ControlProposal = {
     id: crypto.randomUUID(),
     actor,
@@ -226,10 +223,10 @@ export async function resolveReview(
   if (!prior || prior.item.id !== decision.id || !live(prior.item, before, now))
     throw new ControlConflict(stale);
   const mine = prior.item.actor === actor;
-  if (mine !== (decision.decision === 'withdraw'))
-    throw new ControlConflict(
-      'Only the sender can withdraw. Another Super Admin must review the request.',
-    );
+  if (!mine && decision.decision === 'withdraw')
+    throw new ControlConflict('Only the sender can withdraw a request.');
+  if (mine && decision.decision === 'decline')
+    throw new ControlConflict('Choose Withdraw to cancel your request.');
   const closed =
     decision.decision === 'approve'
       ? 'approved'

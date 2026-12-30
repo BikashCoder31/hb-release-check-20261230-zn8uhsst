@@ -1,4 +1,6 @@
 import {independentProductStaffSql,independentProductIntakeStaffSql} from '../products/party-scope';
+import { pendingDecisionBlock } from '../admin/pending-decision';
+import { activePayoutSuperAdminSql } from '../payments/payout-actor-scope';
 import { isCourierNoticeTemplate, readCourierEmailNoticeSource } from './courier-email-notices';
 import { pairedMessageChannels, referralWalletMessage } from './message-event-catalog';
 import { checklistRequestTemplate, documentExpiryTemplate } from '../sellers/shop-checklist-evidence';
@@ -72,6 +74,15 @@ dynamicOperationalSources.add(referralWalletMessage.key);
 export async function isCurrentCaseNotice(db: D1Database, notice: {
   template: string; relatedId: string | null; userId: string | null; audience: string; channel: string; requestId: string; requiredPermission?: string | null;
 }): Promise<boolean> {
+  // Someone who lost Super Admin access may still have the Refunds job.
+  // Recheck who prepared the refund before showing or sending this notice.
+  if (notice.audience === 'staff' && notice.requiredPermission === 'refund.approve.high_value') {
+    if (notice.template !== 'business.return_request.update' || !notice.relatedId || !notice.userId) return false;
+    const refund = await db.prepare(`SELECT approved_by AS preparedBy, ${activePayoutSuperAdminSql('?')} AS canReviewOwn
+      FROM refunds WHERE return_request_id=? AND status='pending_high_value_approval'`)
+      .bind(notice.userId, notice.relatedId).first<{preparedBy: string | null; canReviewOwn: number}>();
+    if (!refund || pendingDecisionBlock(Number(refund.canReviewOwn) === 1 ? 'super_admin' : 'admin', notice.userId, refund.preparedBy)) return false;
+  }
   if (!['business.return_request.update', 'business.complaint.update'].includes(notice.template)) return true;
   if (!notice.relatedId) return false;
   const table = notice.template === 'business.return_request.update' ? 'return_requests' : 'complaints';

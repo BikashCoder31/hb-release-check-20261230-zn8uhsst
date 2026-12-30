@@ -195,7 +195,7 @@ export async function assessUpgrade(
   }
   if (!proof.identityProof || !proof.legalName.trim())
     issues.push(
-      'The maker needs a current ID. A different person must check it.',
+      'The maker needs a current ID. Staff must check it.',
     );
   if (
     !proof.registrationProof ||
@@ -255,7 +255,7 @@ export async function assessUpgrade(
       : proof.basis !== 'same_person')
   )
     issues.push(
-      'An independent reviewer needs proof that the owner or named representative can act for this business.',
+      'Staff need proof that the owner or named representative can act for this business.',
     );
   // Preserve the fingerprint of requests made before business uploads were
   // available. A count of optional ID files is relevant only to the new path.

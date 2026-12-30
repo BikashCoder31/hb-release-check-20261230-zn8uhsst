@@ -23,6 +23,8 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
   const db=requireDatabase(env as unknown as {DB?:D1Database}),requestId=text('requestId');
   if(!requestId||requestId.length>150)return reply({error:'Request reference required.'},400);
   const action=text('action')??'';
+  if(action==='reject_remittance'&&(!actorId||staff.role!=='super_admin'))
+   return reply({error:'Reopen the parcel as Super Admin to reject this claim.'},403);
   if(body.cause!==undefined&&(action!=='cancel'||typeof body.cause!=='string'||!actorId))
    return reply({error:'Reopen the current parcel and choose a cancellation cause.'},400);
   if(action==='fail'&&body.failureReason!==undefined&&(!actorId||typeof body.failureReason!=='string'))

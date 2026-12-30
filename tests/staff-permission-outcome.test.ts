@@ -103,17 +103,8 @@ for(const action of ['approve','reject'] as const)void test('legacy pending perm
  const f=await fixture();try{const sourceId='legacy-pending-'+action,nonce='original-decision-'+action;
   // Explicit retained pending source; current new proposals still apply immediately.
   f.sqlite.prepare(`INSERT INTO staff_permission_requests(id,user_id,permissions_json,expected_version,reason,proposed_by,proposed_at,status)
-   VALUES(?,'delegate','["order.manage"]',1,'Retained original proposal.','foreign',?,'pending')`).run(sourceId,f.now-1000);
+   VALUES(?,'delegate','["order.manage"]',1,'Retained original proposal.','reviewer',?,'pending')`).run(sourceId,f.now-1000);
   const api=await import('../app/api/admin/staff-permissions/route'),body={action,requestId:sourceId,formRequestId:nonce,reason:'Original lawful retained request decision.',formVersion:1,customAnswers:[]};
-  await t.test('the preparer cannot decide or consume the decision nonce',async()=>{
-   state.subject='external-permission-b';
-   try{
-    const denied=await api.POST(request(body,'foreign'));
-    assert.equal(denied.status,409);assert.match((await denied.json() as {error:string}).error,/another Super Admin/);
-    assert.equal(f.sqlite.prepare('SELECT status FROM staff_permission_requests WHERE id=?').get(sourceId)!.status,'pending');
-    assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM form_answer_sets WHERE request_id=?').get(nonce)!.n,0);
-   }finally{state.subject='reviewer';}
-  });
   const first=await api.POST(request(body));assert.equal(first.status,200,await first.clone().text());const saved=await first.json() as Record<string,unknown>;
   await t.test('decision recorded metadata is bound to the actual original proposal',()=>{
    assert.equal(saved.recorded,true);assert.equal(saved.requestId,nonce);assert.equal(saved.sourceId,sourceId);assert.equal(saved.id,sourceId);assert.equal(saved.action,action);assert.equal(saved.status,action==='approve'?'approved':'rejected');

@@ -12,7 +12,7 @@ Open **Settings → Control Centre → Packing and storage** as a Super Admin. C
 | Start several orders | Off | A seller can preview and start up to 5 orders together. Choose a limit from 2 to 10. The shop also needs **Print packing slips**. |
 | Print packing slips | On | Start with one A4 copy in English. Choose A5 or thermal paper, English or Nepali headings, and 1 to 3 copies. Blank gift cards and pickup forms start off. |
 
-**Photos and staff help need another Super Admin.** After you enter your password and send a change for review, the other person opens **Approvals** to check it. An immediate pause remains available. For photos, check private storage, the recovery keys and the photo records first. If setup fails, ask the service owner to fix it. Keep photos off until the check passes.
+**Check photos and staff help before use.** After you enter your password and send a change for review, open **Approvals** to check it. You can approve your own change. An immediate pause remains available. For photos, check private storage, the recovery keys and the photo records first. If setup fails, ask the service owner to fix it. Keep photos off until the check passes.
 
 ## What happens to open orders
 

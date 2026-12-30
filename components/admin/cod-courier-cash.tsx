@@ -88,7 +88,7 @@ function CashHeading({ cash, canMatch }: { cash: Cash; canMatch: boolean }) {
 }
 
 function canSelect(parcel: Parcel) {
-  return !parcel.correctionHeld && !parcel.personalInterest;
+  return parcel.canMatch;
 }
 
 function ParcelGroups({
@@ -152,7 +152,11 @@ function ParcelGroups({
                 {parcel.courierName?.trim().toLowerCase() === 'nepal can move' ?
                   <p className="text-xs text-muted-foreground">Delivered, cash not yet received</p> : null}
                 {parcel.correctionHeld ? <p className="text-xs font-semibold text-destructive">Bank correction under review</p> : null}
-                {parcel.personalInterest ? <p className="text-xs text-muted-foreground">Another eligible Super Admin can match this parcel.</p> : null}
+                {parcel.personalInterest ? <p className="text-xs text-muted-foreground">
+                  {canSelect(parcel)
+                    ? 'This is your order or shop. Check the bank credit and any fees. Your match will be recorded.'
+                    : 'Only Super Admin can match cash for their own order or shop.'}
+                </p> : null}
               </div>
               {days === null || parcel.deliveredAt === null ? <span /> : <span className={`justify-self-end rounded-full px-2 py-0.5 text-center text-xs font-semibold ${days >= 6
                 ? 'bg-destructive text-white' : days >= 3 ? 'bg-[#f5e7c3] text-[#7a4e08]' : 'bg-[#eee5d5] text-muted-foreground'}`}>{taskDuration(cash.now - parcel.deliveredAt)}</span>}

@@ -55,6 +55,11 @@ void test('private storefront preview projects the exact owner draft and the sub
     assert.equal(await readProductPreview(f.db, 'reviewer-sign-in', draftId, 'draft'), null);
     assert.equal(await readProductPreview(f.db, 'maker-user', draftId, 'draft'), null);
     assert.equal(await readProductPreview(f.db, 'delegate', caseId, 'case'), null);
+    f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('registered-owner','admin',1)");
+    assert.equal(await readProductPreview(f.db, 'seller-sign-in', caseId, 'case'), null);
+    f.sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='registered-owner' AND role='admin'");
+    assert.deepEqual(await readProductPreview(f.db, 'seller-sign-in', caseId, 'publication'), submitted);
+    assert.equal((await readProductPreview(f.db, 'seller-sign-in', draftId, 'draft'))?.versionId, later.versionId);
     assert.equal(await readProductPreview(f.db, 'customer', caseId, 'case'), null);
     assert.equal(await readProductPreview(f.db, null, caseId, 'case'), null);
     assert.equal(await getPublishedProductBySlug(f.db, f.sqlite.prepare('SELECT slug FROM products WHERE name_en=?').get('Fictional new cup')?.slug as string), null);

@@ -73,7 +73,7 @@ and its details, changes keys, restores the older copy in memory and makes a
 new protected copy. It checks that a missing key and a damaged copy each stop
 the read. The exercise uses temporary keys. It never touches the configured
 media or key sets, changes settings or records a successful service test.
-Real backup checks and independent approval remain separate.
+Real backup checks and approval still take place separately.
 
 Open **Protect older documents** at `/admin/proof-maintenance`. The setup
 summary is available while maintenance is paused. It checks whether private
@@ -93,7 +93,7 @@ These counts use records alone. They cannot prove that a file will open.
 | Current keys need setup | Ask the service owner to restore the complete live set. Keep uploads paused until new proofs can be protected. |
 | Backup needed or keys differ | Ask the service owner to restore the independent backup and check both the current and older entries. |
 | Private storage unavailable | Ask the service owner to check the private media binding on every worker. A configured binding alone cannot establish that the service is reachable. |
-| No second Super Admin | Check that another authorized Super Admin has an active account and a password. One person cannot approve their own request. |
+| A copy is waiting | Check the document number and source. You can approve your own request within 30 minutes. An expired request must be cancelled before you start again. |
 | A fresh test is needed | Enable the tool and choose **Test recovery**. Only this test and the copy steps create new recovery evidence. |
 | A document needs storage review | Keep the originals. Ask the service owner to check that the media, metadata, activation and approval history came from the same snapshot. Other documents can still be reviewed. |
 
@@ -131,8 +131,10 @@ its review status, a previous receipt or a blob.
    open a fresh sample encrypted by its live counterpart. This test opens
    no seller files. Inventory counts come from stored references and do
    not assert file integrity.
-4. Request one copy. A second active Super Admin must approve it within
-   30 minutes. Both confirm with their own passwords. The server checks
+4. Request one copy. Check the document number and source. Choose **Approve and switch**
+   within 30 minutes. You can do both steps yourself, even if other Super Admins
+   are available. Each step needs your current password and confirmation.
+   The history records who performed each step. The server checks
    the paired request receipt, file bytes, submitted metadata, both key rings, permissions and
    the active control before switching. It writes a new private object
    with the active key and verifies it using both sets of keys.
@@ -146,13 +148,13 @@ its review status, a previous receipt or a blob.
    If the selected file is damaged, use **Recover an older file** to choose
    the retained original or the previous protected copy. It must match the
    approved content. Recovery makes another encrypted copy and needs the
-   same independent approval. If a key is lost, the service owner must
+   same separate confirmation. If a key is lost, the service owner must
    restore it from backup first. The tool cannot reconstruct lost keys.
 6. Pause maintenance and remove the temporary recovery binding after the
    checks. Ordinary reads use the live ring regardless of the switch.
    To stop a pending request during a pause, refresh the list, choose
    **Cancel request** and confirm with your password. This closes the
-   request without needing keys or a second reviewer. It leaves the file
+   request without needing keys. It leaves the file
    in use unchanged. A paused request cannot be approved after restarting.
    A missing selected copy, damaged authentication tag or incomplete
    activation pair stops access. Restore a consistent snapshot before

@@ -781,15 +781,14 @@ void test('permission rejection notifies the proposer, while pending approval no
         'https://example.test',
         { now: 200 },
       ),
-      // Only the other Super Admin was asked to review the proposal.
-      { accepted: 2, failed: 0, cancelled: 1 },
+      { accepted: 2, failed: 0, cancelled: 2 },
     );
     assert.deepEqual(sent.sort(), ['sa2@example.test', 'sa@example.test'].sort());
   } finally {
     sqlite.close();
   }
 });
-void test('the sole Super Admin gets no self-approval tasks by email', async () => {
+void test('a sole Super Admin receives actionable promotion and permission proposal email for their own prepared work', async () => {
   const { sqlite, db } = fixture();
   try {
     sqlite.exec("CREATE TABLE promotions(id TEXT PRIMARY KEY,created_by TEXT,status TEXT,created_request_id TEXT,operation_request_id TEXT);INSERT INTO promotions VALUES ('solo-promo','sa','pending_approval','solo-promotion',NULL);INSERT INTO staff_permission_requests(id,user_id,permissions_json,expected_version,reason,proposed_by,proposed_at,status) VALUES ('solo-permission','admin','[]',0,'A sufficiently clear reason','sa',1,'pending')");
@@ -802,10 +801,11 @@ void test('the sole Super Admin gets no self-approval tasks by email', async () 
       }));
     }
     assert.deepEqual(sqlite.prepare("SELECT recipient_user_id AS id,related_type AS type FROM notification_messages WHERE channel='email' ORDER BY related_type").all().map(row => ({ ...row })), [
+      { id: 'sa', type: 'promotion' }, { id: 'sa', type: 'staff_permission_request' },
     ]);
     const sent: string[] = [];
-    assert.deepEqual(await deliverBusinessEmails(db, { send: async message => { sent.push(message.to); } }, 'https://example.test', { now: 200 }), { accepted: 0, failed: 0, cancelled: 0 });
-    assert.deepEqual(sent, []);
+    assert.deepEqual(await deliverBusinessEmails(db, { send: async message => { sent.push(message.to); } }, 'https://example.test', { now: 200 }), { accepted: 2, failed: 0, cancelled: 0 });
+    assert.deepEqual(sent, ['sa@example.test', 'sa@example.test']);
   } finally { sqlite.close(); }
 });
 void test('disabled accounts receive only their explicit factual account-status email and stale status emails cancel', async () => {
@@ -974,17 +974,17 @@ void test('empty or malformed permission snapshots never regain legacy notificat
     sqlite.close();
   }
 });
-void test('every independent high-value approver has a distinct idempotency key', async () => {
+void test('each eligible high-value approver including the preparer gets one request per channel', async () => {
   const { sqlite, db } = caseFixture();
   try {
     sqlite.exec(
-      "INSERT INTO users VALUES ('sa2','sa2','sa2@example.test','active');INSERT INTO user_roles VALUES ('sa2','super_admin')",
+      "UPDATE refunds SET approved_by='sa'; INSERT INTO users VALUES ('sa2','sa2','sa2@example.test','active');INSERT INTO user_roles VALUES ('sa2','super_admin')",
     );
     const e = {
       sourceType: 'return_request',
       sourceId: 'return-1',
       eventId: 'return-approved',
-      actorId: 'admin',
+      actorId: 'sa',
       action: 'approve',
       now: 100,
     } as const;
@@ -999,6 +999,10 @@ void test('every independent high-value approver has a distinct idempotency key'
         .map((r) => r.id),
       ['sa', 'sa2'],
     );
+    const sent: string[] = [];
+    await deliverBusinessEmails(db, { send: async m => { sent.push(m.to); } }, 'https://example.test', { now: 200 });
+    assert.equal(sent.filter(to => to === 'sa@example.test').length, 1);
+    assert.equal(sent.filter(to => to === 'sa2@example.test').length, 1);
   } finally {
     sqlite.close();
   }
@@ -1014,6 +1018,36 @@ function riderNotificationFixture() {
   );
   return f;
 }
+void test('a former Super Admin with the Refunds job stops receiving their own high-value approval request', async () => {
+  const { sqlite, db } = riderNotificationFixture();
+  try {
+    sqlite.exec(`
+      UPDATE refunds SET approved_by='sa';
+      INSERT INTO users VALUES ('sa2','sa2','sa2@example.test','active');
+      INSERT INTO user_roles VALUES ('sa2','super_admin');
+    `);
+    await db.batch(await caseBusinessNotificationStatements(db, {
+      sourceType: 'return_request', sourceId: 'return-1', eventId: 'return-approved',
+      actorId: 'sa', action: 'approve', now: 100,
+    }));
+    const pending = async (actor: string) =>
+      (await listNotifications(db, actor, 100, 'staff')).map(row => row.relatedId);
+    assert.deepEqual(await pending('sa'), ['return-1']);
+    sqlite.exec(`
+      UPDATE user_roles SET role='admin' WHERE user_id='sa';
+      INSERT INTO staff_permission_profiles(user_id,permissions_json,version,updated_by,updated_at)
+        VALUES('sa','["job.refunds"]',1,'sa2',150);
+    `);
+    assert.deepEqual(await pending('sa'), []);
+    assert.deepEqual(await pending('sa2'), ['return-1']);
+    const sent: string[] = [];
+    await deliverBusinessEmails(db, { send: async m => { sent.push(m.to); } }, 'https://example.test', { now: 200 });
+    assert.equal(sent.includes('sa@example.test'), false);
+    assert.equal(sent.filter(to => to === 'sa2@example.test').length, 1);
+  } finally {
+    sqlite.close();
+  }
+});
 function riderMessage(
   sqlite: DatabaseSync,
   id: string,

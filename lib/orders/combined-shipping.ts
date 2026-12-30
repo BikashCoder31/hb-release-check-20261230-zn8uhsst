@@ -11,9 +11,10 @@
  * parcels and fit the existing 30 kg limit. Missing optional weight, partner
  * or delivery failure tables keep new proposals unavailable.
  *
- * Super Admin with order.manage checks the courier's written quote and seal.
- * Another Super Admin checks them independently. Both must still have access
- * at handover. The courier must be active, manual and have a valid HTTPS
+ * Super Admin with order.manage saves the courier's written quote and seal.
+ * The same or another eligible Super Admin checks and approves pickup in a
+ * separate step. Each participant must still have access at handover.
+ * The courier must be active, manual and have a valid HTTPS
  * tracking pattern. Staff check the physical seal, route, quoted weight band
  * and actual pickup receipt outside the app. There is no provider request,
  * pickup scheduling, electronic verification or automatic expense entry.
@@ -449,8 +450,6 @@ async function workspace(
       )
         blocked =
           'Check the active courier and tracking link in Delivery partners.';
-      else if (stage === 'propose' && plan?.maker === actor)
-        blocked = 'Ask a different Super Admin to check this quote.';
       if (blocked) actions = actions.filter((action) => action === 'cancel');
     }
     const expectedRevision = hash([
@@ -758,13 +757,8 @@ export async function changeCombinedShipping(
     );
     if (!pair || !partner || plan.identity !== pair.snapshot.identity)
       throw new CombinedError();
-    if (action === 'approve') {
-      if (plan.maker === actor)
-        throw new CombinedError(
-          'Ask another Super Admin to approve this quote.',
-        );
-      result.reviewer = actor;
-    }
+    if (action === 'approve') result.reviewer = actor;
+    // The current actor is guarded above, even when they performed every step.
     for (const responsible of new Set([
       plan.maker,
       ...(plan.reviewer ? [plan.reviewer] : []),
@@ -786,8 +780,7 @@ export async function changeCombinedShipping(
       ),
     );
     if (action === 'book') {
-      if (!plan.reviewer || plan.reviewer === plan.maker)
-        throw new CombinedError();
+      if (!plan.reviewer) throw new CombinedError();
       result.trackingCode = await preparePickup(
         db,
         actor,

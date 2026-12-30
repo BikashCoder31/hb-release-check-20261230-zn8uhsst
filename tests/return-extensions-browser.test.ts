@@ -1,18 +1,21 @@
 import test from 'node:test';
+import assert from 'node:assert/strict';
+import { temporaryScreenshots } from './helpers/temporary-screenshots';
 import { publicComparison } from '../lib/catalog/public-comparison';
 import { displayWindows } from '../lib/returns/purchase-windows';
 import { verifyControlledForm } from './helpers/controlled-form-browser';
 import { origin } from './helpers/cancellation-fulfillment-fixture';
 import { publishedOfferFixture } from './helpers/public-offer-fixture';
 
-// Both Super Admin decisions and the buyer's comparison use the same isolated shop.
+// The Super Admin, seller and buyer share one isolated shop.
 void test(
-  'longer returns need both approvals before buyers see them on a phone and desktop',
+  'one Super Admin can send, approve and pause longer returns on a phone and desktop',
   { timeout: 120000 },
-  async () => {
+  async (t) => {
+    const screenshot = await temporaryScreenshots(t);
     const name = 'Extra time for returns';
-    let admin = 'reviewer';
-    const proofs = new Map<string, { cookie: string; password: string }>();
+    const admin = 'reviewer';
+    const password = crypto.randomUUID();
     await verifyControlledForm(
       name,
       `
@@ -27,45 +30,41 @@ void test(
         ? <GuidedStorefrontPreview {...data.seller}/> : <ComparisonTable {...data.comparison}/>);
   `,
       async () => {
-        admin = 'reviewer';
         const f = await publishedOfferFixture();
         try {
           const { hostedSessionHash, passwordRecord } =
             await import('../lib/auth/hosted-session');
           f.sqlite.exec(`
-        INSERT INTO users(id,auth_subject,email,display_name,status,created_at,updated_at)
-          VALUES('checker','checker','checker@local.hastabazaar.test','Second checker','active',1,1);
-        INSERT INTO user_roles(user_id,role,assigned_at) VALUES('checker','super_admin',1);
         CREATE TABLE IF NOT EXISTS user_credentials(user_id TEXT PRIMARY KEY,password_hash TEXT,password_salt TEXT,password_version INTEGER,created_at INTEGER,updated_at INTEGER);
         CREATE TABLE IF NOT EXISTS user_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT,expires_at INTEGER,created_at INTEGER,last_seen_at INTEGER);
         CREATE TABLE IF NOT EXISTS request_rate_limits(key TEXT PRIMARY KEY,request_count INTEGER,window_started_at INTEGER,expires_at INTEGER);`);
-          for (const id of ['reviewer', 'checker']) {
-            const cookie = 'hastabazaar_session=' + crypto.randomUUID();
-            const password = crypto.randomUUID(),
-              credential = await passwordRecord(password),
-              now = Date.now();
+          assert.equal(
             f.sqlite
-              .prepare('INSERT INTO user_credentials VALUES(?,?,?,1,?,?)')
-              .run(id, credential.hash, credential.salt, now, now);
-            f.sqlite
-              .prepare('INSERT INTO user_sessions VALUES(?,?,?,?,?)')
-              .run(
-                hostedSessionHash(new Headers({ cookie })),
-                id,
-                now + 600000,
-                now,
-                now,
-              );
-            proofs.set(id, { cookie, password });
-          }
+              .prepare(
+                "SELECT COUNT(*) n FROM user_roles WHERE role='super_admin'",
+              )
+              .get()?.n,
+            1,
+          );
+          const cookie = 'hastabazaar_session=' + crypto.randomUUID();
+          const credential = await passwordRecord(password),
+            now = Date.now();
+          f.sqlite
+            .prepare('INSERT INTO user_credentials VALUES(?,?,?,1,?,?)')
+            .run(admin, credential.hash, credential.salt, now, now);
+          f.sqlite
+            .prepare('INSERT INTO user_sessions VALUES(?,?,?,?,?)')
+            .run(
+              hostedSessionHash(new Headers({ cookie })),
+              admin,
+              now + 600000,
+              now,
+              now,
+            );
           return {
             db: f.db,
-            get admin() {
-              return admin;
-            },
-            get adminProof() {
-              return proofs.get(admin)!;
-            },
+            admin,
+            adminProof: { cookie, password },
             actor: 'customer',
             route: '/unused',
             send: async () => {
@@ -144,31 +143,47 @@ void test(
           .fill('Give buyers extra time during the holidays.');
         await button('Preview change').click();
         await fit();
-        await page
-          .getByLabel('Your password')
-          .fill(proofs.get(admin)!.password);
+        await page.getByText(/You can approve it yourself/).waitFor();
+        await page.getByLabel('Your password').fill(password);
         await button('Send for approval').click();
         await page
           .getByText(name + ' sent for review.', { exact: false })
           .waitFor();
         await compare(7, 15, 48);
-        admin = 'checker';
         await page.goto(origin + '/admin');
         await button('Approvals').click();
-        await page
-          .getByRole('combobox', { name: /^Decision/ })
-          .selectOption('approve');
+        const decision = page.getByRole('combobox', { name: /^Decision/ });
+        assert.equal(await decision.inputValue(), '');
+        assert.equal(await button('Approve change').count(), 0);
+        await decision.selectOption('approve');
         await page
           .getByLabel('Reason for this decision')
-          .fill('Check the new times and the payout risk.');
+          .fill('Checked payout dates.');
+        const confirm = page.getByLabel('Your password');
+        assert.equal(await confirm.inputValue(), '');
+        await button('Approve change').scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: screenshot('hb-return-approval', page.viewportSize()!.width),
+        });
+        await confirm.fill('Wrong test password');
+        await button('Approve change').click();
         await page
-          .getByLabel('Your password')
-          .fill(proofs.get(admin)!.password);
+          .getByRole('alert')
+          .filter({ hasText: /password is incorrect/ })
+          .waitFor();
+        assert.equal(await confirm.inputValue(), '');
+        assert.equal(await decision.inputValue(), 'approve');
+        await confirm.fill(password);
         await fit();
         await button('Approve change').click();
         await page
           .getByText(name + ' approved and saved.', { exact: false })
           .waitFor();
+        await button('History').click();
+        await page.getByText(/^Requested by Fictional reviewer/).waitFor();
+        await page.getByText(/^Approved by Fictional reviewer/).waitFor();
+        await page.getByText(/Checked payout dates/).waitFor();
+        await fit();
         await compare(12, 22, 72);
         await switchMode('paused');
         await compare(7, 15, 48);

@@ -111,7 +111,7 @@ export const recordedActionMatrix:readonly {action:string;type:string;outcome:st
  {action:'return.operations.resolve_return_to_origin',type:'return_request',outcome:'Return-to-origin resolution recorded',permissions:['support.manage','refund.approve.standard'],completed:true},
  {action:'return.operations.complete_refund',type:'return_request',outcome:'Refund completion recorded',permissions:['support.manage','refund.approve.standard'],completed:true},
  {action:'payout.prepared',type:'payout',outcome:'Payout preparation recorded',permissions:['payout.prepare'],completed:true},
- {action:'payout.approve',type:'payout',outcome:'Independent payout approval recorded',permissions:['payout.prepare','payout.approve'],completed:true},
+ {action:'payout.approve',type:'payout',outcome:'Payout approval recorded',permissions:['payout.prepare','payout.approve'],completed:true},
  {action:'payout.reject',type:'payout',outcome:'Payout rejection recorded',permissions:['payout.prepare','payout.approve'],completed:true},
  {action:'payout.mark_paid',type:'payout',outcome:'Payout payment recorded',permissions:['payout.prepare','payout.mark_paid'],completed:true},
  {action:'order.dispatch',type:'order',outcome:'Dispatch recorded',permissions:['order.manage'],completed:true},

@@ -77,7 +77,7 @@ void test('all five governance forms render their own published controls and ver
     assert.match(form, /name="formVersion" value="2"/);
   }
 });
-void test('Super Admin cannot decide their own pending promotions or permission changes', async () => {
+void test('Super Admin can decide pending promotions and access proposals they prepared for another staff member', async () => {
   globalThis.governanceCatalogConfigs = Object.fromEntries([...formIds, 'staff.staff-permission-1', 'staff.staff-permission-2'].map(formId => [formId, { formId, version: 1, publishedAt: 1, fields: [] }]));
   const { GovernanceConsole } = await import('../components/admin/governance-console');
   const data = { users: [], rules: [], products: [], incidents: [], backups: [], promotions: [{
@@ -85,15 +85,15 @@ void test('Super Admin cannot decide their own pending promotions or permission 
     startsAt: 100, endsAt: 200, createdBy: 'super-one', creatorName: 'Super Admin', approverName: null,
   }] };
   const superHtml = renderToStaticMarkup(createElement(GovernanceConsole, { data, superAdmin: true, actorId: 'super-one' }));
-  assert.doesNotMatch(superHtml, /Approve placement|Reject proposal/);
-  assert.match(superHtml,/another Super Admin/);
+  assert.match(superHtml, /Approve placement/);
+  assert.match(superHtml, /Reject proposal/);
   const blocked = renderToStaticMarkup(createElement(GovernanceConsole, {
-    data, superAdmin: true, actorId: 'super-one', ownDecisionBlock: 'Ask another Super Admin to check it.',
+    data: { ...data, promotions: [{ ...data.promotions[0], createdBy: '' }] }, superAdmin: true, actorId: 'super-one',
   }));
-  assert.match(blocked, /Ask another Super Admin/);
+  assert.match(blocked, /Check who prepared/);
   assert.doesNotMatch(blocked, /Approve placement|Reject proposal/);
   const other = renderToStaticMarkup(createElement(GovernanceConsole, {
-    data, superAdmin: true, actorId: 'super-two', ownDecisionBlock: 'Ask another Super Admin to check it.',
+    data, superAdmin: true, actorId: 'super-two',
   }));
   assert.match(other, /Approve placement/);
   assert.doesNotMatch(other, /Ask another Super Admin/);
@@ -104,8 +104,8 @@ void test('Super Admin cannot decide their own pending promotions or permission 
     presetName: null, reason: 'Restrict operational access', proposedBy: 'super-one', proposedAt: 100,
     status: 'pending' as const, decidedBy: null, decisionNote: null };
   const staffHtml = renderToStaticMarkup(createElement(StaffPermissionManager, { actorId: 'super-one', members: [], requests: [request], presets: [] }));
-  assert.doesNotMatch(staffHtml, /value="approve"|value="reject"/);
-  assert.match(staffHtml,/another Super Admin/);
+  assert.match(staffHtml, /value="approve"/);
+  assert.match(staffHtml, /value="reject"/);
   const otherStaff = renderToStaticMarkup(createElement(StaffPermissionManager, { actorId: 'super-two', members: [], requests: [request], presets: [] }));
   assert.match(otherStaff, /value="approve"/);
   assert.match(otherStaff, /value="reject"/);

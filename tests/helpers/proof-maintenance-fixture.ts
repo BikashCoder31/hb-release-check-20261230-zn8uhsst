@@ -213,13 +213,15 @@ export async function proofFixture(local = false) {
       }),
     );
   };
-  const command = async (action: string) => {
+  const command = async (action: string, id?: string) => {
     const data = await info();
+    const document = id ? data.rows.find((row) => row.id === id) : data.rows[0];
+    assert.ok(document);
     return {
       action,
-      proposal: action === 'check' ? null : data.rows[0].proposal,
+      proposal: action === 'check' ? null : document.proposal,
       controlRevision: data.revision,
-      documentId: action === 'check' ? '' : data.rows[0].id,
+      documentId: action === 'check' ? '' : document.id,
       requestId: crypto.randomUUID(),
       password,
       confirmed: true,
@@ -235,11 +237,13 @@ export async function proofFixture(local = false) {
     );
     return body;
   }
-  const open = async (as: 'owner' | 'seller' | 'outsider') => {
+  const open = async (as: 'owner' | 'seller' | 'outsider', id?: string) => {
     const params = Promise.resolve({
-      id: String(
-        sqlite.prepare('SELECT id FROM seller_documents LIMIT 1').get()!.id,
-      ),
+      id:
+        id ??
+        String(
+          sqlite.prepare('SELECT id FROM seller_documents LIMIT 1').get()!.id,
+        ),
     });
     viewer.actor = 'owner';
     viewer.seller = as === 'seller' ? 'seller-user' : 'other-user';

@@ -192,7 +192,7 @@ void test('other products use the current shop decision and a replaced pause sta
   );
 });
 
-void test('only an independent Super Admin can check exact published facts, with private evidence and safe retries', async (t) => {
+void test('a Super Admin can check exact published facts, with private evidence and safe retries', async (t) => {
   const f = await checkedDiscoveryFixture(t);
   const { db, ctx, decision, sqlite, publish } = f;
   assert.equal(f.review.canVerifyFacts, true);
@@ -300,6 +300,42 @@ void test('only an independent Super Admin can check exact published facts, with
   assert.equal((await search('verifiedOrigin=1&material=Glass')).length, 1);
   assert.equal((await readPublishedPage(db, filter)).total, 1);
   assert.equal(await countPublishedProducts(db, filter), 1);
+});
+
+void test('a shop owner needs current Super Admin access and proof to check and publish their own submission', async (t) => {
+  const f = await checkedDiscoveryFixture(t);
+  const { db, sqlite, decision, caseId } = f;
+  const actorId = 'registered-owner';
+  const ctx = { ...f.ctx, actorId };
+  const view = () => getProductPublicationReview(db, actorId, caseId);
+  const publish = () => reviewProductPublication(db, ctx, decision);
+  sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('registered-owner','admin',1)");
+  await assert.rejects(view(), { status: 403 });
+  await assert.rejects(publish(), { status: 403 });
+  const promote = () => sqlite.exec("UPDATE user_roles SET role='super_admin' WHERE user_id='registered-owner' AND role='admin'");
+  promote();
+  assert.equal((await view()).canVerifyFacts, true);
+  await assert.rejects(
+    reviewProductPublication(db, ctx, {
+      ...decision,
+      checks: { ...decision.checks, facts: { ...decision.checks.facts, reference: '' } },
+    }),
+    /proof reference/,
+  );
+  f.setBeforeBatch(() => sqlite.exec("UPDATE user_roles SET role='admin' WHERE user_id='registered-owner' AND role='super_admin'"));
+  await assert.rejects(publish());
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM product_publication_decisions WHERE version_id=?").get(decision.versionId)?.n, 0);
+  promote();
+  f.setBeforeBatch(() => sqlite.exec("UPDATE seller_profiles SET user_id='foreign' WHERE id='registered'"));
+  await assert.rejects(publish(), /changed/);
+  assert.equal((await view()).canVerifyFacts, false);
+  await assert.rejects(publish(), /shop or product changed/);
+  sqlite.exec("UPDATE seller_profiles SET user_id='registered-owner' WHERE id='registered'");
+  const saved = await publish();
+  assert.deepEqual(await publish(), saved);
+  assert.equal(await countPublishedProducts(db, { verifiedOrigin: true, materials: ['Wood'] }), 1);
+  assert.equal(sqlite.prepare('SELECT reviewed_by FROM products WHERE id=?').get(f.productId)?.reviewed_by, actorId);
+  assert.equal(sqlite.prepare('SELECT owner_id FROM product_intake_drafts WHERE id=?').get(f.attached.id)?.owner_id, actorId);
 });
 
 void test('a scheduled pause blocks stale new checks, preserves earlier approval and prevents extra claims during publication', async (t) => {
