@@ -25,7 +25,7 @@ async function renderWorkspace() {
           ],
           incidents:[], retention:{routineDays:30,cleanupEnabled:false}, unobserved:['Full business save journeys'],
         };
-        export const html = renderToStaticMarkup(<SystemHealthWorkspace actorId="fictional-owner" overview={overview}
+        export const html = renderToStaticMarkup(<SystemHealthWorkspace actorId="fictional-owner" overview={overview} hostedStaging showEmail
           backup={{available:true, completedAt:null, verification:null}} canReport />);
         export const restricted = renderToStaticMarkup(<SystemHealthWorkspace actorId="fictional-responder" overview={overview} />);
         export const documented = renderToStaticMarkup(<SystemHealthWorkspace actorId="fictional-owner" overview={overview}
@@ -74,6 +74,20 @@ void test('only authorized health readers see backup evidence and the incident r
   assert.match(documented, /Last verification.*Full backup.*Verified/);
 });
 
+void test('the checks explain saved results, separate staging mail and link only to permitted history', async () => {
+  const { html, restricted, documented } = await renderWorkspace();
+  assert.match(html, /Other checks use saved results\. No email is sent/);
+  assert.match(html, /staging email job does not save sender or reminder checks here/);
+  assert.match(html, /hosting team.*cPanel/);
+  assert.match(html, /No sender run is recorded here/);
+  assert.doesNotMatch(html, /Not checked yet/);
+  assert.match(html, /href="\/admin\/business-emails\?view=all&amp;returnTo=%2Fadmin%2Fsystem-health"/);
+  assert.match(restricted, /href="\/admin\/system-health\/records\?type=file&amp;returnTo=%2Fadmin%2Fsystem-health"/);
+  assert.doesNotMatch(restricted, /business-emails|View email history/);
+  assert.doesNotMatch(documented, /staging email job|cPanel/);
+  assert.match(documented, /review the email and reminder schedule/);
+});
+
 void test('manual probes leave recorded issues visible and keep unchecked dependencies neutral', () => {
   const services = [
     { serviceKey: 'application.availability', state: 'action_needed', lastObservedAt: 2000 },
@@ -85,6 +99,25 @@ void test('manual probes leave recorded issues visible and keep unchecked depend
   assert.equal(status('website'), 'attention');
   assert.equal(status('database'), 'working');
   assert.equal(status('order-mail'), 'unchecked');
+  assert.match(checks.find(row => row.id === 'order-mail')!.note, /No emails waiting\. This count cannot confirm delivery/);
   assert.equal(status('photos'), 'unchecked');
+  assert.match(checks.find(row => row.id === 'photos')!.note, /public files/);
+  assert.doesNotMatch(checks.find(row => row.id === 'photos')!.note, /private/);
   assert.equal(status('sms'), 'off');
+});
+
+void test('a recorded time alone cannot confirm a service and storage needs both kinds of file access', () => {
+  const files = (state: string) => systemHealthChecks([
+    { serviceKey: 'files.public', state: 'healthy', lastObservedAt: 3000 },
+    { serviceKey: 'files.private', state, lastObservedAt: 2000 },
+  ]).find(row => row.id === 'photos')!;
+  assert.equal(files('unknown').status, 'unchecked');
+  assert.match(files('unknown').note, /private files/);
+  assert.equal(files('degraded').status, 'attention');
+  assert.match(files('degraded').note, /Review access to private files/);
+  assert.equal(files('healthy').status, 'working');
+  const sender = systemHealthChecks([{ serviceKey: 'email.sender', state: 'unknown', lastObservedAt: 2000 }])
+    .find(row => row.id === 'sender')!;
+  assert.equal(sender.status, 'unchecked');
+  assert.match(sender.note, /Last recorded .* Nepal time/);
 });

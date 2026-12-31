@@ -280,6 +280,19 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             assert.equal(await page.title(), 'Order controls');
             assert.equal(page.url(), origin + '/admin/control-centre');
             const packingButton = button('Manage Seller packing checklist');
+            for (const feature of ['Shop activity', 'Gift discovery reports']) {
+              const card = page.locator('article').filter({
+                has: button('Manage ' + feature),
+              });
+              await card.getByText('Check setup', { exact: true }).waitFor();
+              const link = card.getByRole('link', {
+                name: 'Check analytics and retention',
+              });
+              assert.equal(
+                await link.getAttribute('href'),
+                '/admin/business-settings?setting=first_party_analytics_policy',
+              );
+            }
             const packingDialog = page.getByRole('dialog', {
               name: 'Seller packing checklist',
             });
@@ -297,6 +310,81 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               );
             }
             await fit();
+            await button('Manage Shop filters and counts').press('Enter');
+            const editor = page.getByRole('dialog');
+            const disabledReason = async (
+              action: ReturnType<typeof button>,
+              hint: string,
+            ) => {
+              assert.ok(await action.isDisabled());
+              const note = await action.getAttribute('aria-describedby');
+              assert.ok(note);
+              const message = editor.locator('[id="' + note + '"]');
+              assert.ok(await message.isVisible());
+              assert.ok((await message.innerText()).includes(hint));
+              return note;
+            };
+            const focused = async (control: ReturnType<typeof button>) =>
+              assert.ok(await control.evaluate((el) => el === document.activeElement));
+            const up = editor.getByRole('button', { name: /^Move .* up$/ });
+            const down = editor.getByRole('button', { name: /^Move .* down$/ });
+            await disabledReason(up.first(), 'already first');
+            await disabledReason(down.last(), 'already last');
+            const original = await up.first().getAttribute('aria-label');
+            await up.nth(1).press('Enter');
+            await focused(down.first());
+            await disabledReason(up.first(), 'already first');
+            assert.equal(await up.nth(1).getAttribute('aria-label'), original);
+            assert.equal(await up.nth(1).getAttribute('aria-describedby'), null);
+            await page.keyboard.press('Enter');
+            await focused(down.nth(1));
+            assert.equal(await up.first().getAttribute('aria-label'), original);
+            await down.nth((await down.count()) - 2).press('Space');
+            await focused(up.last());
+            await disabledReason(down.last(), 'already last');
+            await fit();
+            await editor.getByRole('button', { name: 'Cancel' }).click();
+            await button('Manage Packing reminders').press('Enter');
+            const holiday = editor.getByLabel('Holiday date');
+            const addHoliday = editor.getByRole('button', { name: 'Add holiday' });
+            const holidayReason = async (hint: string) =>
+              assert.equal(
+                await holiday.getAttribute('aria-describedby'),
+                await disabledReason(addHoliday, hint),
+              );
+            await holidayReason('Choose a date first.');
+            await holiday.fill('2030-03-10');
+            await addHoliday.press('Enter');
+            await focused(holiday);
+            await holiday.fill('2030-03-10');
+            await holidayReason('already a holiday');
+            if (width === 375) {
+              for (let day = 1; day <= 49; day++) {
+                const date = new Date(Date.UTC(2030, 0, day));
+                await holiday.fill(date.toISOString().slice(0, 10));
+                await addHoliday.press('Enter');
+              }
+              await holidayReason('You have 50 holidays.');
+              await holiday.fill('2030-12-31');
+              await holidayReason('Remove a date before adding another.');
+              // The layout width of a 360px screen at 200% browser zoom.
+              await page.setViewportSize({ width: 180, height: 410 });
+              await fit();
+              await page.setViewportSize({ width, height: 900 });
+              await button('Remove 2030-01-01').press('Space');
+              await focused(holiday);
+              assert.ok(await addHoliday.isEnabled());
+              assert.equal(await holiday.getAttribute('aria-describedby'), null);
+              assert.equal(await addHoliday.getAttribute('aria-describedby'), null);
+              await addHoliday.press('Enter');
+              await holidayReason('You have 50 holidays.');
+              assert.ok(await button('Remove 2030-12-31').isVisible());
+            }
+            await fit();
+            await editor.getByRole('button', { name: 'Cancel' }).click();
+            await button('Manage Packing reminders').press('Enter');
+            assert.equal(await editor.getByRole('button', { name: 'Remove 2030-03-10' }).count(), 0);
+            await page.keyboard.press('Escape');
             await button('Usage and costs').click();
             assert.equal(new URL(page.url()).searchParams.get('view'), 'usage');
             await page.reload();

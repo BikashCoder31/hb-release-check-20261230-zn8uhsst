@@ -1,5 +1,6 @@
 import { staffReadGuard } from '../db/repositories/staff-mutation-guard';
 import { localMailCheckStatus } from '../email/local-mail-check';
+import { stagingMailOrigin } from '../email/staging-qa-recipients.mjs';
 import {
   readEmailDeliveryOverview,
   readEmailHealthRuntimeConfig,
@@ -76,6 +77,9 @@ export async function serviceOverview(
     documents,
     payment,
     sender,
+    // The staging branch in the order-emails job logs its own runs on the
+    // host. It does not publish regular sender observations to this table.
+    separateMailLog: bindings.APP_ORIGIN === stagingMailOrigin,
     local,
     mail: local ? localMailCheckStatus(bindings) : null,
   };

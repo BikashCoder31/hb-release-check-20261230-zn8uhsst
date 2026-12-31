@@ -12,6 +12,7 @@ import {
   controlDependencies,
   controlStatus,
   setupNote,
+  usesVisitCounts,
   type OperationsSetup,
 } from '@/lib/control-centre/operational-status';
 export { setupNote, type OperationsSetup };
@@ -159,6 +160,18 @@ const groups: { title: string; tools: Tool[] }[] = [
   },
 ];
 
+export function AnalyticsSettingsLink() {
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center font-semibold underline"
+      href="/admin/business-settings?setting=first_party_analytics_policy"
+      prefetch={false}
+    >
+      Check analytics and retention
+    </Link>
+  );
+}
+
 export function SetupFacts({
   feature,
   setup,
@@ -184,21 +197,19 @@ export function SetupFacts({
     notes.push(
       'Parcel weight records are ready. Each parcel still needs its own weight and a booked pickup.',
     );
-  if (
-    (feature === 'shopAnalytics' || feature === 'discoveryReports') &&
-    setup.analytics !== undefined
-  )
+  if (feature === 'conversionAssistance' && setup.conversions === false)
+    notes.push(
+      'Staff help cannot open real shop upgrades here. Only the shop owner can invite staff and send a request when activation is open.',
+    );
+  if (usesVisitCounts(feature) && setup.analytics !== undefined)
     return (
       <p className="text-sm">
-        {setup.analytics
-          ? 'Activity reports are on.'
-          : 'Activity reports are paused.'}{' '}
-        <Link
-          className="underline"
-          href="/admin/business-settings?setting=first_party_analytics_policy"
-        >
-          Check analytics and retention
-        </Link>
+        {setup.analytics === null
+          ? 'Visit settings unavailable.'
+          : setup.analytics
+            ? 'Visit counting is on.'
+            : 'Visit counting is off.'}{' '}
+        <AnalyticsSettingsLink />
       </p>
     );
   if (feature === 'deliverySubsidy' && setup.deliveryFunding) {

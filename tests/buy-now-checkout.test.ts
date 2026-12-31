@@ -9,10 +9,14 @@ import { CART_COOKIE } from '../lib/cart/session';
 import { checkoutPath } from '../lib/cart/checkout-scope';
 import { safeSignInReturnPath } from '../lib/auth/sign-in-destination';
 import { addCartItem, type CartView } from '../lib/db/repositories/cart';
-import { getOrderDocument, getOrderReceipt } from '../lib/db/repositories/orders';
+import { createCodOrder, getOrderDocument, getOrderReceipt } from '../lib/db/repositories/orders';
 import { addOfferCartLine } from '../lib/cart/offer-cart';
-import { getDeliveryEstimate } from '../lib/checkout/validation';
-import { confirmOfferStock } from '../lib/products/offer-inventory';
+import { getDeliveryEstimate, parseCheckoutInput } from '../lib/checkout/validation';
+import { confirmOfferStock, getOfferStock, pauseOfferStock } from '../lib/products/offer-inventory';
+import { ReviewedCheckoutChangedError } from '../lib/checkout/reviewed-quote';
+import { getProductWorkspace } from '../lib/products/intake-workspace';
+import { submitProductPriceRevision } from '../lib/products/price-revision';
+import { getProductPublicationReview, reviewProductPublication } from '../lib/products/publication';
 
 type ScopedCart = CartView & { buyNow?: string; inCartQuantity?: number };
 
@@ -150,6 +154,138 @@ void test('stale prices, malformed references and changed stock never divert Buy
   assert.ok([409, 503].includes(response.status));
   assert.equal((await f.read(buyNow)).hasUnavailableItems, true);
   assert.deepEqual((await f.read()).items.map(i => [i.id, i.quantity]), saved.items.map(i => [i.id, i.quantity]));
+  assert.equal(f.sqlite.prepare("SELECT reserved FROM offer_stock WHERE offer_id='medium'").get()!.reserved, 0);
+});
+
+async function publishLowerPrice(f: Awaited<ReturnType<typeof setup>>) {
+  const work = await getProductWorkspace(f.db, 'registered-owner', f.attached.id);
+  assert.ok(work.case && work.publication);
+  const request = await submitProductPriceRevision(f.db, {
+    actorId: 'registered-owner', requestId: 'changed-cart-price', now: Date.now(),
+    expectedRevision: String(work.publication.revision),
+  }, {
+    draftId: work.id, baseVersionId: f.approved.versionId, expectedDraftRevision: String(work.revision),
+    expectedCaseId: work.case.caseId, expectedCaseRevision: String(work.case.revision),
+    replaceVersionId: work.case.versionId, offerId: 'medium', price: '700',
+    note: 'Request a lower price for the fictional medium cup.',
+  });
+  const review = await getProductPublicationReview(f.db, 'reviewer', request.caseId);
+  await reviewProductPublication(f.db, {
+    actorId: 'reviewer', requestId: 'approve-cart-price', now: Date.now(),
+    expectedRevision: String(review.revision),
+  }, {
+    caseId: request.caseId, versionId: review.candidate.versionId,
+    expectedCaseRevision: String(review.caseRevision), action: 'approve_and_publish',
+    checks: { sameItem: true, accurateCover: true, eligibilityEvidence: [] },
+    reason: 'Check the same fictional cup before publishing its lower price.',
+  });
+}
+
+void test('a newly published price sends checkout back to the correct choice before payment', async t => {
+  const f = await setup();
+  t.after(f.close);
+  f.signIn();
+  const buyNow = crypto.randomUUID();
+  const start = await f.cartApi.POST(f.request('/api/cart', { ...f.medium, requestId: buyNow, buyNow }));
+  assert.equal(start.status, 200);
+  const saved = await f.read();
+  const instant = await f.read(buyNow);
+  const before = f.sqlite.prepare('SELECT COUNT(*) AS n FROM orders').get()!.n;
+  const payments = f.sqlite.prepare('SELECT COUNT(*) AS n FROM payments').get()!.n;
+  await publishLowerPrice(f);
+  const oldCartBody = f.review(saved);
+  const stale = await f.read();
+  const medium = stale.items.find(item => item.offerId === 'medium');
+  assert.ok(medium?.currentChoice?.orderable);
+  assert.equal(medium.pricePaisa, 80000);
+  assert.equal(medium.currentChoice.pricePaisa, 70000);
+  for (const [path, body, priceChange, message] of [
+    ['/api/checkout', oldCartBody, 'cart', /price changed.*cart.*confirm/i],
+    [checkoutPath('/api/checkout', buyNow), { ...f.review(instant), idempotencyKey: crypto.randomUUID() },
+      'buy_now', /price changed.*item.*choose again/i],
+  ] as const) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await f.checkoutApi.POST(f.request(path, body));
+      assert.equal(result.status, 409);
+      const error = await result.json() as { code: string; priceChange: string; error: string };
+      assert.equal(error.code, 'quote_changed');
+      assert.equal(error.priceChange, priceChange);
+      assert.match(error.error, message);
+    }
+  }
+  // The price can also change after the payment capability check has passed.
+  const parsed = parseCheckoutInput(oldCartBody);
+  assert.ok(parsed.value);
+  await assert.rejects(createCodOrder(f.db, f.cartHash, 'fictional-receipt',
+    { ...parsed.value, customerAuthSubject: 'customer' }, Date.now(), 'customer'),
+    error => error instanceof ReviewedCheckoutChangedError && error.priceChange === 'cart');
+  assert.deepEqual(await f.read(), stale);
+  assert.equal((await f.read(buyNow)).items[0].pricePaisa, 80000);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM orders').get()!.n, before);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM payments').get()!.n, payments);
+  assert.equal(f.sqlite.prepare("SELECT reserved FROM offer_stock WHERE offer_id='medium'").get()!.reserved, 0);
+
+  const { versionId, publicVersionId, pricePaisa } = medium.currentChoice;
+  const confirm = { itemId: medium.id, revision: medium.revision, quantity: medium.quantity,
+    requestId: crypto.randomUUID(), refresh: { versionId, publicVersionId, pricePaisa } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await f.cartApi.PATCH(new Request(f.request('/api/cart', confirm), { method: 'PATCH' }));
+    assert.equal(response.status, 200);
+  }
+  // After confirmation, an old quote needs a fresh review of the total.
+  const oldQuote = await f.checkoutApi.POST(f.request('/api/checkout', oldCartBody));
+  assert.equal(oldQuote.status, 409);
+  const conflict = await oldQuote.json() as { code: string; priceChange?: string };
+  assert.equal(conflict.code, 'quote_changed');
+  assert.equal(Object.hasOwn(conflict, 'priceChange'), false);
+  const fresh = { ...f.review(await f.read()), idempotencyKey: crypto.randomUUID() };
+  const place = () => f.checkoutApi.POST(f.request('/api/checkout', fresh));
+  const response = await place();
+  assert.equal(response.status, 201, await response.clone().text());
+  const order = await response.json() as { orderNumber: string };
+  const replay = await place();
+  assert.equal(replay.status, 201);
+  assert.deepEqual(await replay.json(), order);
+  const receipt = await getOrderReceipt(f.db, order.orderNumber, null, 'customer');
+  assert.equal(receipt?.items.find(item => item.offerSnapshot?.offerId === 'medium')?.unitPricePaisa, 70000);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM orders').get()!.n, Number(before) + 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM payments').get()!.n, Number(payments) + 1);
+  assert.equal(f.sqlite.prepare("SELECT reserved FROM offer_stock WHERE offer_id='medium'").get()!.reserved, 1);
+});
+
+void test('a price change only affects an orderable choice in the selected cart and never hides a receipt', async t => {
+  const f = await setup();
+  t.after(f.close);
+  f.signIn();
+  const saved = await f.read();
+  const regular = saved.items.find(item => item.productId === f.regular.productId)!;
+  const selected = await f.cartApi.GET(f.request(checkoutPath('/api/cart', undefined, regular.id)));
+  assert.equal(selected.status, 200);
+  const body = f.review(await selected.json() as ScopedCart);
+  const place = () => f.checkoutApi.POST(f.request(checkoutPath('/api/checkout', undefined, regular.id), body));
+  await publishLowerPrice(f);
+  const response = await place();
+  assert.equal(response.status, 201, await response.clone().text());
+  const receipt = await response.json();
+  const medium = f.cart.items[0];
+  const selectMedium = (idempotencyKey = crypto.randomUUID()) =>
+    f.checkoutApi.POST(f.request(checkoutPath('/api/checkout', undefined, medium.id), { ...f.body, idempotencyKey }));
+  // Trying the first order's key with a different choice must still report the prior use.
+  const reused = await selectMedium(body.idempotencyKey);
+  assert.equal(reused.status, 409);
+  assert.match(await reused.text(), /already used/);
+  const stale = await selectMedium();
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json() as { priceChange: string }).priceChange, 'cart');
+  assert.deepEqual(await (await place()).json(), receipt);
+
+  const stock = await getOfferStock(f.db, 'medium');
+  await pauseOfferStock(f.db, { actorId: 'registered-owner', requestId: 'pause-medium-cup',
+    expectedRevision: String(stock?.revision), now: Date.now() },
+    { offerId: 'medium', paused: true, reason: 'No more fictional cups available today.' });
+  const unavailable = await selectMedium();
+  assert.ok([409, 503].includes(unavailable.status));
+  assert.equal(Object.hasOwn(await unavailable.json() as object, 'priceChange'), false);
   assert.equal(f.sqlite.prepare("SELECT reserved FROM offer_stock WHERE offer_id='medium'").get()!.reserved, 0);
 });
 

@@ -97,7 +97,7 @@ export async function operationalSetup(
     hasDiscoveryStorage(db).catch(() => false),
     getEffectiveBusinessSetting(db, 'first_party_analytics_policy', Date.now())
       .then((p) => p.value.enabled)
-      .catch(() => false),
+      .catch(() => null),
     readDeliveryFunding(db)
       .then(({ orders, spentPaisa }) => ({ orders, spentPaisa }))
       .catch(() => null),

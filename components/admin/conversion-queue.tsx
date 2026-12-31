@@ -29,8 +29,8 @@ export function ConversionQueue({
       </h2>
       {!native ? (
         <p>
-          Live registration is unavailable in this workspace. Practice requests
-          stay on each shop’s page.
+          Real shop upgrades are unavailable here. To check a practice request,
+          open the shop’s page in the local preview. Use sample details only.
         </p>
       ) : !data ? (
         <p>Reopen Sellers to check the latest requests.</p>

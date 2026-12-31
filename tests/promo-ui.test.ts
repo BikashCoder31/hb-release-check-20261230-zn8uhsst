@@ -33,7 +33,7 @@ const state = {
   spentPaisa: 2000,
   maximumCustomerUsedCount: 1,
 };
-async function mounted(surface = 'checkout', checkoutContext = false) {
+async function mounted(surface = 'checkout', checkoutContext = false, buyNow?: string) {
   const { chromium } = await import(
     process.env.PLAYWRIGHT_MODULE ??
       'playwright'
@@ -51,7 +51,7 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
  root.render(${JSON.stringify(surface)}==='empty'?null:${JSON.stringify(surface)}.startsWith('admin')?
  <PromoCodeManager actorId={'reviewer'} role={${JSON.stringify(surface)}==='admin-denied'?'admin':'super_admin'} initialPage={{campaigns:[${JSON.stringify(state)}],nextCursor:${JSON.stringify(surface === 'admin-paginated' ? 'fixture-cursor' : null)}}}/>:
  <CheckoutForm policyContext={'a'.repeat(64)} customerId={${JSON.stringify(surface)}==='guest'?undefined:'customer-fixture'} customerEmail={${JSON.stringify(surface)}==='guest'?undefined:'buyer@example.test'} customerPhone="9811111111" customerDisplayName="Fictional Buyer"
- cartScope="promo-cart-fixture" paymentCapabilities={{cod:true,manual_bank:false,state:'ready'}}
+ cartScope={${JSON.stringify(buyNow ?? 'promo-cart-fixture')}} buyNow={${JSON.stringify(buyNow)}} paymentCapabilities={{cod:true,manual_bank:false,state:'ready'}}
  savedAddresses={[{id:'address-a',isDefault:true,recipientName:'Fictional Buyer',phone:'9811111111',province:'Bagmati',district:'Kathmandu',municipality:'Kathmandu',locality:'Fictional locality'}]}
  walletBalancePaisa={window.fixtureWalletBalance??2000} referralCampaign={{enabled:1,friendDiscountPaisa:500,rewardPaisa:500,returnWindowDays:7,minimumSubtotalPaisa:0}}/>);`,
     },
@@ -80,11 +80,13 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
   });
   const browser = (await chromium.launch({
     headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
     executablePath:
       process.env.CHROME_PATH ??
-      'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined),
   })) as FixtureBrowser;
-  const page = (await browser.newPage()) as FixturePage & {
+  const pageOptions = { offline: true, timezoneId: 'Asia/Kathmandu' };
+  const page = (await browser.newPage(pageOptions)) as FixturePage & {
     setDefaultTimeout(ms: number): void;
     on(
       event: 'console',
@@ -101,6 +103,7 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
   let hold = false;
   let quoteUnavailable = false;
   let loseOrderResponse = false;
+  let checkoutResponse = { status: 503, body: { error: 'Order fixture uncertain' } as object };
   let emptyCart = false;
   let walletBalance = 2000;
   let adminResponse = {
@@ -168,11 +171,14 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
           },
         }),
       });
+    if (path === '/api/cart' || path === '/api/checkout')
+      assert.equal(url.search, buyNow ? '?buyNow=' + buyNow : '');
     if (path === '/api/cart')
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
+          buyNow,
           items: emptyCart
             ? []
             : [
@@ -180,6 +186,8 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
                   id: 'line-a',
                   sellerId: 'seller-a',
                   nameEn: 'Fictional item',
+                  slug: 'fictional-cup',
+                  ...(buyNow ? { offerId: 'medium', offerVersionId: 'offer-v1', publicVersionId: 'public-v1', revision: 1 } : {}),
                   tradingName: 'Fictional seller',
                   pricePaisa: 10000,
                   quantity: 1,
@@ -260,14 +268,11 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
       }
       if (adminResponse.status === 0 && path === '/api/admin/promo-codes')
         return route.abort();
+      const response = path === '/api/checkout' ? checkoutResponse : adminResponse;
       return route.fulfill({
-        status: path === '/api/checkout' ? 503 : adminResponse.status,
+        status: response.status,
         contentType: 'application/json',
-        body: JSON.stringify(
-          path === '/api/checkout'
-            ? { error: 'Order fixture uncertain' }
-            : adminResponse.body,
-        ),
+        body: JSON.stringify(response.body),
       });
     }
     return route.fulfill({
@@ -317,6 +322,9 @@ async function mounted(surface = 'checkout', checkoutContext = false) {
     },
     recoverOrder() {
       loseOrderResponse = false;
+    },
+    respondToCheckout(status: number, body: object) {
+      checkoutResponse = { status, body };
     },
     hold() {
       hold = true;
@@ -728,6 +736,77 @@ void test('an uncertain checkout retries the exact intent even after the display
       h.requests.filter((r) => r.path === '/api/checkout')[1].body,
       first,
     );
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.browser.close();
+  }
+});
+
+for (const priceChange of ['cart', 'buy_now'] as const) {
+  void test(`confirmed ${priceChange} price rejection stops stale submits and links to the same choice`, async () => {
+    const buyNow = priceChange === 'buy_now' ? '00000000-0000-4000-8000-000000000001' : undefined;
+    const h = await mounted('checkout', false, buyNow);
+    const error = buyNow ? 'The price changed. Open the item and choose again.'
+      : 'A price changed. Go back to your cart and confirm the new price.';
+    const otherKey = 'hastabazaar:profile-attempt:commerce.checkout:["customer-fixture","different-cart"]';
+    const otherId = '11111111-1111-4111-8111-111111111111';
+    try {
+      await h.page.setViewportSize(buyNow ? { width: 320, height: 568 } : { width: 1366, height: 768 });
+      await h.page.evaluate(({ key, id }) => sessionStorage.setItem(key, id), { key: otherKey, id: otherId });
+      h.respondToCheckout(409, { error, code: 'quote_changed', priceChange });
+      await h.page.getByRole('checkbox').last().press('Space');
+      await h.page.getByRole('button', { name: 'Place order', exact: true }).click();
+      await h.page.waitForFunction(message => document.activeElement?.getAttribute('role') === 'alert'
+        && document.activeElement.textContent === message, error);
+      const action = h.page.getByRole('link', { name: buyNow ? 'Choose item again' : 'Confirm price in cart', exact: true });
+      assert.ok(await action.evaluate(link => link.previousElementSibling === document.activeElement));
+      const path = buyNow ? '/products/fictional-cup?offer=medium' : '/cart';
+      assert.equal(await action.getAttribute('href'), path);
+      assert.equal(await h.page.getByText('Your order may have gone through.').count(), 0);
+      assert.equal(await h.page.getByRole('button', {
+        name: /Place order|Try the same order again|Start a different order|Review updated checkout/,
+      }).count(), 0);
+      await h.page.locator('form[data-form-id="commerce.checkout"]').evaluate(form => {
+        (form as HTMLFormElement).requestSubmit();
+      });
+      assert.deepEqual(await h.page.evaluate(() => Object.entries(sessionStorage)), [[otherKey, otherId]]);
+      await action.click();
+      await h.page.waitForFunction(target => location.pathname + location.search === target, path);
+      assert.equal(h.requests.filter(r => r.path === '/api/checkout').length, 1);
+      assert.deepEqual(h.errors, []);
+    } finally {
+      await h.browser.close();
+    }
+  });
+}
+
+void test('price text, wrong checkout scope and uncertain replies preserve the original request for receipt replay', async () => {
+  const h = await mounted();
+  try {
+    const error = 'A price changed. Go back to your cart and confirm the new price.';
+    h.respondToCheckout(409, { code: 'quote_changed', error });
+    await h.page.getByRole('checkbox').last().press('Space');
+    await h.page.getByRole('button', { name: 'Place order', exact: true }).click();
+    await h.page.getByRole('button', { name: 'Review updated checkout' }).waitFor();
+    const retry = h.page.getByRole('button', { name: 'Try the same order again' });
+    const stored = await h.page.evaluate(() => Object.entries(sessionStorage));
+    assert.equal(stored.length, 2);
+    for (const [status, priceChange] of [[409, 'buy_now'], [503, 'cart']] as const) {
+      const message = 'Fictional checkout reply ' + status;
+      h.respondToCheckout(status, { code: 'quote_changed', error: message, priceChange });
+      await retry.click();
+      await h.page.getByText(message).waitFor();
+      assert.ok(await h.page.getByText('Your order may have gone through.').isVisible());
+      assert.ok(await h.page.getByRole('link', { name: 'Check my orders' }).isVisible());
+      assert.deepEqual(await h.page.evaluate(() => Object.entries(sessionStorage)), stored);
+    }
+    h.respondToCheckout(200, { orderNumber: 'original-receipt' });
+    await retry.click();
+    await h.page.waitForFunction(() => location.pathname + location.search === '/orders/original-receipt?placed=1');
+    const posts = h.requests.filter(r => r.path === '/api/checkout');
+    assert.equal(posts.length, 4);
+    for (const post of posts.slice(1)) assert.deepEqual(post.body, posts[0].body);
+    assert.deepEqual(await h.page.evaluate(() => Object.entries(sessionStorage)), []);
     assert.deepEqual(h.errors, []);
   } finally {
     await h.browser.close();

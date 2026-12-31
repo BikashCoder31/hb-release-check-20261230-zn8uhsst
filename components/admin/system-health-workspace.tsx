@@ -5,7 +5,7 @@ import { AdminPageTitle } from '@/components/admin/page-help';
 import { safeAdminReturnTo, withAdminReturnTo } from '@/lib/admin/return-context';
 import type { SystemHealthOverview } from '@/lib/operations/system-health-workspace';
 import type { BackupEvidence, ClosedIncident } from '@/app/admin/system-health/evidence';
-import { healthTimestamp, systemHealthChecks } from '@/app/admin/system-health/check-model';
+import { healthStatusLabels, healthTimestamp, systemHealthChecks } from '@/app/admin/system-health/check-model';
 import { SystemHealthChecks } from '@/app/admin/system-health/checks-panel';
 
 const card = 'min-w-0 space-y-2.5 rounded-[15px] border bg-card px-5 py-[18px]';
@@ -19,7 +19,7 @@ const evidenceLabels: Record<string, string> = {
   'files.public': 'Public file retrieval',
   'files.private': 'Authorized private file retrieval',
 };
-const evidenceStates: Record<string, string> = { healthy: 'Working', degraded: 'Needs attention', action_needed: 'Needs attention', unknown: 'Not checked yet' };
+const evidenceStates: Record<string, string> = { healthy: 'Working', degraded: 'Needs attention', action_needed: 'Needs attention', unknown: healthStatusLabels.unchecked };
 const threeDays = 3 * 24 * 60 * 60 * 1000;
 
 function Backups({ evidence, observedAt, href }: { evidence: BackupEvidence; observedAt: number; href: string }) {
@@ -75,7 +75,7 @@ function Incidents({ overview, lastClosed, canReport, sourceHref }: {
   </section>;
 }
 
-export function SystemHealthWorkspace({ overview, actorId, backup, lastClosed, canReport = false, returnTo, showForms = false, showEmail = false }: {
+export function SystemHealthWorkspace({ overview, actorId, backup, lastClosed, canReport = false, returnTo, showForms = false, showEmail = false, hostedStaging = false }: {
   overview: SystemHealthOverview;
   actorId: string;
   backup?: BackupEvidence | null;
@@ -84,6 +84,7 @@ export function SystemHealthWorkspace({ overview, actorId, backup, lastClosed, c
   returnTo?: string;
   showForms?: boolean;
   showEmail?: boolean;
+  hostedStaging?: boolean;
 }) {
   const returnHref = returnTo ? safeAdminReturnTo(returnTo) : undefined;
   const self = returnHref ? withAdminReturnTo('/admin/system-health', returnHref) : '/admin/system-health';
@@ -94,12 +95,18 @@ export function SystemHealthWorkspace({ overview, actorId, backup, lastClosed, c
       {returnHref ? <Link className={`${link} text-sm`} href={returnHref}>Back to results</Link> : null}
       <AdminPageTitle><h1 className="font-heading text-[28px] tracking-tight">Website checks &amp; backups</h1></AdminPageTitle>
     </header>
-    <SystemHealthChecks key={`${actorId}:${overview.observedAt}`} actorId={actorId} initial={systemHealthChecks(overview.services)} side={
-      <aside className="min-w-0 space-y-4">
+    <SystemHealthChecks
+      key={`${actorId}:${overview.observedAt}`}
+      actorId={actorId}
+      initial={systemHealthChecks(overview.services)}
+      hostedStaging={hostedStaging}
+      filesHref={sourceHref('/admin/system-health/records?type=file')}
+      emailHref={showEmail ? sourceHref('/admin/business-emails?view=all') : undefined}
+      side={<aside className="min-w-0 space-y-4">
         {backup ? <Backups evidence={backup} observedAt={overview.observedAt} href={sourceHref('/admin/backup-transfer')} /> : null}
         <Incidents overview={overview} lastClosed={lastClosed} canReport={canReport} sourceHref={sourceHref} />
-      </aside>
-    } />
+      </aside>}
+    />
     <section className={card} aria-labelledby="form-check-summary">
       <h2 className="font-bold" id="form-check-summary">Form checks</h2>
       <p className="text-sm text-muted-foreground">Opening a form and saving answers are checked separately.</p>
@@ -133,7 +140,7 @@ export function SystemHealthWorkspace({ overview, actorId, backup, lastClosed, c
         {overview.services.length ? <dl className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2" aria-label="Recorded service observations">
           {overview.services.map(service => <div key={service.serviceKey}>
             <dt className="font-semibold">{evidenceLabels[service.serviceKey] ?? service.serviceKey}</dt>
-            <dd>{service.lastObservedAt == null ? 'No recorded observation' : `${evidenceStates[service.state] ?? 'Not checked yet'} · ${healthTimestamp(service.lastObservedAt)}`}</dd>
+            <dd>{service.lastObservedAt == null ? 'No recorded observation' : `${evidenceStates[service.state] ?? healthStatusLabels.unchecked} · ${healthTimestamp(service.lastObservedAt)}`}</dd>
           </div>)}
         </dl> : null}
         {overview.forms.map(form => <article key={form.formId} className="rounded-lg border p-3">

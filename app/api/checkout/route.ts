@@ -142,7 +142,7 @@ export async function POST(request: Request): Promise<Response> {
       return json({ error: error.message, code: 'ncm_quote_unavailable' }, 503);
     if(error instanceof CheckoutUnavailableError)return json({error:error.message},503);
     if (error instanceof ReviewedCheckoutChangedError)
-      return json({ error: error.message, code: 'quote_changed' }, 409);
+      return json({ error: error.message, code: 'quote_changed', priceChange: error.priceChange }, 409);
     if (error instanceof ContactVerificationError)
       return json({error:error.message,code:'contact_verification_required'},error.status);
     if (

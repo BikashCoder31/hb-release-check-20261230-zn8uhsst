@@ -260,11 +260,15 @@ function ScopedCheckoutForm({
     return()=>window.removeEventListener('hb:account-access-denied',denied);
   },[customerId,isCurrentScope]);
   const [contactReload,setContactReload]=useState(0);
-  const [quoteChanged, setQuoteChanged] = useState(false);
+  const [quoteChange, setQuoteChange] = useState<'review' | 'price' | null>(null);
+  const quoteChanged = quoteChange !== null;
+  const priceRejected = quoteChange === 'price';
   const errorSummary = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (error && cart) errorSummary.current?.focus();
-  }, [error, cart]);
+    if (!error || !cart) return;
+    errorSummary.current?.focus({ preventScroll: priceRejected });
+    if (priceRejected) errorSummary.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [error, cart, priceRejected]);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const checkoutAttemptKey = sessionAttemptKey('commerce.checkout', attemptScope);
   const retainedAttempt = useSyncExternalStore(subscribeToCheckoutAttempt,()=>hasSessionAttempt(checkoutAttemptKey),()=>false);
@@ -454,7 +458,7 @@ function ScopedCheckoutForm({
     nativeEvent?: Event;
   },now:()=>number) {
     event.preventDefault();
-    if(!isCurrentScope() || activeStep !== 4)return;
+    if(!isCurrentScope() || activeStep !== 4 || priceRejected)return;
     const retryPrior = (event.nativeEvent as SubmitEvent | undefined)?.submitter?.hasAttribute('data-checkout-retry') === true;
     if(!retryPrior&&legacyAttempt&&!legacyAcknowledged){setError('Check your orders before explicitly starting a new attempt.');return;}
     if(!retryPrior&&!paymentCapabilities[paymentMethod]){setError('This payment method is currently unavailable. Choose an available method; your cart remains saved.');return;}
@@ -608,9 +612,19 @@ function ScopedCheckoutForm({
       }
       if (response.status === 409 && result?.code === 'stale_version')
         published.handleSubmissionResponse(response, 'stale_version');
+      // Only this scoped rejection follows a receipt check. Keep the submit lock
+      // until the buyer leaves this stale checkout, including before React renders.
+      if (response.status === 409 && result?.code === 'quote_changed' &&
+          result.priceChange === (buyNow ? 'buy_now' : 'cart') && cart.items.length) {
+        clearCheckoutRetry(checkoutAttemptKey, requestId);
+        setQuoteChange('price');
+        setError(typeof result.error === 'string' && result.error.trim() ? result.error : 'The price changed.');
+        setSubmitting(false);
+        return;
+      }
       if ((response.status === 409 && result?.code === 'quote_changed') ||
         (useCourierRates && response.status === 503 && result?.code === 'ncm_quote_unavailable')) {
-        setQuoteChanged(true);
+        setQuoteChange('review');
         if (useCourierRates) setNcmQuoteResult(undefined);
       }
       if (!response.ok)
@@ -746,7 +760,7 @@ function ScopedCheckoutForm({
         </div>
       </section>}
       {legacyAttempt && !legacyAcknowledged ? <p role="alert" className="mb-4 rounded-xl border bg-white p-4">A prior order attempt could not be matched safely to this account and cart. Check your orders before explicitly starting a new attempt.</p> : null}
-      {retainedAttempt && !submitting ? (
+      {retainedAttempt && !submitting && !priceRejected ? (
         <section aria-live="polite" className="mb-4 space-y-1 rounded-xl border border-[#dec795] bg-[#fff8eb] p-4">
           <h2 className="font-semibold">Your order may have gone through.</h2>
           <p className="text-sm">Check your orders first. If you see it there, you’re done.</p>
@@ -1198,11 +1212,16 @@ function ScopedCheckoutForm({
             role="alert"
             ref={errorSummary}
             tabIndex={-1}
-            className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm font-medium text-destructive"
+            className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm font-medium text-[#8d1b25]"
           >
             {error}
           </p>
         ) : null}
+        {priceRejected ? (
+          <Link href={reviewPath} className={`inline-flex w-full items-center justify-center text-center font-semibold ${continueButton}`}>
+            {choice ? 'Choose item again' : 'Confirm price in cart'}
+          </Link>
+        ) : <>
         {cart.hasUnavailableItems ? (
           <p
             role="alert"
@@ -1259,11 +1278,12 @@ function ScopedCheckoutForm({
           <p className="text-sm">Starting over won’t cancel an order you already placed.</p>
           <Button type="button" variant="outline" className="mt-3 w-full"  disabled={submitting} onClick={async () => {
           if (!(await askBeforeChange("Have you checked your orders? Starting over does not cancel the first order. You could end up with two orders. Continue?"))) return;
-          setLegacyAcknowledged(true); clearCheckoutRetry(checkoutAttemptKey); freshAttempts.current.clear(); checkoutIntent.current = null; setAttemptRevision(value=>value+1); setError(""); setQuoteChanged(false); published.refresh();
+          setLegacyAcknowledged(true); clearCheckoutRetry(checkoutAttemptKey); freshAttempts.current.clear(); checkoutIntent.current = null; setAttemptRevision(value=>value+1); setError(""); setQuoteChange(null); published.refresh();
         }}>Start a different order</Button></div> : null}
         <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">
           Availability and price are verified again before confirmation.
         </p>
+        </>}
 
           </CheckoutStep>
         </div>
@@ -1484,7 +1504,11 @@ function saveCheckoutRetry(key: string, metadata: CheckoutRetryMetadata): void {
     throw new Error('Browser session storage could not retain this order attempt. No order was sent. Enable storage before retrying.');
   }
 }
-function clearCheckoutRetry(key: string): void {
+function clearCheckoutRetry(key: string, requestId?: string): void {
+  if (requestId) {
+    try { if (sessionStorage.getItem(key) !== requestId) return; }
+    catch { return; }
+  }
   clearSessionAttempt(key);
   try { sessionStorage.removeItem(key+':retry-metadata'); }
   catch { /* A confirmed result cannot be reversed by storage failure. */ }

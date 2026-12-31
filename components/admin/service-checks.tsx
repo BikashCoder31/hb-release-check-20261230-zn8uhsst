@@ -180,9 +180,10 @@ export function ServiceChecks({
   actor: string;
 }) {
   const { setup, documents, now, payment, mail, sender, local } = view;
-  const { station, recovery } = setup;
+  const { station, shipping, recovery } = setup;
   const keys = setupNote('proofMaintenance', setup, now);
   const equipment = setupNote('warehouseInventory', setup, now);
+  const sharedPickup = setupNote('combinedShipping', setup, now);
   const fees = setup.feeRecords ?? 'unavailable';
   const points = setup.pointRecords ?? 'unavailable';
   return (
@@ -277,9 +278,8 @@ export function ServiceChecks({
       >
         {fees !== 'ready' || points !== 'ready' ? (
           <p className={caution}>
-            Only use a feature after its records pass. Ask the service owner to
-            check any missing or changed update. This page never installs an
-            update.
+            Ask the service owner to check any records that did not pass. This
+            page never installs an update.
           </p>
         ) : (
           <p>
@@ -316,11 +316,15 @@ export function ServiceChecks({
                     : !setup.receivingAccount
                       ? 'Choose a verified receiving account to charge a fee.'
                       : 'Receiving account checked.'}{' '}
-                  Registration starts free.
+                  {state !== 'ready'
+                    ? 'Keep registration free until the fee records pass.'
+                    : 'Registration starts free.'}
                 </p>
               ) : (
                 <>
                   <p>
+                    {state !== 'ready' &&
+                      'Leave review points off until the records pass. '}
                     Only a funded loyalty programme can pay points. Use the same
                     amount for all ratings.
                   </p>
@@ -359,14 +363,12 @@ export function ServiceChecks({
         title="Printer, scanner and courier"
       >
         <p>
-          Print and scan a sample. Record the handover, tracking and return. A
-          person must check the parcel at each step.
+          Arrange a test pickup and return with the courier. Use an empty
+          parcel. Print and scan its label. Check and record the handover,
+          tracking and return.
         </p>
         {station && (
-          <p className="font-semibold">
-            Open bins · {station.openBins} &nbsp; Couriers with tracking ·{' '}
-            {setup.shipping?.couriers ?? 0}
-          </p>
+          <p className="font-semibold">Open bins · {station.openBins}</p>
         )}
         {equipment ? (
           <p className={caution}>{equipment}</p>
@@ -379,14 +381,21 @@ export function ServiceChecks({
             Open equipment check
             <ChevronRight aria-hidden="true" size={17} />
           </Link>
-          <Link href="/admin/orders/custody" className={link}>
+          <Link href="/admin/orders/custody#locations" className={link}>
             Sites and bins
-          </Link>
-          <Link href="/admin/orders/delivery-partners" className={link}>
-            Couriers
           </Link>
           <Link href={setting('warehouseInventory')} className={link}>
             Stock settings
+          </Link>
+        </div>
+        <div className="space-y-2 border-t pt-4">
+          <h3 className={label}>Shared pickups</h3>
+          {shipping && (
+            <p>Manual couriers with tracking · {shipping.couriers}</p>
+          )}
+          {sharedPickup && <p className={caution}>{sharedPickup}</p>}
+          <Link href="/admin/orders/delivery-partners" className={link}>
+            Couriers
           </Link>
         </div>
       </Section>
@@ -402,10 +411,29 @@ export function ServiceChecks({
               </p>
             )
           ) : (
-            <p>
-              Check the receipt against the bank record before you release an
-              order.
-            </p>
+            <>
+              {setup.bankOrders === false && (
+                <p className={caution}>
+                  We could not confirm bank transfers. Check that the NPR
+                  receiving account is verified in{' '}
+                  <Link
+                    className="font-semibold underline"
+                    href="/admin/business-settings#company-bank-accounts"
+                  >
+                    Company bank accounts
+                  </Link>
+                  . Ask the service owner to check the payment records.
+                </p>
+              )}
+              <p>
+                Use only an approved test payment method for a test order. Never
+                send real money for a test.
+              </p>
+              <p>
+                For a real bank transfer, check the receipt against the bank
+                record before you release the order.
+              </p>
+            </>
           )}
           <Practice
             task="payment"
@@ -424,9 +452,15 @@ export function ServiceChecks({
             actor={actor}
             allowed={!!(local && mail?.eligible)}
           />
-          <p>
-            {sender?.lastObservedAt
-              ? 'Email service · ' +
+          <p
+            className={sender?.state === 'action_needed' ? caution : undefined}
+          >
+            {view.separateMailLog &&
+              'Staging keeps a separate email log. Ask the hosting owner to check the times and results of the last two runs. '}
+            {sender?.lastObservedAt != null
+              ? (view.separateMailLog
+                  ? 'Saved email check · '
+                  : 'Email service · ') +
                 {
                   healthy: 'Working',
                   degraded: 'Needs a check',
@@ -435,7 +469,11 @@ export function ServiceChecks({
                 }[sender.state] +
                 ' · ' +
                 times(sender.lastObservedAt)
-              : 'No recent email service check is available.'}{' '}
+              : view.separateMailLog
+                ? null
+                : sender?.state === 'action_needed'
+                  ? 'Email service · Needs help. The first check is overdue. Ask the service owner to check the email schedule.'
+                  : 'No recent email service check is available.'}{' '}
             Open email delivery to check failed or waiting messages.
           </p>
           <div className="flex flex-wrap gap-x-5">

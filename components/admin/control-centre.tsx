@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { taskTime } from '@/lib/admin/task-time';
 import {
+  AnalyticsSettingsLink,
   SetupChecks,
   SetupFacts,
   setupNote,
@@ -43,6 +44,7 @@ import {
   affectedShops,
   controlDependencies,
   controlStatus,
+  usesVisitCounts,
 } from '@/lib/control-centre/operational-status';
 import { directory, updateNames } from '@/lib/control-centre/directory';
 import {
@@ -946,6 +948,9 @@ export function ControlCentre({
                       )) && (
                       <p className="mt-2 rounded-lg bg-[#fff5df] px-3 py-2 text-sm">
                         {access.detail}{' '}
+                        {access.status === 'Check setup' && usesVisitCounts(key) && (
+                          <AnalyticsSettingsLink />
+                        )}
                         {access.parent && (
                           <button
                             type="button"

@@ -1,3 +1,4 @@
+import { useId, useLayoutEffect, useRef } from 'react';
 import {
   filterLabel,
   filterTitle,
@@ -65,6 +66,19 @@ export function CatalogDisplayFields({
   rule: Rule;
   change: (rule: Rule) => void;
 }) {
+  const orderId = useId();
+  const moveButton = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    // Reordering can detach the focused button or disable it at either end.
+    const button = moveButton.current;
+    moveButton.current = null;
+    if (!button) return;
+    const target = button.disabled
+      ? button.parentElement?.querySelector<HTMLButtonElement>('button:enabled')
+      : button;
+    target?.focus();
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [rule.filterDisplay?.order]);
   if (rule.relatedLimit !== undefined)
     return (
       <div className="space-y-2">
@@ -96,7 +110,8 @@ export function CatalogDisplayFields({
   const display = rule.filterDisplay;
   if (!display) return null;
   const order = display.order ?? quickFilterOrder;
-  const move = (index: number, step: number) => {
+  const move = (index: number, step: number, button: HTMLButtonElement) => {
+    moveButton.current = button;
     const next = [...order];
     const target = index + step;
     [next[index], next[target]] = [next[target], next[index]];
@@ -162,6 +177,9 @@ export function CatalogDisplayFields({
       <ol className="space-y-2">
         {order.map((key, index) => {
           const title = groupName(key, display);
+          const first = index === 0;
+          const last = index === order.length - 1;
+          const hint = orderId + '-' + key;
           return (
             <li key={key} className="space-y-2 rounded-lg border p-3">
               <details>
@@ -185,8 +203,9 @@ export function CatalogDisplayFields({
                   type="button"
                   className={action}
                   aria-label={'Move ' + title + ' up'}
-                  disabled={!index}
-                  onClick={() => move(index, -1)}
+                  disabled={first}
+                  aria-describedby={first ? hint : undefined}
+                  onClick={(event) => move(index, -1, event.currentTarget)}
                 >
                   Move up
                 </button>
@@ -194,12 +213,22 @@ export function CatalogDisplayFields({
                   type="button"
                   className={action}
                   aria-label={'Move ' + title + ' down'}
-                  disabled={index === order.length - 1}
-                  onClick={() => move(index, 1)}
+                  disabled={last}
+                  aria-describedby={last ? hint : undefined}
+                  onClick={(event) => move(index, 1, event.currentTarget)}
                 >
                   Move down
                 </button>
               </div>
+              {(first || last) && (
+                <p id={hint} className="text-sm text-slate-700">
+                  {first && last
+                    ? 'This is the only filter group.'
+                    : first
+                      ? 'This group is already first. You can move it down.'
+                      : 'This group is already last. You can move it up.'}
+                </p>
+              )}
             </li>
           );
         })}

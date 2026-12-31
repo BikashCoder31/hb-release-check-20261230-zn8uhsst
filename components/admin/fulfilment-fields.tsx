@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { Rule } from '../../lib/control-centre/features';
 import {
   dayNames,
@@ -25,6 +25,8 @@ export function FulfilmentEditor({
   categories: readonly { id: string; nameEn: string }[];
 }) {
   const [holiday, setHoliday] = useState('');
+  const holidayHintId = useId();
+  const holidayDate = useRef<HTMLInputElement>(null);
   function number(
     label: string,
     value: number,
@@ -207,10 +209,18 @@ export function FulfilmentEditor({
   }
   if (name !== 'preparationCalendar') return null;
   const c = rule.calendar ?? calendarDefaults;
+  const holidayHint =
+    c.holidays.length >= 50
+      ? 'You have 50 holidays. Remove a date before adding another.'
+      : !holiday
+        ? 'Choose a date first.'
+        : c.holidays.includes(holiday)
+          ? 'This date is already a holiday. Choose another date.'
+          : '';
   const set = (v: Partial<PreparationCalendar>) =>
     change({ calendar: { ...c, ...v } });
   return (
-    <fieldset className="space-y-3 text-sm">
+    <fieldset className="min-w-0 space-y-3 text-sm">
       <legend className="font-semibold">
         Working hours in Nepal · काम गर्ने समय
       </legend>
@@ -276,31 +286,40 @@ export function FulfilmentEditor({
       <label className="block">
         Holiday date
         <input
-          className={field}
+          ref={holidayDate}
+          className={field + ' mt-2 max-[240px]:px-0'}
           type="date"
           value={holiday}
+          aria-describedby={holidayHint ? holidayHintId : undefined}
           onChange={(e) => setHoliday(e.target.value)}
         />
       </label>
       <button
         type="button"
         className="min-h-11 underline disabled:opacity-50"
-        disabled={
-          !holiday || c.holidays.includes(holiday) || c.holidays.length >= 50
-        }
-        onClick={() => {
+        disabled={Boolean(holidayHint)}
+        aria-describedby={holidayHint ? holidayHintId : undefined}
+        onClick={(event) => {
           set({ holidays: [...c.holidays, holiday] });
           setHoliday('');
+          // Return keyboard focus without reopening a touch user's date picker.
+          if (event.detail === 0) holidayDate.current?.focus();
         }}
       >
         Add holiday
       </button>
+      <output id={holidayHintId} className="block text-sm text-slate-700 empty:hidden">
+        {holidayHint}
+      </output>
       {c.holidays.map((d) => (
         <button
           className="block min-h-11 underline"
           key={d}
           type="button"
-          onClick={() => set({ holidays: c.holidays.filter((x) => x !== d) })}
+          onClick={(event) => {
+            set({ holidays: c.holidays.filter((x) => x !== d) });
+            if (event.detail === 0) holidayDate.current?.focus();
+          }}
         >
           Remove {d}
         </button>

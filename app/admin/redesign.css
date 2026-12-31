@@ -35,7 +35,7 @@
 }
 .admin-workspace .admin-primary { background: var(--destructive); border-color: var(--destructive); }
 .admin-workspace .admin-primary:enabled:hover, .admin-workspace a.admin-primary:hover { background: #831824; }
-.admin-workspace .admin-button { background: white; border-color: #d9ceb9; }
+.admin-workspace .admin-button:not(.admin-primary, .admin-decision) { background: white; border-color: #d9ceb9; }
 .admin-workspace :where(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]), textarea, select) {
   max-width: 100%;
   border-radius: 10px;
@@ -135,6 +135,19 @@ body:has(.admin-tools-picker[open]) { overflow: hidden; }
   .admin-brand-mobile > span { display: none; }
   .admin-toolbar .admin-brand { flex-shrink: 0; }
   .admin-shell { --admin-pad: 12px; }
+}
+@media (width < 20rem) {
+  /* At high zoom use the full menu in the toolbar instead of squeezing five shortcuts together. */
+  .admin-shell { --workspace-bottom-bar: 0px; }
+  .admin-shell .admin-mobile-nav { display: none; }
+  .admin-shell .admin-toolbar { position: static; }
+  .admin-toolbar > .ml-auto { min-width: 2.75rem; }
+  .admin-tools > * { flex-basis: 100%; overflow-wrap: anywhere; }
+  .admin-tools > button { white-space: normal; }
+  .admin-tools-picker, .admin-mobile-menu { padding: 8px; overflow-wrap: anywhere; }
+  .admin-tools-picker > div, .admin-tools-picker a, .admin-mobile-menu .admin-hub-link { padding-inline: 4px; }
+  .admin-mobile-menu h2 { font-size: 1rem; }
+  .admin-mobile-menu .admin-toolbar-icon { flex-shrink: 0; }
 }
 
 .catalog-shortcuts { display: flex; gap: 6px 20px; align-items: center; flex-wrap: wrap; margin-block: 10px; color: var(--destructive); }

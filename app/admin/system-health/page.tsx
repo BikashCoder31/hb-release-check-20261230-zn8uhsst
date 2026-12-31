@@ -1,7 +1,9 @@
+import { env } from 'cloudflare:workers';
 import { AdminPageHelpProvider } from '@/components/admin/page-help';
 import { SystemHealthWorkspace } from '@/components/admin/system-health-workspace';
 import { safeAdminReturnTo } from '@/lib/admin/return-context';
 import { requireStaffPage } from '@/lib/auth/staff';
+import { stagingMailOrigin } from '@/lib/email/staging-qa-recipients.mjs';
 import { can } from '@/lib/marketplace/permissions';
 import { readHealthPageEvidence } from './evidence';
 
@@ -19,7 +21,7 @@ export default async function SystemHealthPage({ searchParams }: {
     title: 'System health and backups',
     sentences: [
       'Check the website, database, email and photo storage. Review any open incidents and the work needed next.',
-      'Run all checks to see the latest results. A check only shows Working when there is a recent result.',
+      'Run all checks sends no email and opens no files. Check the saved results to see when each service last ran.',
     ],
     procedureHref: can(actor, 'support.manage') ? '/admin/legal-policies/active' : undefined,
   };
@@ -27,6 +29,7 @@ export default async function SystemHealthPage({ searchParams }: {
     <SystemHealthWorkspace
       {...evidence}
       actorId={actor.id}
+      hostedStaging={(env as { APP_ORIGIN?: string }).APP_ORIGIN === stagingMailOrigin}
       returnTo={query?.returnTo === undefined ? undefined : safeAdminReturnTo(query.returnTo)}
       canReport={can(actor, 'system.incidents.manage')}
       showForms={superAdmin && can(actor, 'business_settings.manage')}

@@ -188,6 +188,29 @@ void test('Today shows its tasks and owners across widths, and preserves authori
     await picker.waitFor({state:'hidden'});
     assert.equal(await tools.evaluate((el:HTMLElement)=>document.activeElement===el),true);
    }
+   // At 200% zoom on a 360px phone the Settings shortcut and menu must still fit.
+   const settingsNav=page.getByRole('navigation',{name:'Settings pages',exact:true});
+   await settingsNav.getByRole('button',{name:/All tools/}).click();
+   await page.getByRole('dialog',{name:'Settings',exact:true}).locator('a[href="/admin/control-centre"]').click();
+   await settingsNav.getByRole('link',{name:'Settings and staff access'}).waitFor();
+   for(const width of [180,240,320]){
+    await page.setViewportSize({width,height:410});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Settings fits at '+width);
+    const openMenu=page.getByRole('button',{name:'Open admin menu'});
+    await openMenu.click();
+    const menu=page.getByRole('dialog',{name:'Operations'});
+    assert.equal(await menu.locator('a[data-section]').count(),sections.length);
+    assert.equal(await menu.evaluate((node:HTMLElement)=>node.scrollWidth<=node.clientWidth),true,'Menu fits at '+width);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({state:'hidden'});
+    const tools=settingsNav.getByRole('button',{name:/All tools/});
+    await tools.click();
+    const picker=page.getByRole('dialog',{name:'Settings',exact:true});
+    assert.equal(await picker.evaluate((node:HTMLElement)=>node.scrollWidth<=node.clientWidth),true,'Tools fit at '+width);
+    await page.keyboard.press('Escape');
+    await picker.waitFor({state:'hidden'});
+   }
+   await page.setViewportSize({width:1440,height:844});
    await page.goto(origin+'/admin?period=month&reviewView=all');await page.getByRole('heading',{name:'Shared review queue',exact:true}).waitFor();await page.getByRole('button',{name:'Next',exact:true}).click();
    assert.equal(new URL(page.url()).searchParams.get('reviewPage'),'2');const open=page.locator('[data-review-open]').first(),id=await open.locator('..').getAttribute('id');await open.scrollIntoViewIfNeeded();const y=await page.evaluate(()=>scrollY),target=await open.getAttribute('href');await open.click();await page.getByRole('heading',{name:'Original authorized record',exact:true}).waitFor();assert.equal(new URL(page.url()).pathname,new URL(target!,origin).pathname);const savedPosition=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('hb.review-position:reviewer:/admin')??'null'));
    await page.evaluate(()=>{const original=window.scrollTo;(window as unknown as {scrollDebug:Array<{args:unknown[];y:number;height:number;behavior:string}>}).scrollDebug=[];window.scrollTo=((...args:unknown[])=>{Reflect.apply(original,window,args);(window as unknown as {scrollDebug:Array<{args:unknown[];y:number;height:number;behavior:string}>}).scrollDebug.push({args,y:scrollY,height:document.documentElement.scrollHeight,behavior:getComputedStyle(document.documentElement).scrollBehavior});})as typeof window.scrollTo;});await page.getByRole('link',{name:'Back to results',exact:true}).click();await page.getByRole('heading',{name:'Shared review queue',exact:true}).waitFor();await page.waitForFunction((rowId:string)=>document.activeElement?.closest('li')?.id===rowId,id);assert.equal(new URL(page.url()).searchParams.get('period'),'month');assert.equal(new URL(page.url()).searchParams.get('reviewPage'),'2');assert.ok(Math.abs((await page.evaluate(()=>scrollY))-y)<4,JSON.stringify({before:y,saved:savedPosition,returned:await page.evaluate(()=>({y:scrollY,height:document.documentElement.scrollHeight,viewport:innerHeight,hash:location.hash,calls:(window as unknown as {scrollDebug:Array<{args:unknown[];y:number;height:number;behavior:string}>}).scrollDebug}))}));

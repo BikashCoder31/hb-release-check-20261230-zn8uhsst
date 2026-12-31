@@ -46,8 +46,10 @@ export interface ReviewedCheckoutQuote {
 }
 
 export class ReviewedCheckoutChangedError extends Error {
-  constructor() {
+  constructor(readonly priceChange?: 'cart' | 'buy_now') {
     super(
+      priceChange === 'cart' ? 'A price changed. Go back to your cart and confirm the new price.' :
+      priceChange === 'buy_now' ? 'The price changed. Open the item and choose again.' :
       'Your checkout quote or policies changed. Reload checkout and review the updated total and terms before placing a new order.',
     );
   }

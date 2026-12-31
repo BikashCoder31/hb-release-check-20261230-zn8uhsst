@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { origin, path, serviceFixture } from './helpers/service-checks-fixture';
 import { snapshotRecords } from '../scripts/staging/rehearse-local-0183.mjs';
+import { stagingMailOrigin } from '../lib/email/staging-qa-recipients.mjs';
 
 void test('Super Admin practice checks reuse the local launcher, exercise both services and leave no records', async (t) => {
   const f = await serviceFixture();
@@ -9,6 +10,7 @@ void test('Super Admin practice checks reuse the local launcher, exercise both s
   const before = snapshotRecords(f.sqlite);
   const view = await f.read();
   assert.equal(view.local, true);
+  assert.equal(view.separateMailLog, false);
   assert.equal(view.setup.practiceRegistrations, true);
   assert.equal(view.setup.conversions, false);
   assert.equal(view.setup.registrationUploads, false);
@@ -48,6 +50,26 @@ void test('Super Admin practice checks reuse the local launcher, exercise both s
       JSON.stringify(data),
       /@|fixture@|traceId|example-buyer|receiptId|accountNumber|terminalId|<html/i,
     );
+  }
+  assert.deepEqual(snapshotRecords(f.sqlite), before);
+});
+
+void test('only the exact QA mail origin uses the separate staging log', async (t) => {
+  const f = await serviceFixture();
+  t.after(f.dispose);
+  const before = snapshotRecords(f.sqlite);
+  const bindings = f.runtime.bindings;
+  const original = bindings.APP_ORIGIN;
+  try {
+    for (const host of [stagingMailOrigin, stagingMailOrigin + '.example.test']) {
+      bindings.APP_ORIGIN = host;
+      const view = await f.read();
+      assert.equal(view.separateMailLog, host === stagingMailOrigin);
+      assert.equal(view.local, false);
+      assert.equal(view.mail, null);
+    }
+  } finally {
+    bindings.APP_ORIGIN = original;
   }
   assert.deepEqual(snapshotRecords(f.sqlite), before);
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import { Check, CircleHelp, LockKeyhole, TriangleAlert } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { healthStatusLabels, healthTimestamp, type HealthCheck, type ManualCheckRun } from './check-model';
 
@@ -11,10 +12,15 @@ const appearance = {
   off: { icon: LockKeyhole, ink: 'text-[#675b4e]', badge: 'bg-[#ebe2d1] text-[#46536f]', banner: 'bg-[#ebe2d1]' },
 } as const;
 
-export function SystemHealthChecks({ actorId, initial, side }: {
+const detailLink = 'section-link inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4';
+
+export function SystemHealthChecks({ actorId, initial, side, hostedStaging, filesHref, emailHref }: {
   actorId: string;
   initial: HealthCheck[];
   side: React.ReactNode;
+  hostedStaging: boolean;
+  filesHref: string;
+  emailHref?: string;
 }) {
   const [manual, setManual] = useState<ManualCheckRun | null>(null);
   const [running, setRunning] = useState(false);
@@ -51,24 +57,27 @@ export function SystemHealthChecks({ actorId, initial, side }: {
   const checks = manual?.checks ?? initial;
   const unchecked = checks.filter(check => check.status === 'unchecked').length;
   const attention = checks.filter(check => check.status === 'attention').length;
+  const unverifiedAutomation = checks.some(check =>
+    (check.id === 'sender' || check.id === 'reminders') && check.status === 'unchecked');
   const summaryStatus = error || attention ? 'attention' : unchecked ? 'unchecked' : 'working';
   const SummaryIcon = appearance[summaryStatus].icon;
 
   return <>
-    <div className={`flex min-w-0 items-start gap-3 rounded-xl px-4 py-3.5 ${appearance[summaryStatus].banner}`}>
+    <div className={`grid min-w-0 grid-cols-[18px_minmax(0,1fr)] items-start gap-3 rounded-xl px-4 py-3.5 sm:grid-cols-[18px_minmax(0,1fr)_auto] ${appearance[summaryStatus].banner}`}>
       <SummaryIcon className={`mt-0.5 size-[18px] shrink-0 ${appearance[summaryStatus].ink}`} aria-hidden="true" />
-      <output className="block min-w-0 flex-1 text-sm text-[#293b60]" aria-live="polite">
+      <output className="block min-w-0 text-sm text-[#293b60]" aria-live="polite">
         {error ? <span className="block">{error}</span> : <span className="block">
           {unchecked ? <strong className="text-[#14213d]">{unchecked} {unchecked === 1 ? 'check is' : 'checks are'} unverified. </strong> : null}
           {attention ? <strong className="text-[#14213d]">{attention} {attention === 1 ? 'check needs' : 'checks need'} attention. </strong> : null}
-          {unchecked && !attention ? 'Current evidence is required to show a check as working.' : null}
           {!unchecked && !attention ? <strong className="text-[#14213d]">Everything checked is working.</strong> : null}
         </span>}
+        <span id="system-checks-scope" className="mt-1 block">This checks the website, database and waiting order emails. Other checks use saved results. No email is sent.</span>
         {manual ? <span className="mt-1 block text-xs">Checked {healthTimestamp(manual.checkedAt)} Nepal time. Manual results stay on this page.</span> : null}
       </output>
       <button
         type="button"
-        className="admin-button admin-primary min-h-11 w-[4.75rem] shrink-0 leading-tight disabled:opacity-70 sm:w-auto"
+        className="admin-button admin-primary col-span-2 min-h-11 disabled:opacity-70 sm:col-span-1"
+        aria-describedby="system-checks-scope"
         disabled={running}
         onClick={() => void runChecks()}
       >
@@ -82,21 +91,27 @@ export function SystemHealthChecks({ actorId, initial, side }: {
           {checks.map(check => {
             const style = appearance[check.status];
             const Icon = style.icon;
-            const stack = check.status === 'unchecked' || check.status === 'attention';
             return <li
               key={check.id}
               data-health-check={check.id}
               data-health-status={check.status}
-              className={`grid min-h-[71px] min-w-0 items-center gap-x-3.5 gap-y-2 border-t px-[18px] py-3.5 ${stack ? 'grid-cols-[18px_minmax(0,1fr)] sm:grid-cols-[18px_minmax(0,1fr)_auto]' : 'grid-cols-[18px_minmax(0,1fr)_auto]'}`}
+              className="grid min-h-[71px] min-w-0 grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-t px-[18px] py-3.5 sm:gap-x-3.5"
             >
               <Icon className={`size-[18px] shrink-0 ${style.ink}`} aria-hidden="true" />
-              <div className="min-w-0">
-                <h3 className="font-bold">{check.label}</h3>
-                <p className="text-[13px] text-[#46536f]">{check.note}</p>
-              </div>
-              <span className={`w-fit rounded-full px-2.5 py-0.5 text-xs font-bold whitespace-nowrap ${stack ? 'col-span-2 sm:col-span-1' : ''} ${style.badge}`}>
+              <h3 className="font-bold wrap-anywhere">{check.label}</h3>
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold whitespace-nowrap ${style.badge}`}>
                 {healthStatusLabels[check.status]}
               </span>
+              <div className="col-span-2 col-start-2 min-w-0">
+                <p className="text-[13px] text-[#46536f]">{check.note}</p>
+                {check.id === 'order-mail' && unverifiedAutomation ? <p className="mt-1 text-[13px] text-[#46536f]">
+                  {hostedStaging
+                    ? 'The staging email job does not save sender or reminder checks here. Ask the hosting team to check its last run in cPanel.'
+                    : 'Ask the site team to review the email and reminder schedule.'}
+                </p> : null}
+                {check.id === 'order-mail' && emailHref ? <Link className={detailLink} href={emailHref}>View email history</Link> : null}
+                {check.id === 'photos' && check.status !== 'working' ? <Link className={detailLink} href={filesHref}>View file checks</Link> : null}
+              </div>
             </li>;
           })}
         </ul>

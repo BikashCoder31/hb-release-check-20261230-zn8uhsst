@@ -86,24 +86,32 @@ void test(
         starts: null,
         currentStart: null,
       });
-      // The fee fixture and loyalty programme have distinct Super Admins.
+      // A second Super Admin is available, but the requester can confirm.
       // The first request alone must not make any offers available.
       assert.equal((await readControl(db, 'reviewRewards')).enabled, false);
       const request = (await controlPanel(db)).requests.find(
         (row) => row.change.key === 'reviewRewards',
       );
       assert.ok(request);
+      assert.equal(request.actor, 'super');
       const decision = {
         key: 'reviewRewards',
         decision: 'approve',
         id: request.id,
         reason: 'Confirm the funded offer.',
       };
-      await assert.rejects(
-        saveControl(db, 'super', decision),
-        /Another Super Admin/,
+      await saveControl(db, 'super', decision);
+      assert.equal((await readControl(db, 'reviewRewards')).enabled, true);
+      for (const actor of ['super', 'reviewer']) {
+        await assert.rejects(
+          saveControl(db, actor, decision),
+          /review has ended or changed/i,
+        );
+      }
+      assert.equal(
+        (await controlPanel(db)).requests.some((row) => row.id === request.id),
+        false,
       );
-      await saveControl(db, 'reviewer', decision);
       assert.equal((await readControl(db, 'reviewRewards')).enabled, true);
       const ids: string[] = [];
       for (const rating of [1, 5, 3]) {

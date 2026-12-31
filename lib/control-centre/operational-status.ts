@@ -15,7 +15,8 @@ import {
 // Safe, read-only facts for a Super Admin. Do not send the bindings, order data,
 // evidence, account identifiers or inventory commit guards to the browser.
 export type OperationsSetup = {
-  analytics?: boolean;
+  // A failed read must not look like a confirmed choice to stop counting.
+  analytics?: boolean | null;
   giftSeasonRecords?: boolean;
   deliveryFunding?: { orders: number; spentPaisa: number } | null;
   conversions: boolean;
@@ -78,15 +79,22 @@ export function controlStatus(
   const blocked =
     chain.find((k) => ['off', 'paused'].includes(rule(k).mode)) ??
     (shop ? chain.find((k) => !allowed(rule(k), shop)) : undefined);
-  if (blocked)
+  if (blocked) {
+    const parent = blocked === key ? undefined : blocked;
+    const limit =
+      parent === 'sellerConversion' && setup?.conversions === false
+        ? setupNote(parent, setup)
+        : null;
     return {
       status: 'Unavailable',
-      parent: blocked === key ? undefined : blocked,
-      detail:
-        blocked === key
-          ? features[key].off
-          : 'Also needs ' + features[blocked].name + ' for the same people.',
+      parent,
+      detail: limit
+        ? 'Needs ' + features.sellerConversion.name + ' for this shop. ' + limit
+        : parent
+          ? 'Also needs ' + features[parent].name + ' for the same people.'
+          : features[key].off,
     };
+  }
   if (key === 'bulkBooking' && role) {
     const detail = bookingRoleBlock(rule(key), role === 'Super Admin');
     if (detail) return { status: 'Unavailable', detail };
@@ -181,6 +189,10 @@ export const missingSetup = {
     'Ask the service owner to check gift season records. You can still edit the list of occasions.',
 };
 
+export function usesVisitCounts(key: Feature) {
+  return key === 'shopAnalytics' || key === 'discoveryReports';
+}
+
 export function setupNote(
   key: Feature,
   setup?: Partial<OperationsSetup>,
@@ -197,11 +209,12 @@ export function setupNote(
     (setup.shipping?.weights ?? setup.station?.weightsReady) === false
   )
     return missingSetup.parcelHandover;
-  if (
-    (key === 'shopAnalytics' || key === 'discoveryReports') &&
-    setup.analytics === false
-  )
-    return 'Activity reports are paused. Check Analytics and retention before using them.';
+  if (usesVisitCounts(key)) {
+    if (setup.analytics === null)
+      return 'We could not check the visit settings. Reload this page. If the check still fails, ask the service owner for help.';
+    if (setup.analytics === false)
+      return 'Shop and gift reports are paused because visit counting is off. Check Collection state, how long to keep visits and which ones to skip.';
+  }
   if (key === 'ncmWeights' && setup.shipping?.weights === false)
     return 'Ask the service owner to check parcel weight records before using these rates.';
   if (key === 'deliverySubsidy') {
@@ -220,11 +233,13 @@ export function setupNote(
     (key === 'makerRequests' || key === 'upgradeAssistance') &&
     setup.practiceRegistrations === false
   )
-    return 'Practice requests need a test workspace. Use the local preview with sample details.';
+    return key === 'makerRequests'
+      ? 'Practice upgrades are unavailable here. In the local preview, open Seller Studio → Documents & agreement. Use sample details only.'
+      : 'Practice help is unavailable here. In the local preview, the shop owner can invite staff. Use sample details only. The owner sends the request.';
   if (key === 'sellerConversion') {
     if (setup.conversions === false)
       return setup.practiceRegistrations === false
-        ? 'Registration is unavailable here. Ask the service owner to check this workspace.'
+        ? 'Only the live site can activate a registered shop or collect a fee. Leave activation off here.'
         : 'Practice workspace. A switch here cannot activate a real seller or collect money.';
     if (setup.registrationUploads === false)
       return 'The owner needs a private place to send business papers. Ask the service owner to check private storage before turning this on.';

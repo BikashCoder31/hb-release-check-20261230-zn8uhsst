@@ -18,6 +18,14 @@ void test(
     const { controlPanel } = await import('../lib/control-centre/management');
     const initial = await controlPanel(f.db);
     const view = await f.read();
+    assert.ok(view.setup.station);
+    // An empty observation list returns null even though TypeScript infers
+    // a number from observations[0] in the health repository.
+    type HostedView = Omit<typeof view, 'sender'> & {
+      sender:
+        | typeof view.sender
+        | { state: 'action_needed'; lastObservedAt: null };
+    };
     const bundle = await build({
       stdin: {
         resolveDir: process.cwd(),
@@ -80,7 +88,7 @@ void test(
       const page = await browser.newPage({ viewport: { width, height: 920 } });
       const errors: string[] = [];
       let denied = false;
-      let hosted = false;
+      let hosted: HostedView | undefined;
       const posted: string[] = [];
       page.setDefaultTimeout(9000);
       page.on('pageerror', (e) => errors.push(e.message));
@@ -108,17 +116,8 @@ void test(
               JSON.stringify({
                 actor: f.actor,
                 initial,
-                view: hosted
-                  ? {
-                      ...view,
-                      local: false,
-                      setup: { ...view.setup, practiceRegistrations: false },
-                    }
-                  : view,
-              }).replaceAll(
-                '<',
-                '\\u003c',
-              ) +
+                view: hosted ?? view,
+              }).replaceAll('<', '\\u003c') +
               '</script><script type="module" src="/fixture.js"></script>',
           });
         }
@@ -164,7 +163,21 @@ void test(
           ),
         );
       };
-      hosted = true;
+      hosted = {
+        ...view,
+        local: false,
+        mail: null,
+        payment: null,
+        sender: { state: 'action_needed', lastObservedAt: null },
+        setup: {
+          ...view.setup,
+          practiceRegistrations: false,
+          receivingAccount: false,
+          bankOrders: false,
+          station: { ...view.setup.station, openBins: 0 },
+          shipping: { weights: true, returns: true, couriers: 0 },
+        },
+      };
       await page.goto(origin + path);
       await page
         .getByText('Registration is unavailable here.', { exact: false })
@@ -172,8 +185,83 @@ void test(
       assert.equal(await page.getByText(/Practice only[.]/).count(), 0);
       assert.equal(await button('Test payment').count(), 0);
       assert.equal(await button('Test email').count(), 0);
+      await page.getByText(/The first check is overdue/).waitFor();
+      assert.equal(
+        await page.getByText(/No recent email service check/).count(),
+        0,
+      );
       await fits();
-      hosted = false;
+      hosted.separateMailLog = true;
+      await page.goto(origin + path);
+      await page.getByText(/Staging keeps a separate email log/).waitFor();
+      assert.equal(
+        await page.getByText(/The first check is overdue/).count(),
+        0,
+      );
+      assert.equal(await button('Test payment').count(), 0);
+      assert.equal(await button('Test email').count(), 0);
+      await page.getByText(/Keep registration free until/).waitFor();
+      await page.getByText(/Leave review points off until/).waitFor();
+      await page.getByText(/Set up an open site and bin/).waitFor();
+      await page.getByText(/Use an empty parcel/).waitFor();
+      await page.getByText('Manual couriers with tracking · 0').waitFor();
+      await page.getByText(/Set up a manual courier/).waitFor();
+      await page.getByText(/We could not confirm bank transfers/).waitFor();
+      await page.getByText(/Never send real money for a test/).waitFor();
+      for (const [name, target] of [
+        ['Sites and bins', '/admin/orders/custody#locations'],
+        ['Couriers', '/admin/orders/delivery-partners'],
+        [
+          'Company bank accounts',
+          '/admin/business-settings#company-bank-accounts',
+        ],
+        ['Open payments', '/admin/payments'],
+        ['Fees and waivers', '/admin/upgrade-fees'],
+        ['Loyalty programme', '/admin/loyalty'],
+      ]) {
+        assert.equal(await link(name).getAttribute('href'), target);
+      }
+      await fits();
+      // A saved regular sender check cannot confirm the separate QA job.
+      hosted.sender = { state: 'healthy', lastObservedAt: view.now - 60_000 };
+      hosted.setup = {
+        ...hosted.setup,
+        bankOrders: true,
+        receivingAccount: true,
+        feeRecords: 'ready',
+        feeLedger: true,
+        pointRecords: 'ready',
+        rewardLedger: true,
+        station: { ...view.setup.station, openBins: 1 },
+        shipping: { weights: true, returns: true, couriers: 1 },
+      };
+      await page.goto(origin + path);
+      await page.getByText(/Saved email check · Working/).waitFor();
+      await page.getByText(/Staging keeps a separate email log/).waitFor();
+      await page.getByText('Manual couriers with tracking · 1').waitFor();
+      await page.getByText(/Both sets of records passed/).waitFor();
+      assert.equal(await page.getByText(/Set up a manual courier/).count(), 0);
+      assert.equal(
+        await page.getByText(/Set up an open site and bin/).count(),
+        0,
+      );
+      assert.equal(
+        await page.getByText(/could not confirm bank transfers/).count(),
+        0,
+      );
+      assert.equal(
+        await page.getByText(/Keep registration free until/).count(),
+        0,
+      );
+      assert.equal(
+        await page.getByText(/Leave review points off until/).count(),
+        0,
+      );
+      assert.equal(await button('Test payment').count(), 0);
+      assert.equal(await button('Test email').count(), 0);
+      assert.deepEqual(posted, []);
+      await fits();
+      hosted = undefined;
       await page.goto(origin + '/admin/control-centre?view=setup');
       await link('Open service checks').click();
       await page
@@ -181,6 +269,10 @@ void test(
         .waitFor();
       assert.equal(page.url(), origin + path);
       await page.getByText(/Practice only[.]/).waitFor();
+      assert.equal(
+        await page.getByText(/The first check is overdue/).count(),
+        0,
+      );
       assert.equal(await page.getByRole('region').count(), 4);
       assert.equal(
         await page.getByText('Update missing', { exact: true }).count(),

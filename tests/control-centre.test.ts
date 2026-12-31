@@ -231,6 +231,39 @@ void test('the directory covers updates 1–13 and links to existing tools witho
       key,
     );
 });
+void test('registration limits and unavailable visit settings keep the right next step', async () => {
+  const f = makeDatabase();
+  try {
+    const { settings } = await controlPanel(f.db);
+    const hosted = { conversions: false, practiceRegistrations: false };
+    const help = controlStatus(settings, 'conversionAssistance', 10, hosted);
+    assert.equal(help.status, 'Unavailable');
+    assert.equal(help.parent, 'sellerConversion');
+    assert.match(help.detail, /Registered shop activation/);
+    assert.match(help.detail, /Only the live site/);
+    // The fixture has no business_setting_versions table.
+    const { operationalSetup } =
+      await import('../lib/control-centre/operational-setup');
+    const missing = await operationalSetup(f.db, {});
+    assert.equal(missing.analytics, null);
+    for (const key of ['shopAnalytics', 'discoveryReports'] as const) {
+      const paused = controlStatus(settings, key, 10, { analytics: false });
+      assert.equal(paused.status, 'Check setup');
+      assert.match(paused.detail, /visit counting is off/);
+      const failed = controlStatus(settings, key, 10, missing);
+      assert.equal(failed.status, 'Check setup');
+      assert.match(failed.detail, /could not check/);
+      assert.doesNotMatch(failed.detail, /paused|counting is off/);
+      assert.equal(
+        controlStatus(settings, key, 10, { analytics: true }).status,
+        'Allowed',
+      );
+    }
+  } finally {
+    f.dispose();
+    context.db = null;
+  }
+});
 void test('operator status shows blocked shops, missing setup and scheduled changes at the effective time', async () => {
   const f = makeDatabase();
   try {
@@ -244,7 +277,11 @@ void test('operator status shows blocked shops, missing setup and scheduled chan
         conversions: false,
       });
       assert.equal(unavailable.status, 'Check setup');
-      assert.match(unavailable.detail, /test workspace/);
+      assert.match(unavailable.detail, /unavailable here/);
+      assert.match(unavailable.detail, /local preview/);
+      assert.match(unavailable.detail, /sample details only/);
+      if (key === 'upgradeAssistance')
+        assert.match(unavailable.detail, /owner can invite staff/);
       assert.equal(
         controlStatus(settings, key, 10, {
           practiceRegistrations: true,
@@ -274,7 +311,7 @@ void test('operator status shows blocked shops, missing setup and scheduled chan
         conversions: false,
         practiceRegistrations: false,
       })!,
-      /check this workspace/,
+      /Only the live site/,
     );
     settings.proofMaintenance.rule = on;
     assert.equal(status('proofMaintenance').status, 'Check setup');

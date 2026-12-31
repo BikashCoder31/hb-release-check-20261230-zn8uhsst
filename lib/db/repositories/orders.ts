@@ -70,7 +70,8 @@ import {
   publicLegalPolicies,
 } from '@/lib/content/legal-policies';
 
-import { getCartForReplacement, getCartId } from './cart';
+import { getCartForReplacement, getCartId, type CartView } from './cart';
+import { isBuyNowCartHash } from '../../cart/storage';
 import { getCheckoutCart } from '../../cart/selection';
 import { resolveSplitAddress } from '../../cart/split-checkout';
 import { cartSelection, parseCartSelection, parseSplit } from '../../cart/checkout-scope';
@@ -300,6 +301,16 @@ export async function placeCustomerReplacement(
     input.paymentMethod??'cod',true,undefined,null,undefined,undefined,undefined,adjustment);
 }
 
+// Only a saved offer and its current, orderable price can require confirmation.
+// A stale submitted quote alone still needs the usual review of totals and terms.
+function checkShopAndPriceChanges(cart: CartView, cartHash: string | null) {
+  if (cart.items.some(line => line.productStatus === 'paused')) throw new CheckoutConflictError(holidayMessage);
+  if (cartHash && cart.items.some(line => line.currentChoice?.orderable &&
+      line.pricePaisa !== null && line.currentChoice.pricePaisa !== line.pricePaisa)) {
+    throw new ReviewedCheckoutChangedError(isBuyNowCartHash(cartHash) ? 'buy_now' : 'cart');
+  }
+}
+
 async function createCodOrderAttempt(
   database: D1Database,
   tokenHash: string,
@@ -402,11 +413,10 @@ async function createCodOrderAttempt(
   const orderControl = replacement ? null : await readControl(database,'orders');
   if(orderControl && !orderControl.enabled) throw new CheckoutUnavailableError('New orders are paused. Your cart is saved. Please try again later.');
   if (!allowNewOrders && !replacement) {
-    // Payment options also close when a shop takes a break. Give a stale
-    // checkout the right reason, after exact receipt replay has had priority.
+    // A stale cart also closes payment options. Check it only after receipt replay.
     const current = await getCheckoutCart(database, tokenHash, customerId, selection, split);
     if (split && current.selectionError) throw new CheckoutConflictError(current.selectionError);
-    if (current.items.some(line => line.productStatus === 'paused')) throw new CheckoutConflictError(holidayMessage);
+    checkShopAndPriceChanges(current, tokenHash);
   }
   if(!allowNewOrders || fonepay && (!target || target.paused || target.buyerId !== customerId || ncmCheckout?.kind === 'demo'))throw new CheckoutUnavailableError('This payment method is temporarily unavailable. Your cart has been kept; no new order or payment was created.');
   let priorFonepayOrder = `SELECT o.id FROM fonepay_checkout_intents f JOIN orders o ON o.id=f.order_id
@@ -449,7 +459,7 @@ async function createCodOrderAttempt(
   const { mode: pricingEnabled, version: priceVersion } = await readPricingPolicy(database);
   const previouslyPriced = input.reviewedQuote?.lines.some(line => line.pricingRuleVersion !== undefined);
   if (cart.hasUnavailableItems) {
-    if (cart.items.some(line => line.productStatus === 'paused')) throw new CheckoutConflictError(holidayMessage);
+    checkShopAndPriceChanges(cart, replacement || adjustment ? null : tokenHash);
     if ((pricingEnabled || previouslyPriced) && cart.items.some(line =>
       line.currentChoice && line.currentChoice.pricePaisa !== line.pricePaisa)) {
       throw new ReviewedCheckoutChangedError();
