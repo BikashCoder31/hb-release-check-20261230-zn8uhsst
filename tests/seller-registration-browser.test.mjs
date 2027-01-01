@@ -76,6 +76,13 @@ void test('registration restores partial answers and files after reopening and s
     const saveProgress = () => page.getByRole('button', { name:'Save progress now',exact:true });
     const agreement = () => page.getByRole('checkbox', { name:/I have read and accept the selling terms with/ });
     const acknowledgement = () => page.locator('input[name="applicationAcknowledgement"]');
+    async function checkSavedDocument() {
+      await page.getByText('fictional.pdf', { exact: true }).waitFor();
+      for (const name of [/Replace file for Government ID/, /Remove file for Government ID/]) {
+        const action = page.getByRole('button', { name });
+        assert.ok(await action.isVisible() && await action.isEnabled());
+      }
+    }
     async function acceptCurrentTerms() {
       assert.equal(await submit().isDisabled(), true);
       assert.equal(await agreement().isChecked(), false);
@@ -123,14 +130,14 @@ void test('registration restores partial answers and files after reopening and s
     const fileBytes = Buffer.from('%PDF-1.7\nSynthetic browser fixture');
     await page.locator('[name="representativeIdentity"]').setInputFiles({ name:'fictional.pdf',mimeType:'application/pdf',buffer:fileBytes });
     await saveProgress().click();
-    await page.getByText('Saved: fictional.pdf.', { exact:false }).waitFor();
+    await checkSavedDocument();
     await page.getByRole('status').filter({ hasText:'Progress saved to your account.' }).waitFor();
     const retainedFile = draft.files.representativeIdentity;
     assert.equal(retainedFile.name, 'fictional.pdf');
     assert.deepEqual(files.get(retainedFile.id), fileBytes);
     await page.reload(); await page.addScriptTag({ content:bundle.outputFiles[0].text });
     await page.getByRole('status').filter({ hasText:'Saved progress restored' }).waitFor();
-    await page.getByText('Saved: fictional.pdf.', { exact:false }).waitFor();
+    await checkSavedDocument();
     assert.equal(await page.locator('[name="representativeIdentity"]').inputValue(), '');
     assert.equal(await page.locator('[name="legalName"]').inputValue(), 'Fictional Partial Maker');
     assert.equal(await page.locator('[name="custom.additional_note"]').inputValue(), 'Saved custom detail');
