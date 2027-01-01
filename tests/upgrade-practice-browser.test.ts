@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import { stubFixtureLink } from './helpers/browser-fixture-link';
+import { registeredConsent } from '../lib/sellers/selling-consent';
 import { earnedMaker } from './helpers/company-store-financial-fixture';
 import { upgradeFeePanel } from '../lib/managed-commerce/upgrade-fees';
 import { staffUpgradeHelp } from '../lib/managed-commerce/upgrade-assistance';
@@ -499,7 +500,8 @@ void test(
               .selectOption('transition-' + kind);
           }
           const acceptance = page.getByRole('checkbox', {
-            name: /I accept the displayed/,
+            name: registeredConsent,
+            exact: true,
           });
           assert.equal(await acceptance.isChecked(), false);
           await acceptance.check();

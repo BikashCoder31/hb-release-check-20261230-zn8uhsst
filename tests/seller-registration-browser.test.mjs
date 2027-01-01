@@ -284,7 +284,10 @@ void test('registration restores partial answers and files after reopening and s
         await page.getByRole('button', {name:'Save progress', exact:true}).click();
         await page.getByText('Progress saved', { exact:true }).waitFor();
         assert.deepEqual(draft.answers.applicantType, [value]);
+        for (const [name, expected] of Object.entries(business)) assert.deepEqual(draft.answers[name], [expected], name + ' before reopening');
         await openRegistration('registered');
+        // The route mounts before the following frame restores the remaining answers.
+        await page.getByText('Progress saved', { exact:true }).waitFor();
         await structure.waitFor();
         assert.equal(await structure.inputValue(), value);
         for (const [name, expected] of Object.entries(business)) {

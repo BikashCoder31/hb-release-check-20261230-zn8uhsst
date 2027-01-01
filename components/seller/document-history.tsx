@@ -2,14 +2,14 @@ import {registrationEvidenceKinds} from '@/lib/sellers/document-policy';
 import Link from 'next/link';
 import { DocumentChangeRequestForm } from './document-change-request-form';
 import type {SellerDocumentWorkspace} from '@/lib/sellers/document-workspace';
-import {documentChangeState} from '@/lib/sellers/document-display-state';
+import {describeDocumentAction,documentChangeState} from '@/lib/sellers/document-display-state';
 import {ProtectedChangeRequestForm} from './protected-change-request-form';
 import {protectedIdentityFields} from '@/lib/sellers/protected-change-requests';
 const date=(value:number)=>new Intl.DateTimeFormat('en-NP',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kathmandu'}).format(value);
 export function SellerDocumentHistory({workspace}:{workspace:SellerDocumentWorkspace}) {
   return <section className="space-y-5" aria-labelledby="document-history-title"><h2 id="document-history-title" className="scroll-mt-40 font-heading text-2xl">Evidence and change requests</h2>
     <p className="text-sm text-muted-foreground">Verified details are locked. Ask Hastabazaar to review a change before you replace a verified file. Orders and payouts have separate checks.</p>
-    {!workspace.documents.length?<p>No documents have been submitted yet. You can add them when available.</p>:null}
+    {!workspace.documents.length?<p>No documents are attached. You can add a file when you’re ready.</p>:null}
     {workspace.audience==='seller'&&workspace.revisions&&workspace.documents.some(document=>document.currentEvidence&&(registrationEvidenceKinds as readonly string[]).includes(document.kind))?
       <details><summary className="cursor-pointer font-semibold">Change verified ID or business details</summary><div className="mt-3"><ProtectedChangeRequestForm kind="identity" fields={protectedIdentityFields} selectableFields accountId={workspace.seller.userId} {...workspace.revisions}/></div></details>:null}
     {workspace.protectedCases.map(record=><article key={record.id} className="space-y-2 rounded-xl border p-4"><p>{record.kind==='bank'?'Bank':'Identity'} change · {record.status}{record.held?' · Hold disposition remains required':''}</p><p>{record.reason}</p>
@@ -34,6 +34,6 @@ export function SellerDocumentHistory({workspace}:{workspace:SellerDocumentWorks
         &&!workspace.documents.some(other=>other.kind===document.kind&&other.status==='verified')?<DocumentChangeRequestForm accountId={workspace.seller.userId} documentId={document.id} unverified/>:null}
       {document.kind==='bank_verification'?<p><Link className="section-link" href="/seller/finance#bank-details">Manage bank details in Earnings →</Link></p>:null}
     </article>;})}</div>
-    <details><summary className="cursor-pointer font-semibold">Document decision history</summary><ol className="mt-4 space-y-3">{workspace.history.map(event=><li key={event.id}><p>{event.action.replace('seller.document.','').replaceAll('_',' ')} · {date(event.createdAt)}</p><p>{event.reason}</p>{event.actor?<p className="text-sm">Recorded by {event.actor}</p>:null}</li>)}</ol></details>
+    <details><summary className="cursor-pointer font-semibold">Document decision history</summary><ol className="mt-4 space-y-3">{workspace.history.map(event=><li key={event.id}><p>{describeDocumentAction(event.action)} · {date(event.createdAt)}</p><p>{event.reason}</p>{event.actor?<p className="text-sm">Recorded by {event.actor}</p>:null}</li>)}</ol></details>
   </section>;
 }

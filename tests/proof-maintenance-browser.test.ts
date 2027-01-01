@@ -178,10 +178,9 @@ void test(
             .getByText(/Originals kept without encryption.*1/)
             .waitFor();
           assert.equal(f.files.size, 3);
-          assert.deepEqual(
-            Buffer.from(await (await f.open('seller')).arrayBuffer()),
-            f.source,
-          );
+          const restored = await f.open('seller');
+          assert.equal(restored.status, 200, 'The seller can still open the recovered document');
+          assert.deepEqual(Buffer.from(await restored.arrayBuffer()), f.source);
           await save('Request a copy');
           await f.control('off');
           delete f.bindings.HASTABAZAAR_PRIVATE_MEDIA_RECOVERY_KEYS;

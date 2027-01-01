@@ -1,4 +1,7 @@
+import { documentHistoryWords } from '../sellers/document-display-state';
+
 export const actionWords:Readonly<Record<string,string>>={
+  ...documentHistoryWords,
   'control.changed':'Changed a Control Centre setting',
   'control.requested':'Sent a setting for review',
   'control.approved':'Approved a Control Centre change',
@@ -56,7 +59,7 @@ export const actionWords:Readonly<Record<string,string>>={
   'seller.application.changes_requested':'Asked the seller for changes','seller.application.approved':'Approved the shop application',
   'seller.application.rejected':'Declined the shop application','seller.bank_details.viewed':'Viewed the bank details',
   'seller.maker_id_number.reviewed':"Checked the maker’s government ID number",
-  'seller.document.verified':'Checked a document','product.review.started':'Started checking the product',
+  'product.review.started':'Started checking the product',
   'product.changes.requested':'Asked for product changes','product.approved':'Approved the product','product.rejected':'Declined the product',
   'product.published':'Published the product','product.publication.approve_and_publish':'Approved and published the product',
   'product.intake.saved':'Saved a product draft','product.workspace.saved':'Saved the product details',
@@ -172,10 +175,6 @@ export const actionWords:Readonly<Record<string,string>>={
   'seller.bank_details.submitted':'Sent bank details for checking',
   'seller.bank_details.verified':'Verified the bank account',
   'seller.deletion.preflight':'Checked what needs to finish before the shop can close',
-  'seller.document.change_requested':'Asked for a document change',
-  'seller.document.change_reviewed':'Reviewed the document change',
-  'seller.document.correction_submitted':'Sent the corrected document',
-  'seller.document.replacement_submitted':'Sent a replacement document',
   'seller.document.upload_started':'Started uploading a document',
   'seller.document.payout_fix_opened':'Started checking the document for payment',
   'seller.earnings.accrued':'Recorded seller earnings',

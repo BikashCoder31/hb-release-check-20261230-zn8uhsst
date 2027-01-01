@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { actionWords, describeAction } from '../lib/admin/action-words';
+import { describeDocumentAction } from '../lib/sellers/document-display-state';
 import type { HandlingAction } from '../lib/returns/handling';
 import type { AdminReturnReviewAction, ReturnOperationsAction } from '../lib/db/repositories/returns';
 import type { ComplaintAdminAction } from '../lib/db/repositories/complaints';
@@ -30,6 +31,17 @@ void test('all named actions written directly into staff history have a plain de
   }
   assert.ok(keys.size>=120,'Staff history action sources were not found');
   for(const key of keys)checkAction(key);
+});
+
+void test('seller and staff history describe every documented review decision without exposing internal names', () => {
+  for (const event of ['withdrawn','verified','rejected','correction_requested','correction_submitted',
+    'change_requested','change_reviewed','replacement_submitted']) {
+    const action = 'seller.document.' + event;
+    checkAction(action);
+    assert.equal(describeDocumentAction(action), describeAction(action));
+  }
+  assert.equal(describeDocumentAction('seller.document.withdrawn'), 'Removed a document from review');
+  assert.equal(describeDocumentAction('unknown'), 'Updated a document');
 });
 
 void test('Control Centre decisions and shop registration history use plain language', () => {

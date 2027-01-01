@@ -118,7 +118,7 @@ void test('staff requests authorize only frozen correction scope and preserve cl
     f.sqlite.exec("INSERT INTO user_roles(user_id,role,assigned_at) VALUES('maker-user','super_admin',1)");
     const id=await w.requestStaffPublicProfileCorrection(f.db,input);assert.equal(await w.requestStaffPublicProfileCorrection(f.db,input),id);
     const answer={sellerId:'maker',actorId:'maker-user',correctionId:id,expectedVersion:0,baseVersion:0,desired:{publicCity:'Lalitpur'},reason:'The correct publicly listed city is Lalitpur',requestId:'staff-city-response',now:f.now+11};
-    await assert.rejects(w.respondPublicProfileCorrection(f.db,{...answer,desired:{...answer.desired,publicName:'Unrelated branding change'}}),/exact|scope/i);
+    await assert.rejects(w.respondPublicProfileCorrection(f.db,{...answer,desired:{...answer.desired,publicName:'Unrelated branding change'}}),/enter the changes for those details only/i);
     await w.respondPublicProfileCorrection(f.db,answer);await w.respondPublicProfileCorrection(f.db,answer);
     const decision={correctionId:id,actorId:'maker-user',expectedVersion:0,action:'apply' as const,scopeConfirmed:true,reason:'The exact factual city correction has now been checked',requestId:'staff-city-apply',now:f.now+12};
     await assert.rejects(w.reviewPublicProfileCorrection(f.db,decision),/changed|current/i);

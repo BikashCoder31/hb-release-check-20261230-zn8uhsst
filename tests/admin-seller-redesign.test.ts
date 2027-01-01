@@ -34,7 +34,11 @@ void test('shop search covers the full application queue and excludes closed rec
       CREATE TABLE seller_profiles(id TEXT,application_reference,legal_name,trading_name,
         representative_name,support_email,support_phone,district,tax_mode,applicant_type,status,created_at);
       CREATE TABLE seller_participation_profiles(seller_id,participation_route,application_stage);
-      CREATE TABLE seller_documents(id,seller_id,uploaded_at);`);
+      CREATE TABLE seller_documents(id,seller_id,kind,status,uploaded_at);
+      INSERT INTO seller_documents VALUES
+        ('old','waiting','business_registration','pending',10),
+        ('removed','waiting','business_registration','withdrawn',20),
+        ('current','waiting','representative_identity','verified',15);`);
     const db = { prepare(query: string) {
       const statement = sqlite.prepare(query);
       return { bind(...params: SQLInputValue[]) {
@@ -50,7 +54,10 @@ void test('shop search covers the full application queue and excludes closed rec
       const result = await listSellerApplicationsForReview(db, 20, 1, false, query);
       assert.deepEqual(result.map(row => row.id), ['waiting']);
       assert.equal(result[0].total, 1);
+      assert.equal(result[0].documentCount, 1, 'A removed file and its older copy stay out of the review count');
     }
+    sqlite.exec("INSERT INTO seller_documents VALUES ('new','waiting','business_registration','pending',30)");
+    assert.equal((await listSellerApplicationsForReview(db, 20, 1, false, 'needle'))[0].documentCount, 2);
     assert.equal((await listSellerApplicationsForReview(db, 20, 1, false, 'Shop 0'))[0].id, '0');
     assert.equal((await listSellerApplicationsForReview(db, 20, 2, true, 'Shop')).length, 6);
     assert.equal((await listSellerApplicationsForReview(db, 20, 1, false, "' OR 1=1 --")).length, 0);

@@ -72,7 +72,7 @@ void test('activation cannot substitute staff company or agreement references fo
   const f = await readyMaker();
   try {
     await assert.rejects(activateManagedMakerForSimulation(f.db, { ...f.activation,
-      legalSellerReference: 'SIM-UNACCEPTED-COMPANY', agreementVersion: 'SIM-UNACCEPTED-AGREEMENT' }), /accepted|agreement|company/i);
+      legalSellerReference: 'SIM-UNACCEPTED-COMPANY', agreementVersion: 'SIM-UNACCEPTED-AGREEMENT' }), /maker needs to accept the latest selling terms/i);
     assert.equal(f.sqlite.prepare("SELECT application_stage FROM seller_participation_profiles WHERE seller_id='maker'").get()?.application_stage, 'approved_for_activation');
   } finally { f.dispose(); }
 });

@@ -69,7 +69,7 @@ export async function proofFixture(local = false) {
    CREATE TABLE seller_participation_profiles(seller_id TEXT,participation_route TEXT);
    CREATE TABLE managed_maker_application_details(seller_id TEXT);
    CREATE TABLE seller_route_transition_applications(seller_id TEXT,from_route TEXT);
-   CREATE TABLE seller_documents(id TEXT PRIMARY KEY,seller_id TEXT,object_key TEXT,original_name TEXT,mime_type TEXT,size_bytes INTEGER,kind TEXT,uploaded_at INTEGER);`);
+   CREATE TABLE seller_documents(id TEXT PRIMARY KEY,seller_id TEXT,object_key TEXT,original_name TEXT,mime_type TEXT,size_bytes INTEGER,kind TEXT,uploaded_at INTEGER,status TEXT NOT NULL);`);
   const owner = await createHostedSessionForUser(db, 'owner', Date.now(), {
     securityKey: bindings.HASTABAZAAR_SECURITY_KEY!,
     initialized: true,
@@ -91,7 +91,7 @@ export async function proofFixture(local = false) {
     original = 'private/seller-documents/shop/' + documentId;
   sqlite
     .prepare(
-      "INSERT INTO seller_documents VALUES (?,'shop',?,'fake-private-name.pdf','application/pdf',?,'bank_verification',?)",
+      "INSERT INTO seller_documents VALUES (?,'shop',?,'fake-private-name.pdf','application/pdf',?,'bank_verification',?,'verified')",
     )
     .run(documentId, original, source.length, Date.now());
   const metadata = { submittedPayout: 'synthetic-payout-details' };

@@ -23,8 +23,8 @@ void test('applications page by meaningful event across the former 50-row cutoff
     sqlite.exec(`CREATE TABLE seller_profiles(id TEXT,application_reference,legal_name,trading_name,
       representative_name,support_email,support_phone,district,tax_mode,applicant_type,status,created_at);
       CREATE TABLE seller_participation_profiles(seller_id,participation_route,application_stage);
-      CREATE TABLE seller_documents(id,seller_id,uploaded_at);
-      INSERT INTO seller_documents VALUES('doc','2',201);
+      CREATE TABLE seller_documents(id,seller_id,kind,status,uploaded_at);
+      INSERT INTO seller_documents VALUES('doc','2','business_registration','pending',201);
       INSERT INTO audit_logs VALUES('a','1','seller','seller.registration.updated',200),
         ('b','3','seller','seller.application.review_started',500),('c','4','seller','draft.saved',600);`);
     for(let id=1;id<=65;id++)sqlite.prepare("INSERT INTO seller_profiles(id,status,created_at) VALUES(?,'submitted',?)").run(String(id),id);

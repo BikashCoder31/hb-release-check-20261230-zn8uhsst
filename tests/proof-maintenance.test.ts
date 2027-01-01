@@ -45,7 +45,7 @@ void test('record totals cover all pages, count retained originals and flag inco
     await f.control('on');
     await f.run('person', 'protect');
     const insert = sqlite.prepare(
-      "INSERT INTO seller_documents VALUES (?,'second',?,'sample.pdf','application/pdf',42,'pan_certificate',1)",
+      "INSERT INTO seller_documents VALUES (?,'second',?,'sample.pdf','application/pdf',42,'pan_certificate',1,'verified')",
     );
     for (let index = 0; index < 12; index++) {
       const id = sellerProofId(f.bindings, crypto.randomUUID());
@@ -223,7 +223,7 @@ void test('one active Super Admin can protect nine separate older files across t
     await f.control('on');
     const ids = [f.documentId];
     const insert = sqlite.prepare(
-      "INSERT INTO seller_documents VALUES (?,'shop',?,'sample.pdf','application/pdf',?,'pan_certificate',?)",
+      "INSERT INTO seller_documents VALUES (?,'shop',?,'sample.pdf','application/pdf',?,'pan_certificate',?,'verified')",
     );
     for (let index = 1; index < 9; index++) {
       const id = crypto.randomUUID();

@@ -155,6 +155,17 @@ void test('focused review renders exact evidence, deadline and history for an ac
     const ownWorkspace=await sellerDocumentWorkspace(f.db,'maker','maker-user','staff');
     const ownReview=renderToStaticMarkup(React.createElement(DocumentReviewWorkspace,{workspace:ownWorkspace,sellerId:'maker',requestId,viewerId:'maker-user'}));
     assert.match(ownReview,/Permit this document replacement/);
+    const removed = { ...workspace, documents: [], requests: [], history: [
+      { id:'event', action:'seller.document.withdrawn', reason:'Wrong file', createdAt:f.now, actor:'Fictional seller' },
+    ] };
+    for (const after of [
+      renderToStaticMarkup(React.createElement(SellerDocumentHistory,{workspace:{...removed,audience:'seller'}})),
+      renderToStaticMarkup(React.createElement(DocumentReviewWorkspace,{workspace:removed,sellerId:'maker',viewerId:'reviewer'})),
+    ]) {
+      assert.match(after,/No documents are attached/);
+      assert.match(after,/Removed a document from review/);
+      assert.doesNotMatch(after,/seller\.document\.withdrawn|Open private file|No documents yet/);
+    }
     const owned=renderToStaticMarkup(React.createElement(SellerDocumentHistory,{workspace}));
     assert.ok(owned.includes(`id="request-${requestId}"`));assert.match(owned,/Request awaiting review/);assert.doesNotMatch(owned,/private\/seller-documents/);
   }finally{f.dispose();}
@@ -171,7 +182,14 @@ void test('actual bank APIs bind account, exact upload and explicit ownership re
     globalThis.documentTestIdentity={userId:'registered-owner'};assert.equal((await api.POST(upload())).status,409);assert.equal(f.objects.size,0);
     globalThis.documentTestIdentity={userId:'maker-user'};
     const saved=await api.POST(upload());assert.equal(saved.status,200,await saved.clone().text());assert.equal((await api.POST(upload())).status,200);assert.equal(f.objects.size,1);
-    const pending=await (await api.GET()).json() as {revision:string;caseId:string};assert.doesNotMatch(JSON.stringify(pending),/876543210|Fictional Bank/);
+    const summary=await api.GET();
+    assert.equal(summary.status,200);
+    assert.match(summary.headers.get('cache-control')??'',/no-store/);
+    const pending=await summary.json() as {revision:string;caseId:string;pendingAccount:unknown;verifiedAccount:unknown};
+    assert.deepEqual(pending.pendingAccount,{bankName:'Fictional Bank',lastFour:'3210'});
+    assert.equal(pending.verifiedAccount,null);
+    assert.doesNotMatch(JSON.stringify(pending),/876543210|Fictional branch|Fictional Maker|bankAccountNumber|payoutBeneficiary|bankBranch/);
+    assert.doesNotMatch(JSON.stringify({...pending,pendingAccount:null}),/Fictional Bank|876543210/);
     const decision={revision:pending.revision,reference:'FICTIONAL-OWNERSHIP-EVIDENCE',reason:'Actual current identity and same-person account inspected',ownershipBasis:'same_person',identityEvidenceConfirmed:true,releaseBankHold:true,commandId:'bank-api-review'};
     const context={params:Promise.resolve({id:'maker'})};
     globalThis.documentTestStaff={id:'delegate',role:'admin'};assert.equal((await review.POST(jsonRequest('/bank-review',decision),context)).status,403);

@@ -66,7 +66,8 @@ function fixture() {
       updated_at INTEGER NOT NULL
     );
     CREATE TABLE seller_public_profile_states (seller_id TEXT PRIMARY KEY, display_name TEXT, public_city TEXT);
-    CREATE TABLE seller_documents (id TEXT PRIMARY KEY, seller_id TEXT NOT NULL);
+    CREATE TABLE seller_documents (id TEXT PRIMARY KEY, seller_id TEXT NOT NULL, kind TEXT NOT NULL,
+      status TEXT NOT NULL, uploaded_at INTEGER NOT NULL);
     CREATE TABLE seller_participation_profiles (
       seller_id TEXT PRIMARY KEY,
       participation_route TEXT NOT NULL,
@@ -92,8 +93,10 @@ function fixture() {
       ('seller-rejected', 'user-rejected', 'HB-S-3', 'Rejected Legal', 'Rejected Shop', 'Rejected Owner', 'rejected@shop.test', '9800000003', 'Bhaktapur', 'BOTH', 'company', 'rejected', NULL, 300, 310),
       ('seller-suspended', 'user-suspended', 'HB-S-4', 'Suspended Legal', 'Suspended Shop', 'Suspended Owner', 'suspended@shop.test', '9800000004', 'Kaski', 'PAN', NULL, 'suspended', 350, 400, 450);
     INSERT INTO seller_documents VALUES
-      ('document-1', 'seller-approved'),
-      ('document-2', 'seller-approved');
+      ('document-1', 'seller-approved', 'business_registration', 'verified', 1),
+      ('document-2', 'seller-approved', 'representative_identity', 'verified', 2),
+      ('document-3', 'seller-approved', 'pan_certificate', 'pending', 3),
+      ('document-4', 'seller-approved', 'pan_certificate', 'withdrawn', 4);
     INSERT INTO seller_participation_profiles VALUES
       ('seller-submitted', 'registered_seller', 'submitted', 'Submitted Shop', 'Kathmandu', 'seller-submitted', 'seller-submitted', 'seller-submitted', 'seller_address'),
       ('seller-approved', 'registered_seller', 'active', 'Approved Shop', 'Lalitpur', 'seller-approved', 'seller-approved', 'seller-approved', 'seller_address'),

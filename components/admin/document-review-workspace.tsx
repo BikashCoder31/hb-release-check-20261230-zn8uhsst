@@ -4,7 +4,7 @@ import {registrationEvidenceKinds} from '@/lib/sellers/document-policy';
 import { ReviewWorkspace } from './review-workspace';
 import { SellerDocumentReview, DocumentChangeReview } from './seller-document-review';
 import type {SellerDocumentWorkspace} from '@/lib/sellers/document-workspace';
-import {documentChangeState} from '@/lib/sellers/document-display-state';
+import {describeDocumentAction,documentChangeState} from '@/lib/sellers/document-display-state';
 import {StaffReviewAccessBoundary} from './staff-review-access-boundary';
 import {sellerDocumentLabel} from './seller-document-label';
 const date=(value:number)=>new Intl.DateTimeFormat('en-NP',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kathmandu'}).format(value);
@@ -17,7 +17,7 @@ export function DocumentReviewWorkspace({workspace,sellerId,documentId,requestId
   const evidence=(item:typeof selected)=>item?<div className="min-w-0 space-y-2 rounded-lg border p-4"><p className="break-words">{item.originalName} · {item.status}</p><p className="break-words text-sm">Version {item.id} · Submitted {date(item.uploadedAt)}</p>
     <p className="text-sm">{item.currentSubmission?'Latest submission':'Earlier submission, retained'}{item.currentEvidence?' · Current verified evidence':''}</p>
     {item.reviewedAt?<p className="text-sm">Reviewed {date(item.reviewedAt)}{item.reviewer?` by ${item.reviewer}`:''}</p>:null}{item.reviewReason?<p>{item.reviewReason}</p>:null}
-    <a className="section-link inline-flex min-h-11 items-center" href={`/api/admin/seller-documents/${encodeURIComponent(item.id)}`} target="_blank" rel="noreferrer">Open private file ↗</a></div>:<p>No documents yet.</p>;
+    <a className="section-link inline-flex min-h-11 items-center" href={`/api/admin/seller-documents/${encodeURIComponent(item.id)}`} target="_blank" rel="noreferrer">Open private file ↗</a></div>:<p>No documents are attached.</p>;
   const sellerName = workspace.seller.tradingName;
   const title = selected ? sellerDocumentLabel(selected.kind) + ' · ' + sellerName : sellerName;
   return <StaffReviewAccessBoundary actorId={viewerId} sourceId={JSON.stringify([sellerId,documentId,requestId])}><ReviewWorkspace returnTo={returnTo} actorId={viewerId} record={{name:title,reference:workspace.seller.reference,type:request?'Protected document change':'Document verification',
@@ -34,5 +34,5 @@ export function DocumentReviewWorkspace({workspace,sellerId,documentId,requestId
     decision={<>
       {request?<DocumentChangeReview actorId={viewerId} requestId={request.id} expectedOperationId={request.operationId} canDecide={permissionAvailable}/>:null}
       {selected?<SellerDocumentReview actorId={viewerId} sellerId={sellerId} documentId={selected.id} expectedReviewId={selected.reviewId} needsReplacement={needsReplacement} canDecide={!permissionAvailable&&!!selected.currentSubmission&&selected.status==='pending'&&(registrationEvidenceKinds as readonly string[]).includes(selected.kind)}/>:<p>No document decision is currently available. The saved status is shown above.</p>}</>}
-    history={!workspace.history.length?<p>No decisions recorded yet.</p>:<ol className="mt-4 space-y-3">{workspace.history.map(event=><li key={event.id}><p>{event.action.replace('seller.document.','').replaceAll('_',' ')} · {date(event.createdAt)}{event.actor?` · ${event.actor}`:''}</p><p>{event.reason}</p></li>)}</ol>}/></StaffReviewAccessBoundary>
+    history={!workspace.history.length?<p>No decisions recorded yet.</p>:<ol className="mt-4 space-y-3">{workspace.history.map(event=><li key={event.id}><p>{describeDocumentAction(event.action)} · {date(event.createdAt)}{event.actor?` · ${event.actor}`:''}</p><p>{event.reason}</p></li>)}</ol>}/></StaffReviewAccessBoundary>
 }
