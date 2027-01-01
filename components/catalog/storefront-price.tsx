@@ -44,7 +44,7 @@ export function StorefrontPrice({
             >
               {money(originalPaisa)}
             </del>
-            <span className="font-semibold text-primary">
+            <span className="font-semibold text-[#a8232e]">
               {savings.label.toUpperCase()}
             </span>
           </span>

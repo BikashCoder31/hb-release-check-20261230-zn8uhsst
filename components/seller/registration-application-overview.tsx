@@ -1,3 +1,4 @@
+import { BankReminder } from './bank-reminder';
 import { olderDraftSql } from '@/lib/products/draft-visibility';
 import { QuestionInbox } from '@/components/commerce/product-questions';
 import {getManagedMakerApplicationTerms} from '@/lib/db/repositories/managed-maker-details';
@@ -338,11 +339,12 @@ export async function SellerRegistrationApplicationOverview({ db, viewer, record
           {canDraft ? <Link href="/seller/products/new" className={action + ' w-full hover:bg-[#FCF9F4]'}><Plus className="size-4 shrink-0" aria-hidden="true" /> {drafts.length ? 'Start another product' : 'Start a product draft'}</Link> : null}
           <p className="text-sm leading-relaxed text-[#665B4D]">We check each product before shoppers can see it.</p>
         </section>
-        {submitted && !closed && <section className={card + ' space-y-2 p-5'}>
-          <h2 className="font-semibold">Get paid</h2>
-          <p>{readiness?.bankStatus === 'verified' ? 'Your bank account is verified.'
-            : readiness?.bankStatus === 'pending' ? 'We’re checking your bank details.' : 'Add your bank account to receive your money. You can start selling before you do this.'}</p>
-          <Link className="section-link underline" href="/seller/finance#seller-bank-evidence">{readiness?.bankStatus === 'missing' ? 'Add bank account' : 'View bank details'}</Link>
+        {submitted && !closed && readiness?.bankReminder && <BankReminder stage={readiness.bankReminder} />}
+        {submitted && !closed && readiness && readiness.bankStatus !== 'missing' && <section className={card + ' space-y-2 p-5'}>
+          <h2 className="font-semibold">Bank details</h2>
+          <p>{readiness.bankStatus === 'verified' ? 'Your bank account is verified.'
+            : readiness.bankStatus === 'pending' ? 'We’re checking your bank details.' : 'Check what needs to change before your first payout.'}</p>
+          <Link className="section-link underline" href="/seller/finance#bank-details">View bank details</Link>
         </section>}
         <section className={card + ' space-y-2 p-5'} aria-label="Seller help">
           <h2 className="font-semibold">Need help?</h2>

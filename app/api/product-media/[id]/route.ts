@@ -3,6 +3,7 @@ import { isSizeChart } from '@/lib/products/size-chart';
 import { getEffectiveBusinessSetting } from '@/lib/db/repositories/business-settings';
 import { productPhotoResponse, productPhotoUnavailable } from '@/lib/products/watermark-delivery';
 import { hasStaffPermissionBySubject } from '@/lib/db/repositories/staff-permissions';
+import { serveDisplayPhoto } from '@/lib/performance/photo-delivery';
 import { env } from 'cloudflare:workers';
 
 import { getAuthenticatedUser } from '@/app/auth';
@@ -80,9 +81,11 @@ export async function GET(
   if (['image/jpeg', 'image/png', 'image/webp'].includes(media.mimeType)) {
     try {
       const setting = await getEffectiveBusinessSetting(database, 'product_photo_watermark', Date.now());
-      return productPhotoResponse({ bucket, mediaId: id, publicRequest: isPublic && !zoom && !isSizeChart(id) ? request : undefined,
+      const input = { bucket, mediaId: id, publicRequest: isPublic && !zoom && !isSizeChart(id) ? request : undefined,
         objectKey: media.objectKey, mimeType: media.mimeType, policy: setting.value,
-        policyVersion: setting.versionId ?? 'default' });
+        policyVersion: setting.versionId ?? 'default' };
+      if(input.publicRequest) return (await serveDisplayPhoto(database,request,'Photo',input)) ?? productPhotoUnavailable();
+      return productPhotoResponse(input);
     } catch { return productPhotoUnavailable(); }
   }
   if (media.mimeType === 'video/mp4' && request.headers.has('Range')) {

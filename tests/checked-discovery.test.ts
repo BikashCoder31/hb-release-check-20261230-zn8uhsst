@@ -583,6 +583,6 @@ void test('a price-only decision keeps checked facts, while a replacement listin
   assert.equal(await countPublishedProducts(f.db, { verifiedOrigin: true }), 0);
   assert.equal(
     (await listPublishedProducts(f.db))[0].originDisclosure,
-    'Nepal (seller declared)',
+    'Nepal',
   );
 });

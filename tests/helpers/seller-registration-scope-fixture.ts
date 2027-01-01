@@ -21,7 +21,7 @@ export const registrationAddressFixture = {
 export async function sellerRegistrationScopeFixture(){
  const f=await companyStoreMakerFixture();try{
   assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row=>row.file===''));
-  const objects=new Map<string,Uint8Array>(),bucket={async put(key:string,value:Blob){objects.set(key,new Uint8Array(await new Response(value).arrayBuffer()));},async delete(key:string){objects.delete(key);},async get(key:string){const bytes=objects.get(key);return bytes?{body:bytes,size:bytes.length}:null;}}as unknown as R2Bucket;
+  const objects=new Map<string,Uint8Array>(),bucket={async put(key:string,value:Blob){objects.set(key,new Uint8Array(await new Response(value).arrayBuffer()));},async delete(key:string){objects.delete(key);},async get(key:string){const bytes=objects.get(key);return bytes?{key,body:new Response(Uint8Array.from(bytes)).body,size:bytes.length}:null;}}as unknown as R2Bucket;
   globalThis.registrationScopeDb=f.db;globalThis.registrationScopeBucket=bucket;
   for(const[internal,external,email,phone]of [['registration-a','subject-registration-a','registration-a@local.hastabazaar.test','9866666661'],['registration-b','subject-registration-b','registration-b@local.hastabazaar.test','9866666662'],['registration-c','subject-registration-c','registration-c@local.hastabazaar.test','9866666663']]as const){
    await seedCheckoutBuyer(f.db,internal,email,phone,Date.now());f.sqlite.prepare('DELETE FROM account_phone_verifications WHERE user_id=?').run(internal);f.sqlite.prepare('UPDATE users SET auth_subject=? WHERE id=?').run(external,internal);

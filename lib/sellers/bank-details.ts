@@ -1,4 +1,6 @@
 import {sellerJobGuard} from '../staff/seller-job';
+import { readControl } from '../control-centre/access';
+import { firstBankAccess, waitForApproval } from './bank-options';
 import { routeNewReviewTask } from '../workflows/review-tasks';
 import { digestFormRequest } from '@/lib/forms/submission';
 import {currentBankReadiness} from './bank-readiness';
@@ -10,7 +12,7 @@ import {protectedAdminAuthority,protectedAdminProof,ProtectedAdminBeforeWriteErr
 import { protectedCaseHoldStatements, protectedGuard, verifiedIdentitySql } from './protected-change-policy';
 import { calculateServiceDueAt, CONTINUOUS_CALENDAR_VERSION } from '../workflows/service-clock';
 import { operationalBusinessNotificationStatements } from '../operations/business-notifications';
-import { currentProtectedPermission,protectedOwnerGuards,protectedChangeEvent,protectedChangeNotice } from './protected-change-requests';
+import { currentProtectedPermission,protectedOwner,protectedOwnerGuards,protectedChangeEvent,protectedChangeNotice } from './protected-change-requests';
 
 export class SellerBankError extends Error { constructor(message: string, readonly status = 409) { super(message); } }
 export type BankDetails = { payoutBeneficiary: string; bankName: string; bankBranch: string; bankAccountNumber: string };
@@ -35,9 +37,116 @@ export async function sellerBankState(db: D1Database, sellerId: string,caseId?:s
     .first<{id:string;status:string;version:number;proposedJson:string|null;documentId:string|null;originalDocumentId:string|null;sourceRequestId:string|null;originalReference:string|null;permissionId:string|null}>();
   if(caseId&&!change)throw new SellerBankError('Bank change not found.',404);
   const readiness=await currentBankReadiness(db,sellerId,row.reference,row.identityRevision,row.ownerId,now);
+  const proof=readiness.status==='pending' && change?.documentId ? await db.prepare(`
+    SELECT d.status, d.review_request_id AS reviewId, a.action AS reviewAction
+    FROM seller_documents d LEFT JOIN audit_logs a ON a.id=d.review_request_id
+    WHERE d.seller_id=? AND d.id=? AND d.kind='bank_verification' AND d.protected_change_id IS NULL`)
+    .bind(sellerId,change.documentId).first<{status:string;reviewId:string|null;reviewAction:string|null}>() : null;
   return { status:readiness.status,
-    revision: await digestFormRequest({sellerId,...row,caseId:change?.id??null,caseVersion:change?.version??null}), reference: row.reference,change,
+    revision: await digestFormRequest({sellerId,...row,caseId:change?.id??null,caseVersion:change?.version??null,
+      ...(proof?.reviewId ? {proofReview:proof.reviewId} : {})}), reference: row.reference,change,proof,
     identityRevision:row.identityRevision,bankRevision:row.bankRevision };
+}
+type BankState=Awaited<ReturnType<typeof sellerBankState>>;
+
+// Limit self-service to the first, unverified proposal. A verified destination,
+// a scoped change or another seller's file can never be withdrawn here.
+function initialProposal(state:BankState) {
+  const c=state.change;
+  if(state.status!=='pending'||!c?.proposedJson||!c.documentId||c.originalReference||c.originalDocumentId||
+    c.sourceRequestId||c.permissionId||!['open','rejected'].includes(c.status)||state.proof?.status!=='pending')return null;
+  const proposal=JSON.parse(c.proposedJson) as {documentId:string;details:BankDetails};
+  if(proposal.documentId!==c.documentId)return null;
+  const details=parseBankDetails(proposal.details);
+  if(state.reference!==PENDING_PAYOUT_PREFIX+JSON.stringify({...details,documentId:c.documentId}))return null;
+  return {details,documentId:c.documentId,caseId:c.id,version:c.version,reviewId:state.proof.reviewId};
+}
+
+export async function maskedVerifiedBank(db: D1Database, sellerId: string, ownerId: string, state: BankState) {
+  if (state.status !== 'verified') return null;
+  const extract = (key: 'bankName' | 'bankAccountNumber') => {
+    const expression = `json_extract(b.details_json, '$.${key}')`;
+    return (db as D1Database & { dialect?: string }).dialect === 'mariadb' ? `JSON_UNQUOTE(${expression})` : expression;
+  };
+  const number = extract('bankAccountNumber');
+  return db.prepare(`SELECT ${extract('bankName')} AS bankName,
+    substr(${number}, CASE WHEN length(${number}) <= 4 THEN -2 ELSE -4 END) AS lastFour,
+    s.payout_account_reference AS reference
+    FROM seller_profiles s JOIN seller_beneficiary_versions b
+      ON b.seller_id=s.id AND b.id=substr(s.payout_account_reference,13)
+    WHERE s.id=? AND s.user_id=? AND s.payout_account_reference=?`)
+    .bind(sellerId, ownerId, state.reference).first<{ bankName: string; lastFour: string; reference: string }>();
+}
+
+export async function bankFormOptions(db:D1Database,sellerId:string,ownerId:string,state:BankState,now=Date.now()) {
+  const proposal=initialProposal(state);
+  const canAdd=state.status==='missing'
+    ? (await firstBankAccess(db,sellerId,now)).enabled
+    : state.status==='pending' && (!state.change || !!proposal);
+  const removal=proposal && await readControl(db,'bankProofRemoval',sellerId,now);
+  const correction=!!proposal && (state.proof?.reviewAction==='seller.document.correction_requested'||state.change?.status==='rejected');
+  const verified=await maskedVerifiedBank(db,sellerId,ownerId,state);
+  const number=proposal?.details.bankAccountNumber;
+  return {canAdd,canRemove:!!removal?.enabled,correction,
+    verifiedAccount:verified?{bankName:verified.bankName,lastFour:verified.lastFour}:null,
+    pendingAccount:proposal&&number?{bankName:proposal.details.bankName,lastFour:number.slice(number.length<=4?-2:-4)}:null};
+}
+
+export async function checkBankIntake(db:D1Database,sellerId:string,state:BankState,now:number,reuse:boolean) {
+  const proposal=initialProposal(state);
+  if(reuse&&!proposal)throw new SellerBankError('Your bank details changed. Check the account and try again.');
+  if(state.status==='pending'&&state.change&&!proposal)
+    throw new SellerBankError('Open the bank review to check which changes you can make.');
+  if(state.status!=='missing')return [];
+  const access=await firstBankAccess(db,sellerId,now);
+  if(!access.enabled)throw new SellerBankError(waitForApproval);
+  return access.guards();
+}
+
+function retireFirstProof(db:D1Database,state:BankState,sellerId:string,actorId:string,now:number,reason:string) {
+  const proposal=initialProposal(state);
+  if(!proposal)throw new SellerBankError('This document changed. Review the bank account again.');
+  return [
+    ...protectedGuard(db,`EXISTS(SELECT 1 FROM seller_profiles s
+      JOIN seller_protected_revisions v ON v.seller_id=s.id
+      JOIN seller_protected_change_cases c ON c.seller_id=s.id
+      JOIN seller_documents d ON d.seller_id=s.id AND d.id=c.replacement_document_id
+      WHERE s.id=? AND s.user_id=? AND s.status NOT IN ('rejected','suspended') AND s.payout_account_reference=?
+      AND v.bank_revision=? AND v.identity_revision=? AND c.kind='bank' AND c.id=? AND c.version=?
+      AND c.status IN ('open','rejected') AND c.source_request_id IS NULL AND c.source_document_id IS NULL
+      AND c.original_bank_reference IS NULL AND c.active_permission_id IS NULL AND c.invalid_current=0
+      AND d.id=? AND d.kind='bank_verification' AND d.status='pending' AND d.protected_change_id IS NULL
+      AND COALESCE(d.review_request_id,'')=COALESCE(?,'')
+      AND NOT EXISTS(SELECT 1 FROM seller_beneficiary_versions b WHERE b.seller_id=s.id)
+      AND NOT EXISTS(SELECT 1 FROM seller_documents other WHERE other.seller_id=s.id AND other.kind='bank_verification' AND other.status='verified'))`,
+      [sellerId,actorId,state.reference,state.bankRevision,state.identityRevision,proposal.caseId,proposal.version,proposal.documentId,proposal.reviewId]),
+    db.prepare("UPDATE seller_documents SET status='withdrawn' WHERE seller_id=? AND id=? AND status='pending'")
+      .bind(sellerId,proposal.documentId),
+    db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,created_at)
+      VALUES(?,?,'seller.document.withdrawn','seller_document',?,?,?)`)
+      .bind(crypto.randomUUID(),actorId,proposal.documentId,reason,now),
+  ];
+}
+
+export async function removeFirstBankProof(db:D1Database,input:{sellerId:string;actorId:string;commandId:string;revision:string;now:number}) {
+  const {sellerId,actorId,now}=input;
+  await protectedOwner(db,sellerId,actorId);
+  const command=await bankCommand(db,input,'remove',{});if(command.receipt.replayed)return;
+  const state=await sellerBankState(db,sellerId);
+  const proposal=initialProposal(state);
+  if(!proposal||state.revision!==input.revision)throw new SellerBankError('The document changed. Check the latest bank details first.');
+  const control=await readControl(db,'bankProofRemoval',sellerId,now);
+  if(!control.enabled)throw new SellerBankError('Removing documents is paused. You can still replace the file.');
+  const eventId=crypto.randomUUID(),reason='Seller removed the first bank document before verification.';
+  // Keep the same review and payout hold. Only a later ownership decision can free the hold.
+  await command.commit([
+    ...protectedOwnerGuards(db,sellerId,actorId),...control.guards(),
+    ...retireFirstProof(db,state,sellerId,actorId,now,reason),
+    db.prepare('UPDATE seller_profiles SET payout_account_reference=NULL,updated_at=? WHERE id=? AND user_id=?').bind(now,sellerId,actorId),
+    db.prepare(`UPDATE seller_protected_change_cases SET proposed_json=NULL,replacement_document_id=NULL,
+      status='withdrawn',version=version+1,operation_request_id=?,updated_at=? WHERE id=?`).bind(eventId,now,proposal.caseId),
+    protectedChangeEvent(db,{actorId,requestId:input.commandId,now},proposal.caseId,'withdrawn',reason,{documentId:proposal.documentId,holdsRetained:true}),
+  ],{caseId:proposal.caseId,documentId:proposal.documentId});
 }
 // The shop page needs status and document links only. Never return the raw change or account.
 export async function bankReviewSummary(db:D1Database,sellerId:string,actorId:string,now=Date.now()) {
@@ -96,16 +205,18 @@ async function bankCommand(db:D1Database,input:{actorId:string;actorAuthSubject?
         throw new SellerBankError('Bank evidence, identity, authority or the saved revision changed. Keep your entries and review the current record.');throw error;}}};
 }
 export async function submitSellerBankDetails(db: D1Database, input: { sellerId: string; actorId: string; revision: string;
-  details: BankDetails; document: SellerApplicationDocument; now: number;commandId?:string;changeRequestId?:string;permissionId?:string }) {
+  details: BankDetails|null; document: SellerApplicationDocument; now: number;commandId?:string;changeRequestId?:string;permissionId?:string }) {
   if(!await db.prepare(`SELECT 1 FROM seller_profiles s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.user_id=? AND u.status='active'
     AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller'))`).bind(input.sellerId,input.actorId).first())throw new SellerBankError('Your current seller access is required.',403);
-  const details = parseBankDetails(input.details),doc=input.document;
+  const supplied = input.details===null?null:parseBankDetails(input.details),doc=input.document;
   if (doc.kind !== 'bank_verification' || !/^[A-Za-z0-9_-]{1,160}$/.test(doc.id) || doc.objectKey!==`private/seller-documents/${input.sellerId}/${doc.id}`
     || !['application/pdf','image/jpeg','image/png'].includes(doc.mimeType)||!Number.isSafeInteger(doc.sizeBytes)||doc.sizeBytes<1||doc.sizeBytes>5*1024*1024)
     throw new SellerBankError('Private bank evidence is required.', 400);
-  const command=await bankCommand(db,input,'submit',{details,document:doc,changeRequestId:input.changeRequestId??null,permissionId:input.permissionId??null});if(command.receipt.replayed)return;
+  const command=await bankCommand(db,input,'submit',{details:supplied,document:doc,changeRequestId:input.changeRequestId??null,permissionId:input.permissionId??null});if(command.receipt.replayed)return;
   const current = await sellerBankState(db, input.sellerId,input.changeRequestId);
   if (current.revision !== input.revision) throw new SellerBankError('Bank details changed. Reload before submitting again.');
+  const details=supplied??initialProposal(current)?.details;
+  if(!details||(!supplied&&(input.changeRequestId||input.permissionId)))throw new SellerBankError('Review the account before replacing the file.');
   if(!['missing','pending'].includes(current.status)||input.changeRequestId||input.permissionId){
     if(!input.changeRequestId||!input.permissionId||current.change?.id!==input.changeRequestId)throw new SellerBankError('Request current scoped permission to replace this reviewed payout account.');
     const permission=await currentProtectedPermission(db,input.sellerId,input.changeRequestId,input.permissionId,input.actorId);
@@ -134,9 +245,14 @@ export async function submitSellerBankDetails(db: D1Database, input: { sellerId:
       ...await protectedChangeNotice(db,caseId,permission.sourceRequestId,eventId,context,'replacement_submitted'),
     ],{caseId,documentId:doc.id});return;
   }
+  const intakeGuards=await checkBankIntake(db,input.sellerId,current,input.now,!supplied);
   const reference = PENDING_PAYOUT_PREFIX + JSON.stringify({ ...details, documentId: doc.id });
   const caseId=current.change?.id??crypto.randomUUID(),eventId=crypto.randomUUID();
   await command.commit([
+    ...intakeGuards,
+    ...protectedGuard(db,'EXISTS(SELECT 1 FROM seller_protected_revisions WHERE seller_id=? AND identity_revision=? AND bank_revision=?)',
+      [input.sellerId,current.identityRevision,current.bankRevision]),
+    ...(initialProposal(current)?retireFirstProof(db,current,input.sellerId,input.actorId,input.now,'Seller replaced a bank document before verification.'):[]),
     ...protectedGuard(db,`EXISTS(SELECT 1 FROM seller_profiles s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.user_id=? AND u.status='active'
       AND s.status NOT IN ('rejected','suspended') AND COALESCE(s.payout_account_reference,'')=COALESCE(?,'')
       AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller')))
@@ -149,7 +265,9 @@ export async function submitSellerBankDetails(db: D1Database, input: { sellerId:
     db.prepare(`INSERT INTO seller_documents(id,seller_id,kind,object_key,original_name,mime_type,size_bytes,status,uploaded_at) VALUES (?,?,'bank_verification',?,?,?,?,'pending',?)`)
       .bind(doc.id, input.sellerId, doc.objectKey, doc.originalName, doc.mimeType, doc.sizeBytes, input.now),
     ...(current.change?[
-      ...protectedGuard(db,'EXISTS(SELECT 1 FROM seller_protected_change_cases WHERE id=? AND seller_id=? AND version=? AND status IN (\'open\',\'rejected\'))',[caseId,input.sellerId,current.change.version]),
+      ...protectedGuard(db,`EXISTS(SELECT 1 FROM seller_protected_change_cases WHERE id=? AND seller_id=? AND version=? AND
+        (status IN ('open','rejected') OR (status='withdrawn' AND original_bank_reference IS NULL AND proposed_json IS NULL AND replacement_document_id IS NULL
+          AND source_request_id IS NULL AND source_document_id IS NULL AND active_permission_id IS NULL AND invalid_current=0)))`,[caseId,input.sellerId,current.change.version]),
       db.prepare("UPDATE seller_protected_change_cases SET status='open',proposed_json=?,replacement_document_id=?,version=version+1,operation_request_id=?,updated_at=? WHERE id=?")
         .bind(JSON.stringify({details,documentId:doc.id}),doc.id,eventId,input.now,caseId),
     ]:[db.prepare(`INSERT INTO seller_protected_change_cases(id,seller_id,kind,classification,original_identity_revision,original_bank_reference,scope_json,proposed_json,replacement_document_id,requested_by,reason,requested_at,updated_at,operation_request_id)

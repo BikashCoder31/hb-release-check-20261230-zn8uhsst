@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import type { StaffShortcut } from '@/lib/auth/staff-workspace-link';
 import { ArrowUpRight, Menu, ShieldCheck, Store } from 'lucide-react';
 
@@ -20,7 +21,14 @@ import {
 } from '@/lib/catalog/storefront-navigation';
 import type { SellerWorkspaceLink } from '@/lib/sellers/workspace-link';
 
-export function MobileNavigation({ sellerLink, staffLabel }: { staffLabel?: StaffShortcut | null; sellerLink?: SellerWorkspaceLink | null } = {}) {
+type NavigationProps = { staffLabel?: StaffShortcut | null; sellerLink?: SellerWorkspaceLink | null };
+
+export function MobileNavigation(props: NavigationProps = {}) {
+  // Back and Forward can change pages without a click inside the drawer.
+  return <NavigationDrawer key={usePathname()} {...props} />;
+}
+
+function NavigationDrawer({ sellerLink, staffLabel }: NavigationProps) {
   const [open, setOpen] = useState(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -63,7 +71,7 @@ export function MobileNavigation({ sellerLink, staffLabel }: { staffLabel?: Staf
           <nav aria-label="Mobile shopping navigation" className="space-y-1">
             {[{ label: 'Home', href: '/' }, ...storefrontNavigation].map(
               (item) => (
-                <Link
+                <Link prefetch={false}
                   key={item.href}
                   href={item.href}
                   onClick={() => setOpen(false)}
@@ -83,7 +91,7 @@ export function MobileNavigation({ sellerLink, staffLabel }: { staffLabel?: Staf
             className="mt-3 space-y-1"
           >
             {customerNavigation.map((item) => (
-              <Link
+              <Link prefetch={false}
                 key={item.href}
                 href={item.href}
                 onClick={() => setOpen(false)}
@@ -98,7 +106,7 @@ export function MobileNavigation({ sellerLink, staffLabel }: { staffLabel?: Staf
               <Store className="size-5 text-primary" />
               For our makers
             </p>
-            <Link
+            <Link prefetch={false}
               href="/sell"
               onClick={() => setOpen(false)}
               className="mt-3 flex min-h-11 items-center rounded-md py-2 text-sm font-semibold text-primary"

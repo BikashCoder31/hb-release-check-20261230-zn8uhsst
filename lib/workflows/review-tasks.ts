@@ -4,13 +4,14 @@ import {pendingCategoryReviewSql} from '../products/review-queue';
 import {applicationEvents,type ActivityFields} from '../admin/activity';
 import {readLegacyProtectedTransition,legacyTransitionProjectionProof} from '../sellers/legacy-protected-transition';
 import {checkoutCommitClock} from '../checkout/commit-policy-guards';
+import { reviewName } from '../staff/review-name';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import type { Permission } from '../marketplace/permissions';
 import { commandReceipt, type CommandContext } from './contracts';
 import { calculateServiceDueAt, CONTINUOUS_CALENDAR_VERSION } from './service-clock';
 
 type SourceType = 'ncm_action' | 'team_governance'|'system_incident'|'recovery_claim' | 'recovery_review' | 'recovery_contact' | 'return_request' | 'complaint' | 'cancellation_review' | 'order_response' | 'payment_claim' | 'payment_exception' | 'product_priority' | 'commission_terms' | 'company_account' | 'seller_application' | 'seller_document' | 'document_change' | 'product_review' | 'product_intake_help' | 'product_intake_review' | 'protected_change' | 'public_profile' | 'public_profile_correction';
-interface Source extends ActivityFields {categoryReviewPending?:boolean;deadlineStartedAt?:number;recordTitle?:string|null;allowedStaffIds?:string[];assigneeOnlyId?:string|null;orderId?:string;dueAt?:number;reviewHours?:number;initialReviewerId?:string|null;priority?:boolean;backupId?:string|null; alternativePermission?:Permission;conflictIds?:string[];allowOwnerSuperAdmin?:boolean;hasDeadline?:boolean;sellerId?:string;sellerName?:string;nextUpdateAt?:number|null; revision: string; ownerId: string; startedAt: number; status: string; permission: Permission; reserved: boolean; predicate: string; values: unknown[]; hasHolds?:number;triagedAt?:number|null;needsAction?:boolean;nextActor?:string }
+interface Source extends ActivityFields {teamTask?:{title:string;action:string};categoryReviewPending?:boolean;deadlineStartedAt?:number;recordTitle?:string|null;allowedStaffIds?:string[];assigneeOnlyId?:string|null;orderId?:string;dueAt?:number;reviewHours?:number;initialReviewerId?:string|null;priority?:boolean;backupId?:string|null; alternativePermission?:Permission;conflictIds?:string[];allowOwnerSuperAdmin?:boolean;hasDeadline?:boolean;sellerId?:string;sellerName?:string;nextUpdateAt?:number|null; revision: string; ownerId: string; startedAt: number; status: string; permission: Permission; reserved: boolean; predicate: string; values: unknown[]; hasHolds?:number;triagedAt?:number|null;needsAction?:boolean;nextActor?:string }
 export class ReviewTaskConflict extends Error {}
 
 /** Internal SQL projection shared with notification routing; use the actual retained product-review source revision. */
@@ -129,7 +130,7 @@ async function source(db: D1Database, type: SourceType, id: string, now=Date.now
       OR d.protected_change_id IS NOT NULL OR EXISTS(SELECT 1 FROM seller_document_change_requests r WHERE r.replacement_document_id=d.id) AS superseded
       FROM seller_documents d JOIN seller_profiles s ON s.id=d.seller_id WHERE d.id=? AND d.kind IN ('representative_identity','pan_certificate')`).bind(id).first<{sellerId:string;status:string;kind:string;startedAt:number;triagedAt:number|null;ownerId:string;reviewId:string|null;lastAction:string|null;superseded:number}>();
     if(!row)throw new ReviewTaskConflict('Exact document review source is unavailable.');
-    return {...row,recordTitle:row.kind==='pan_certificate'?'PAN document':'Identity document',status:row.superseded?'superseded':row.status,revision:id,hasDeadline:false,permission:'seller.application.review',reserved:true,allowOwnerSuperAdmin:true,needsAction:!row.superseded&&row.status==='pending',nextActor:row.lastAction==='seller.document.correction_requested'?'You':'Hastabazaar',
+    return {...row,recordTitle:row.kind==='pan_certificate'?'PAN document':'Identity document',status:row.superseded||row.status==='withdrawn'?'superseded':row.status,revision:id,hasDeadline:false,permission:'seller.application.review',reserved:true,allowOwnerSuperAdmin:true,needsAction:!row.superseded&&row.status==='pending',nextActor:row.lastAction==='seller.document.correction_requested'?'You':'Hastabazaar',
       predicate:"EXISTS(SELECT 1 FROM seller_documents d JOIN seller_profiles s ON s.id=d.seller_id WHERE d.id=? AND d.status=? AND s.user_id=? AND COALESCE(d.review_request_id,'')=COALESCE(?,''))",values:[id,row.status,row.ownerId,row.reviewId]};
   }
   if(type==='public_profile'||type==='public_profile_correction'){
@@ -303,7 +304,8 @@ export async function listReviewTasks(db: D1Database, actorId: string, sellerId?
     let ownerId = ['return_request','complaint','system_incident'].includes(row.sourceType)?current.initialReviewerId??null:row.ownerId;
     if (ownerId) try { await authority(db, ownerId, current); } catch (error) { if (error instanceof ReviewTaskConflict) ownerId = null; else throw error; }
     const fixedAssignment:{assignmentLocked?:boolean}=current.assigneeOnlyId?{assignmentLocked:true}:{};
-    const display:{recordTitle?:string;categoryReviewPending?:boolean}=typeof current.recordTitle==='string'&&current.recordTitle.trim()?{recordTitle:current.recordTitle.trim()}:{};
+    const display:{teamTask?:Source['teamTask'];recordTitle?:string;categoryReviewPending?:boolean}=typeof current.recordTitle==='string'&&current.recordTitle.trim()?{recordTitle:current.recordTitle.trim()}:{};
+    if(current.teamTask)display.teamTask=current.teamTask;
     if(current.categoryReviewPending)display.categoryReviewPending=true;
     const activity:ActivityFields=status==='no_longer_needed'?{}:{activityAt:current.activityAt,uploadAt:current.uploadAt,action:current.action};
     visible.push({ ...row,...activity,...fixedAssignment,...display,orderId:current.orderId??null,priority:current.priority??false,backupId:current.backupId??null,ownerId,dueAt:current.hasDeadline===false?null:row.hasDeadline?row.dueAt:null,status,sourceStatus:current.status,triagedAt:current.triagedAt??null,nextActor:(row.sourceType.startsWith('product_intake_')||row.sourceType==='product_priority')&&current.nextActor==='You'?'Seller':current.nextActor??'Hastabazaar',sellerId:current.sellerId??null,sellerName:current.sellerName??null,nextUpdateAt:current.nextUpdateAt??null });
@@ -867,7 +869,7 @@ export async function reviewHandoverDesk(
     id ? (names.get(id) ?? 'Former teammate') : 'Unassigned';
   return {
     sourceType: task.sourceType,
-    title: current.sellerName ?? current.recordTitle ?? null,
+    title: current.teamTask?.title ?? current.sellerName ?? current.recordTitle ?? null,
     currentOwner: name(ownerId),
     dueAt: hasDeadline ? task.dueAt : null,
     form:
@@ -903,8 +905,5 @@ export async function reviewHandoverDesk(
   };
 }
 function staffName(raw: string | null) {
-  const name = raw?.trim();
-  return !name || name.includes('@') || /\d{7}/.test(name)
-    ? 'Staff member'
-    : name;
+  return reviewName(raw) ?? 'Staff member';
 }

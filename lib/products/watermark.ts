@@ -1,3 +1,4 @@
+import {validSize,type DisplaySize} from '../performance/images';
 import type { SharpConstructor } from '../../node_modules/sharp/dist/index.d.mts';
 import {
   validateProductWatermarkPolicy,
@@ -69,8 +70,10 @@ export async function renderProductWatermark(
   input: Uint8Array,
   mimeType: string,
   candidate: ProductWatermarkPolicy,
+  size?: DisplaySize,
 ): Promise<RenderedProductPhoto> {
   const policy = validateProductWatermarkPolicy(candidate);
+  if(size!==undefined && !validSize(size))throw new ProductWatermarkError('Choose a supported display size.');
   if (
     !input.byteLength ||
     input.byteLength > maximumProductWatermarkBytes ||
@@ -113,7 +116,7 @@ export async function renderProductWatermark(
       const normalized = await image
         .rotate()
         .resize({
-          width: 2400,
+          width: size?.width ?? 2400,
           height: 2400,
           fit: 'inside',
           withoutEnlargement: true,
@@ -159,7 +162,7 @@ export async function renderProductWatermark(
           },
         ]);
       }
-      const output = await pipeline.webp({ quality: 85 }).toBuffer();
+      const output = await pipeline.webp({ quality: size?.quality ?? 85 }).toBuffer();
       if (
         !output.byteLength ||
         output.byteLength > maximumProductWatermarkBytes

@@ -86,23 +86,37 @@ export async function publicCatalogueQuery(db:D1Database,now=Date.now()){
  const [pricingEnabled,packedWeightAvailable]=await Promise.all([variantPricingMode(db),packedWeightSchemaAvailable(db)]);
  const dialect=(db as D1Database&{dialect?:string}).dialect==='mariadb'?'mariadb':'sqlite';
  const exactOfferPrice=pricingEnabled?exactOfferSellingPaisaSql('display_offer.offer_json',dialect):null;
- const orderable=(p:string)=>`(${publicProductEligibility(alias(p),now)}) AND EXISTS(SELECT 1 FROM public_ready_sellers WHERE id=${p}.seller_id)`;
- const available=(p:string,colour:boolean,size?:SizeScope)=>`(${orderable(p)} AND EXISTS(SELECT 1 ${source(p,colour,size)} AND ${stockCondition}))`;
+ const orderable=(p:string,joined=false)=>{
+  const seller=joined?'filter_seller.id IS NOT NULL':`EXISTS(SELECT 1 FROM public_ready_sellers WHERE id=${alias(p)}.seller_id)`;
+  return `${seller} AND (${publicProductEligibility(p,now)})`;
+ };
  // Ordering eligibility depends on the product, so evaluate it outside the
  // offer subquery to stay within D1's expression depth limit.
- const price=(p='products',colour=false,size?:SizeScope)=>{
+ const price=(p='products',colour=false,size?:SizeScope,joined=false)=>{
   const product=alias(p);
   const displayedOfferPrice=exactOfferPrice===null?offerPrice:`CASE WHEN ${variantPricingPublishedOfferSql(`${product}.id`,'display_offer.version_id')}
    THEN ${variantCustomerUnitPriceSql(exactOfferPrice,`${product}.return_eligible`,dialect,pricingEnabled)} ELSE ${offerPrice} END`;
   return `CASE WHEN ${mapped(product)} THEN COALESCE(
- CASE WHEN ${orderable(product)} THEN (SELECT MIN(${displayedOfferPrice}) ${source(product,colour,size)} AND ${stockCondition}) END,
+ CASE WHEN ${orderable(product,joined)} THEN (SELECT MIN(${displayedOfferPrice}) ${source(product,colour,size)} AND ${stockCondition}) END,
  (SELECT MIN(${displayedOfferPrice}) ${source(product,colour,size)})) ELSE ${product}.price_paisa END`;
  };
  // Keep actual stock and price selection intact while a shop is on a break.
  // Filter new-order availability before counting, sorting or limiting results.
  const onHoliday=(p='products')=>`${alias(p)}.seller_id IN (SELECT id FROM public_shop_breaks)`;
- const purchasable=(p='products',colour=false,size?:SizeScope)=>`CASE WHEN ${onHoliday(p)} THEN 0 WHEN ${mapped(p)} THEN ${available(p,colour,size)} ELSE ${orderable(p)} END`;
- return {now,withClause:withClause+', public_shop_breaks AS ('+holidaySellersSql(db)+')',price,stock,purchasable,onHoliday,mapped,source,orderingAllowed:orderable,pricingMode:pricingEnabled,packedWeightAvailable};
+ // Apply the same eligibility check once for legacy and mapped listings. Keep
+ // it last so D1 can evaluate managed seller evidence within its depth limit.
+ const purchasable=(p='products',colour=false,size?:SizeScope,joined=false)=>`(
+   NOT (${onHoliday(p)})
+   AND (NOT ${mapped(p)} OR EXISTS(SELECT 1 ${source(p,colour,size)} AND ${stockCondition}))
+   AND ${orderable(p,joined)})`;
+ // A price range or dispatch filter nests seller evidence too deeply for D1.
+ // Join the same readiness rows once, keeping non-orderable listings visible.
+ const filterExpressions=(colour:boolean,size:SizeScope,joinSeller:boolean)=>({
+  join:joinSeller?'LEFT JOIN public_ready_sellers filter_seller ON filter_seller.id=products.seller_id':'',
+  price:price('products',colour,size,joinSeller),
+  purchasable:purchasable('products',colour,size,joinSeller),
+ });
+ return {now,filterExpressions,withClause:withClause+', public_shop_breaks AS ('+holidaySellersSql(db)+')',price,stock,purchasable,onHoliday,mapped,source,orderingAllowed:orderable,pricingMode:pricingEnabled,packedWeightAvailable};
 }
 
 /** One storefront render only. Share the in-flight policy and seller checks,

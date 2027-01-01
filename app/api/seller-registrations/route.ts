@@ -49,14 +49,14 @@ export async function GET(request?:Request) {
     const customer = await actor(request), db = requireDatabase(bindings);
     const record = await readRegistration(db, customer.userId);
     if (!record) return reply({ registration: null });
-    const [profile, { missing, lockedKinds, reviewedNumber }] = await Promise.all([
+    const [profile, { missing, lockedKinds, reviewedNumber, removableFields, removalPaused }] = await Promise.all([
       readRegistrationOwnerState(db, record.sellerId, customer.userId),
       readRegistrationProgress(db, record, customer.email, Date.now()),
     ]);
     const current = await actor(request);
     if (current.userId !== customer.userId || current.email !== customer.email || !profile) throw new RegistrationError('The signed-in account changed. Reload before reading your registration.',403);
     return reply({ registration: { version: record.version, answers: record.answers,
-      editable: profile.editable, approvedCompletion: profile.approved || profile.approvedManaged,
+      editable: profile.editable, approvedCompletion: profile.approved || profile.approvedManaged, removableFields, removalPaused,
       lockedFields: protectedRegistrationFields(lockedKinds, reviewedNumber), lockedDocumentKinds: lockedKinds,
       documents: Object.fromEntries(Object.entries(record.documents).map(([key, value]) => [key, { name: value.originalName }])), missing } });
   } catch (error) { return failure(error); }
@@ -88,6 +88,16 @@ async function save(request: Request, update: boolean) {
     const profile = previous && update ? await readRegistrationOwnerState(db, previous.sellerId, customer.userId) : null;
     if (update && !profile?.editable) return reply({ error: 'Current registration access is required to save these details.' }, 403);
     if (!update && await db.prepare('SELECT 1 FROM seller_profiles WHERE user_id=?').bind(customer.userId).first()) return reply({ error: 'You already have a seller application. Open your dashboard to update it.', dashboard: '/sell/application' }, 409);
+    // Include withdrawals in the original request digest, never in the seller's identity answers.
+    const removals = new Set<string>();
+    for (const value of form.getAll('withdrawDocument')) {
+      const field = typeof value === 'string' ? value.split(':')[1] : '';
+      if (!previous || !update || value !== previous.version+':'+field || !Object.hasOwn(registrationFileKinds,field) ||
+          !Object.hasOwn(previous.documents,field) || removals.has(field))
+        return reply({error:'Check the saved file and reload your application before removing it.'},400);
+      removals.add(field);
+    }
+    form.delete('withdrawDocument');
     let answers;
     try { answers = readOptionalRegistration(form); } catch (error) { return reply({ error: error instanceof Error ? error.message : 'Check the details you entered.' }, 400); }
     const input = optionalRegistrationInput(answers, customer.email);
@@ -126,6 +136,12 @@ async function save(request: Request, update: boolean) {
     const documents = { ...previous?.documents };
     const newDocuments: SellerApplicationDocument[] = [];
     const definitions = sellerDocumentsForApplication(input);
+    for (const field of removals) {
+      const uploadsForField = form.getAll(field);
+      if (!definitions.some(item=>item.field===field) || uploadsForField.some(upload => !(upload instanceof File) || upload.size || upload.name))
+        return reply({error:'Choose either Remove or Replace for this file.'},400);
+      delete documents[field];
+    }
     const uploads: { field: string; kind: SellerApplicationDocument['kind']; file: File }[] = [];
     for (const [field, kind] of Object.entries(registrationFileKinds)) {
       const file = form.get(field);
@@ -144,7 +160,7 @@ async function save(request: Request, update: boolean) {
     const current = await actor(request);
     if (current.userId !== customer.userId || current.email !== customer.email || current.authSubject !== customer.authSubject) throw new RegistrationError('The signed-in account changed. Reload before saving your registration.', 403);
     const result = await saveRegistration(db, { userId: customer.userId, email: customer.email, sellerId, previous: update ? previous : null,
-      verificationEmail, answers, documents, newDocuments, now: update ? Date.now() : now, requestId, digest, form: { versionId: validated.versionId, answers: validated.answers } });
+      verificationEmail, answers, documents, newDocuments, withdrawFields: [...removals], now: update ? Date.now() : now, requestId, digest, form: { versionId: validated.versionId, answers: validated.answers } });
     // A concurrent initial submission can win with another generated seller ID.
     // Delete only this attempt's bytes after confirming the persisted winner.
     if (!update && newDocuments.length) {

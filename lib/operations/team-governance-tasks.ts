@@ -1,3 +1,4 @@
+import { reviewName } from '../staff/review-name';
 import { readTeamDutyCoverage, TeamGovernanceConflict } from './team-governance';
 
 import type {Permission} from '../marketplace/permissions';
@@ -8,9 +9,26 @@ import {checkoutCommitClock} from '../checkout/commit-policy-guards';
 async function hash(value:unknown){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)));return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');}
 export {processTeamGovernanceDue} from './team-governance-dispatch';
 
+// The task ID identifies an immutable review, never the person to display.
+function teamTaskSummary(kind: string, subjectName: string | null, duty: string | null) {
+ const person = reviewName(subjectName);
+ switch (kind) {
+  case 'access_review':
+   return {title: person ? 'Review access for ' + person : 'Review staff access', action: 'Review access'};
+  case 'access_change':
+   return {title: person ? 'Check access changes for ' + person : 'Check staff access changes', action: 'View changes'};
+  case 'checkpoint':
+   return {title: duty === 'finance_payout' ? 'Check payouts' : duty === 'finance_reconciliation' ? 'Match payment records' : 'Check the team schedule', action: 'Open calendar'};
+  case 'procedure_ack':
+   return {title: 'Read the team procedure', action: 'Read procedure'};
+  default:
+   return {title: 'Review team policy', action: 'Review policy'};
+ }
+}
+
 /** Source beneficiary remains empty: assigned staff are not economic counterparties. */
 export async function teamReviewSource(db:D1Database,id:string,now=Date.now()){
- const row=await db.prepare('SELECT id,kind,source_id AS sourceId,duty_id AS dutyId,subject_user_id AS subjectId,created_at AS startedAt,due_at AS dueAt,state,revision,source_reference_json AS reference FROM team_governance_tasks WHERE id=?').bind(id).first<{id:string;kind:string;sourceId:string;dutyId:string|null;subjectId:string|null;startedAt:number;dueAt:number;state:string;revision:number;reference:string}>();if(!row)throw new TeamGovernanceConflict('The original governance task is unavailable.');
+ const row=await db.prepare("SELECT id,kind,source_id AS sourceId,duty_id AS dutyId,subject_user_id AS subjectId,created_at AS startedAt,due_at AS dueAt,state,revision,source_reference_json AS reference,CASE WHEN kind IN ('access_review','access_change') THEN (SELECT u.display_name FROM users u WHERE u.id=team_governance_tasks.subject_user_id) END AS subjectName FROM team_governance_tasks WHERE id=?").bind(id).first<{id:string;kind:string;sourceId:string;dutyId:string|null;subjectId:string|null;startedAt:number;dueAt:number;state:string;revision:number;reference:string;subjectName:string|null}>();if(!row)throw new TeamGovernanceConflict('The original governance task is unavailable.');
  if(!['access_review','access_change','checkpoint','procedure_ack','policy_review'].includes(row.kind))throw new TeamGovernanceConflict('This governance source kind needs reconciliation.');
  const own=row.kind==='procedure_ack',personal=own||row.kind==='policy_review',coverage=row.dutyId?await readTeamDutyCoverage(db,row.dutyId,{now}):null;
  const permission:Permission=personal?'account.self.manage':row.kind==='checkpoint'?coverage?.permission??'payout.prepare':'admin.permissions.manage',reserved=personal?false:row.kind==='checkpoint'?coverage?.reserved??false:true;
@@ -47,6 +65,6 @@ export async function teamReviewSource(db:D1Database,id:string,now=Date.now()){
  let initialReviewerId=explicit;if(initialReviewerId)try{await staffMutationGuard(db,initialReviewerId,permission,TeamGovernanceConflict,reserved?'super_admin':undefined);}catch(error){if(error instanceof TeamGovernanceConflict)initialReviewerId=coverage?.activeOwnerId??null;else throw error;}
  let nextActor=own?'Assigned staff reader':'Eligible duty staff';
  if(row.kind==='access_change'){const summary=await(await import('./team-access-reconciliation')).readStaffAccessReconciliationSummary(db,row.id);nextActor='Eligible Super Admin — '+summary.pendingSources+' original sources awaiting coverage reconciliation';}
- return {revision:row.id,ownerId:'',assigneeOnlyId:own?row.subjectId:undefined,allowedStaffIds:personal&&row.subjectId?[row.subjectId]:row.kind==='checkpoint'&&coverage?[...new Set([coverage.primaryId,coverage.activeOwnerId,...coverage.backups.map(backup=>backup.userId)].filter((value):value is string=>!!value))]:undefined,startedAt:row.startedAt,dueAt:row.dueAt,hasDeadline:!own,status:active?row.state:row.state==='open'?'superseded':row.state,permission,reserved,needsAction:active,initialReviewerId,backupId:coverage?.backupId??null,nextActor,predicate:predicates.join(' AND '),values};
+ return {teamTask:teamTaskSummary(row.kind,row.subjectName,row.dutyId),revision:row.id,ownerId:'',assigneeOnlyId:own?row.subjectId:undefined,allowedStaffIds:personal&&row.subjectId?[row.subjectId]:row.kind==='checkpoint'&&coverage?[...new Set([coverage.primaryId,coverage.activeOwnerId,...coverage.backups.map(backup=>backup.userId)].filter((value):value is string=>!!value))]:undefined,startedAt:row.startedAt,dueAt:row.dueAt,hasDeadline:!own,status:active?row.state:row.state==='open'?'superseded':row.state,permission,reserved,needsAction:active,initialReviewerId,backupId:coverage?.backupId??null,nextActor,predicate:predicates.join(' AND '),values};
 }
 

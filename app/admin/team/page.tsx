@@ -12,7 +12,8 @@ import { requireStaffPage } from '@/lib/auth/staff';
 import { requireDatabase } from '@/lib/db/d1';
 import { listStaffAccessHistory } from '@/lib/db/repositories/staff-access-history';
 import { getStaffPermissionProfile, listStaffPermissionChanges } from '@/lib/db/repositories/staff-permissions';
-import { getTeamWorkspace } from '@/lib/operations/team-governance';
+import { getTeamTaskDestination } from '@/lib/operations/team-task-destination';
+import { getTeamWorkspace, TeamGovernanceConflict } from '@/lib/operations/team-governance';
 import { teamReadFence } from '@/lib/operations/team-read-fence';
 
 export const dynamic = 'force-dynamic';
@@ -58,7 +59,18 @@ export default async function TeamAccessPage({ searchParams }: { searchParams?: 
   }
 
   const editableMembers = model.people.filter((member) => member.staffRole === 'admin' && member.accountStatus === 'active');
-  const [changes, history, permissionMembers] = await Promise.all([
+  const taskId = value('task');
+  // Use the authorized task, never a staff ID supplied by the browser, to pick the review.
+  const accessTask = taskId && actor.role === 'super_admin'
+    ? getTeamTaskDestination(db, actor.id, taskId)
+      .then(destination => destination.access)
+      .catch(error => {
+        if (error instanceof TeamGovernanceConflict) return null;
+        throw error;
+      })
+    : undefined;
+  const [focusedReview, changes, history, permissionMembers] = await Promise.all([
+    accessTask,
     listStaffPermissionChanges(db),
     listStaffAccessHistory(db, actor.id),
     Promise.all(editableMembers.map(async (member) => ({
@@ -79,6 +91,7 @@ export default async function TeamAccessPage({ searchParams }: { searchParams?: 
       returnTo={returnTo}
       filters={filters}
       finder={finder}
+      accessTask={focusedReview}
       renderPeople={(people, href) => (
         <TeamPeople
           actorId={actor.id}

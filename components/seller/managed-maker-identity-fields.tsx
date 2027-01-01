@@ -1,5 +1,7 @@
 'use client';
 import { useState } from 'react';
+import { SellingShare } from './selling-share';
+import { sellingConsent } from '@/lib/sellers/selling-consent';
 import {
   companyDetails,
   companyPanDisplay,
@@ -37,8 +39,8 @@ export function CompanySellingIdentity({
       </p>
       <p>Company return address: {terms.account.returnAddress}</p>
       {forStaff ? <p>Super Admin manages this company account. The maker has a separate personal account.</p> : <p>
-        This company account is operated by Super Admin. Enter your own personal
-        details below; you keep your individual maker account.
+        Super Admin manages this company account. Enter your own details below.
+        You keep your maker account.
       </p>}
     </div>
   );
@@ -162,6 +164,7 @@ export function ManagedMakerAgreementFields({
       <legend className="px-2 font-semibold">
         Managed Supplier/Maker Agreement
       </legend>
+      <SellingShare retentionBps={terms.platformRetentionBps}/>
       {collapseTerms ? <details className="space-y-4">
         <summary className="cursor-pointer text-sm font-medium">Read the full agreement</summary>
         {agreementDetails}
@@ -179,6 +182,7 @@ export function ManagedMakerAgreementFields({
       <div className="flex items-start gap-3">
         <Checkbox
           id="managedAgreementAccepted"
+          className="mt-1 shrink-0"
           name="managedAgreementAccepted"
           value="yes"
           required={!optional}
@@ -188,9 +192,7 @@ export function ManagedMakerAgreementFields({
           htmlFor="managedAgreementAccepted"
           className="text-sm font-normal leading-6"
         >
-          I have read and explicitly accept this Managed Maker selling
-          agreement, the company identity and the{' '}
-          {terms.platformRetentionBps / 100}% platform retention described in the agreement.{optional ? ' You may review and accept this later from your dashboard.' : ' *'}
+          {sellingConsent(companyDetails.legalName, terms.platformRetentionBps)}{optional ? ' You may review and accept this later from your dashboard.' : ' *'}
         </Label>
       </div>
     </fieldset>

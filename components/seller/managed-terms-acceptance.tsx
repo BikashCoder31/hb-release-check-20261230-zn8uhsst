@@ -1,4 +1,6 @@
 'use client';
+import { SellingShare } from './selling-share';
+import { sellingConsent } from '@/lib/sellers/selling-consent';
 import { askBeforeChange } from '@/components/ui/ask-before-change';
 import Link from 'next/link';
 import { useState,useEffect,useRef } from 'react';
@@ -48,14 +50,11 @@ export function ManagedTermsAcceptance({ ownerId,sellerId, offer:currentOffer, f
     finally { busyRef.current=false;setBusy(false); }
   }
   return <section className="space-y-4 rounded-2xl border bg-card p-6">
-    <h2 className="font-heading text-2xl">{recovery?'Earlier recorded company-store terms':future ? 'Upcoming selling terms' : 'Your selling terms'}</h2>
+    <h2 className="font-heading text-2xl">{recovery?'Your earlier selling terms':future ? 'Upcoming selling terms' : 'Your selling terms'}</h2>
     <p>Sold by {offer.snapshot.company.legalName} through {offer.snapshot.companyAccount.storeName}.</p>
-    <div className="rounded-xl bg-muted p-4">
-      <p className="font-semibold">You earn {(10000 - offer.retentionBps) / 100}%. The company keeps {offer.retentionBps / 100}%.</p>
-      <p className="mt-1 text-sm">These shares apply to the eligible product value once the order is complete and paid.</p>
-    </div>
-    {future ? <p>Starts {date(offer.effectiveFrom)} Nepal time. Acceptance now keeps today’s agreement unchanged until this time.</p> : null}
-    {!attempt&&!alreadyAccepted&&!recovery&&confirmedOffer!==currentOffer.id&&<p>Read the terms below. If you agree, tick the box and press “Accept these terms”.</p>}
+    <SellingShare retentionBps={offer.retentionBps}/>
+    {future ? <p>Starts {date(offer.effectiveFrom)} Nepal time. If you accept now, your current terms still apply until then.</p> : null}
+    {!attempt&&!alreadyAccepted&&!recovery&&confirmedOffer!==currentOffer.id&&<p>Read the terms below. If you agree, tick the box and select “Accept these terms”.</p>}
     <details><summary className="min-h-11 cursor-pointer py-2 font-semibold underline">Read the full selling terms</summary><ul className="mt-3 list-disc space-y-3 pl-5">{offer.snapshot.terms.map(term => <li key={term}>{term}</li>)}</ul></details>
     {storageError?<p role="alert">{storageError}</p>:null}
     {attempt||storageError?<button type="button" className="underline" disabled={busy} onClick={async ()=>{
@@ -67,7 +66,7 @@ export function ManagedTermsAcceptance({ ownerId,sellerId, offer:currentOffer, f
       {!recovery&&!future&&<p className="mt-2 text-sm">You can check what’s left before customers can order. <Link className="font-semibold underline" href="/seller/registration#shop-checklist-title">See your shop checklist</Link></p>}
     </div> : recovery?<p>The recorded attempt is cleared. Review the current terms above before starting another acceptance.</p>:<form onSubmit={event => void submit(event)} className="space-y-4" data-form-id={formId}>
       <label className="flex items-start gap-3"><input type="checkbox" required name="accepted" disabled={busy} className="mt-1 size-5 shrink-0" />
-        <span>I have read and accept the English selling terms, company identity and payment rate shown above.</span></label>
+        <span>{sellingConsent(offer.snapshot.company.legalName, offer.retentionBps)}</span></label>
       {catalog.config ? <ConfiguredFields config={catalog.config} baseKeys={baseKeys} /> : null}
       {catalog.status !== 'ready' ? <p role="alert">{catalog.message || 'Loading the terms form…'}</p> : null}
       <Button type="submit" disabled={busy || !loaded || Boolean(storageError)|| !catalog.canSubmit}>{busy ? 'Saving acceptance…' : 'Accept these terms'}</Button>

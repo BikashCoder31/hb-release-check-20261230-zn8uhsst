@@ -25,7 +25,7 @@ export type AcceptedManagedTerms = ManagedTermsOffer & Readonly<{
 // must still belong to this maker. A missing join is not a number-only record.
 const agreementIdentity = `((d.identity_document_id IS NULL AND d.agreement_version='${MANAGED_SUPPLIER_AGREEMENT_VERSION}'
     AND length(trim(d.government_id_description)) BETWEEN 1 AND 200)
-  OR (document.seller_id=d.seller_id AND document.kind='representative_identity' AND document.status<>'rejected'
+  OR (document.seller_id=d.seller_id AND document.kind='representative_identity' AND document.status IN ('pending','verified')
     AND instr(document.object_key,'private/seller-documents/'||d.seller_id||'/')=1))`;
 
 /** Native transaction guards for activation and new sales; historical snapshots never change. */
@@ -142,7 +142,7 @@ const ownerSql = makerOwnerPredicate;
 export async function acceptManagedTerms(db: D1Database, input: Acceptance): Promise<{ detailId: string; offerId: string }> {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{3,119}$/.test(input.requestId) || input.language !== 'en' ||
     input.form.answers.formId !== managedTermsFormId || !Number.isSafeInteger(input.now) || input.now <= 0)
-    throw new FormRequestConflictError('Review and explicitly accept the displayed English terms with a valid request reference.');
+    throw new FormRequestConflictError('Open the selling terms again. Read them and tick the box if you agree.');
   if (!await db.prepare(`SELECT 1 WHERE ${ownerSql}`).bind(input.sellerId, input.actorId, input.now).first())
     throw new FormRequestConflictError('An active, eligible maker owner is required.');
   const catalogDigest = await digestFormRequest({ sellerId: input.sellerId, offerId: input.offerId,

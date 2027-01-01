@@ -60,10 +60,11 @@ export async function getLiveManagedFinanceSummary(db:D1Database,sellerId:string
    FROM managed_entitlements e WHERE e.seller_id=? AND ${liveManagedEntitlementSql()}`).bind(now,sellerId,sellerId,sellerId).first<{nextHoldUntil:number|null;calculated:number;earned:number;held:number;paid:number;reserved:number}>()]);
  const needsReconciliation=all.reduce((n,e)=>n+e.amount,0)!==currentBalance;
  const blocked=!beneficiary||!ready||needsReconciliation;
- const payablePaisa=blocked||totals!.reserved>0||all.some(e=>e.amount<0&&!e.ready)?0:Math.max(0,all.filter(e=>e.ready).reduce((n,e)=>n+e.amount,0));
+ const maturePaisa=totals!.reserved>0||all.some(e=>e.amount<0&&!e.ready)?0:Math.max(0,all.filter(e=>e.ready).reduce((n,e)=>n+e.amount,0));
+ const payablePaisa=blocked?0:maturePaisa;
  const result={...(totals!.nextHoldUntil===null?{}:{nextHoldUntil:totals!.nextHoldUntil}),calculatedPaisa:totals!.calculated,earnedPaisa:totals!.earned,heldPaisa:totals!.held,paidPaisa:totals!.paid,reservedPaisa:totals!.reserved,balancePaisa:currentBalance,payablePaisa,eligiblePaisa:payablePaisa,blockedPaisa:all.filter(e=>e.amount>0&&(blocked||!e.ready)).reduce((n,e)=>n+e.amount,0),refundOffsetPaisa:Math.max(0,-all.filter(e=>e.amount<0).reduce((n,e)=>n+e.amount,0)),needsReconciliation};
  for(const [key,value] of Object.entries(result))if(key!=='needsReconciliation'&&!Number.isSafeInteger(value))throw new ManagedLiveFinancialError('The exact actual finance totals need reconciliation.');
- return result;
+ return {...result,hasMatureEarnings:!needsReconciliation&&maturePaisa>0};
 }
 /** Server-derived exact action scope; unrelated historical customers are not a blacklist. */
 export async function getLiveManagedPayoutPartyAuthority(db:D1Database,input:{sellerId:string;actorId:string;payoutId?:string;operation?:'prepare'|'release'},now=Date.now()){

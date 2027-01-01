@@ -148,7 +148,7 @@ export default async function AdminDashboardPage({ searchParams }: {
   const hasPendingWork = visibleQueues.some(queue => (queue.value??0) > 0);
   // A partial source failure may show Unknown; loss of the page's original reader scope may not return old private summaries.
   await database.batch(reader.statements);
-  const reviewQueue = <SharedReviewQueue tasks={workItems} actorId={staff.id} unavailable={reviewTasks===null&&!workItems.length} observedAt={now} partialSources={partialSources} sellerDirectoryAvailable={can(staff,'seller.application.review')}/>;
+  const reviewQueue = <SharedReviewQueue tasks={workItems} reviewerNames={jobs.reviewerNames} actorId={staff.id} unavailable={reviewTasks===null&&!workItems.length} observedAt={now} partialSources={partialSources} sellerDirectoryAvailable={can(staff,'seller.application.review')}/>;
   if (params?.workspace === 'reviews') {
     return <div className="today-reviews space-y-5"><AdminPageTitle><h1 className="section-title">Tasks to review</h1></AdminPageTitle>{reviewQueue}</div>;
   }

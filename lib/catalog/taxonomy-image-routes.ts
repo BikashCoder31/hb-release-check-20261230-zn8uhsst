@@ -1,3 +1,4 @@
+import { publicArtwork } from '../performance/photo-delivery';
 import { env } from 'cloudflare:workers';
 import { requireStaffApi, StaffAuthorizationError } from '@/lib/auth/staff';
 import { requireDatabase, requireMediaBucket } from '@/lib/db/d1';
@@ -50,7 +51,12 @@ export async function publishedTaxonomyImageRequest(kind: TaxonomyKind, params: 
     const bindings = env as unknown as { DB?: D1Database; MEDIA?: R2Bucket };
     const { id } = await params;
     const media = await publishedTaxonomyMedia(requireDatabase(bindings), kind, id);
-    return await taxonomyImageResponse(media, requireMediaBucket(bindings), kind, request);
+    const bucket=requireMediaBucket(bindings);
+    if(request && media?.mimeType==='image/webp' && media.objectKey==='private/'+kind+'-images/'+media.id){
+      const display=await publicArtwork(requireDatabase(bindings),bucket,request,'Categories',media.id,media.objectKey);
+      if(display?.ok || display?.status===304)return display;
+    }
+    return await taxonomyImageResponse(media, bucket, kind, request);
   } catch {
     return taxonomyImageNotFound(kind);
   }

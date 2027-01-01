@@ -187,7 +187,7 @@ const pause = {
   reason: 'Test checkout pause',
   rule: { mode: 'paused', shops: [], checks: [] },
 };
-void test('the directory covers updates 1–13 and links to existing tools without exposing Super Admin controls', () => {
+void test('the directory covers updates 1–14 and links to existing tools without exposing Super Admin controls', () => {
   const routes = new Set(
     adminNavigation('super_admin').map((link) => link.href),
   );
@@ -206,7 +206,7 @@ void test('the directory covers updates 1–13 and links to existing tools witho
     }
   assert.deepEqual(
     new Set(directory.flatMap((group) => group.updates)),
-    new Set(Array.from({ length: 13 }, (_, i) => i + 1)),
+    new Set(Array.from({ length: 14 }, (_, i) => i + 1)),
   );
   assert.deepEqual(
     new Set(Object.keys(updateNames).map(Number)),
@@ -214,7 +214,7 @@ void test('the directory covers updates 1–13 and links to existing tools witho
   );
   for (const bad of ['0', '1.5', ' 6', 'constructor', ['1'], undefined])
     assert.equal(directoryUpdate(bad), undefined);
-  for (let update = 1; update <= 13; update++) {
+  for (let update = 1; update <= 14; update++) {
     assert.equal(directoryUpdate(String(update)), update);
     assert.ok(
       featureKeys.some((key) => features[key].update === update),
@@ -592,6 +592,87 @@ void test('real route checks actor and role, saves once, detects stale choices a
     context.db = null;
   }
 });
+void test('Super Admin can schedule, replace and pause website performance with history and stale writes rejected',async()=>{
+  const f=makeDatabase();
+  try {
+    const now=Date.now(),starts=now+300000;
+    const current=initialRule('websitePerformance');
+    const change={...pause,key:'websitePerformance',rule:{...current,speed:{...current.speed!,quality:73}},starts,reason:'Run a smaller image test'};
+    await saveControl(f.db,'owner',change,now);
+    const scheduled=await readControl(f.db,'websitePerformance',undefined,starts-1);
+    assert.equal(scheduled.setting.rule.speed?.quality,80);
+    assert.equal((await readControl(f.db,'websitePerformance',undefined,starts)).setting.rule.speed?.quality,73);
+    await assert.rejects(saveControl(f.db,'owner',change,now));
+    await saveControl(f.db,'owner',{...change,rule:{...current,mode:'paused'},starts:null,revision:scheduled.setting.revision,currentStart:starts},now);
+    assert.equal((await readControl(f.db,'websitePerformance',undefined,starts+1)).enabled,false);
+    const panel=await controlPanel(f.db,starts+1);
+    assert.equal(panel.speedReport,undefined);
+    assert.equal(panel.history.find(item=>item.starts===starts)?.cancelled,true);
+  }finally{f.dispose();context.db=null;}
+});
+
+void test('Seller menu choices follow the shop, the scheduled start and the latest Super Admin edit', async () => {
+  const f = makeDatabase();
+  try {
+    const key = 'sellerAccountMenu';
+    const current = initialRule(key);
+    assert.ok(current.sellerMenu?.includes('documents'));
+    for (const sellerMenu of [['documents', 'documents'], ['bogus'], [123], ['__proto__'], 'bank', null]) {
+      assert.throws(() => parseRule(key, { ...current, sellerMenu }), RangeError);
+    }
+    assert.throws(() => parseRule('orders', { ...initialRule('orders'), sellerMenu: ['bank'] }), RangeError);
+    const now = Date.now(), starts = now + 300000;
+    const change = { ...pause, key, starts, rule: { ...current, mode: 'selected', shops: ['one'], sellerMenu: ['bank'] },
+      reason: 'Check the bank link in one shop.' };
+    await assert.rejects(saveControl(f.db, 'operator', change, now), /permission/);
+    await saveControl(f.db, 'owner', change, now);
+    const before = await readControl(f.db, key, 'two', starts - 1);
+    assert.equal(before.enabled, true);
+    assert.equal((await readControl(f.db, key, 'two', starts)).enabled, false);
+    assert.equal((await readControl(f.db, key, null, starts)).enabled, false);
+    const included = await readControl(f.db, key, 'one', starts);
+    assert.equal(included.enabled, true);
+    assert.deepEqual(included.setting.rule.sellerMenu, ['bank']);
+    await assert.rejects(saveControl(f.db, 'owner', change, now));
+    await saveControl(f.db, 'owner', { ...change, starts:null, currentStart:starts,
+      revision:before.setting.revision, rule:{...current, sellerMenu:[]} }, now);
+    const after = await readControl(f.db, key, 'two', starts + 1);
+    assert.equal(after.enabled, true);
+    assert.deepEqual(after.setting.rule.sellerMenu, []);
+    assert.equal((await controlPanel(f.db, starts+1)).history.find(entry => entry.starts === starts)?.cancelled, true);
+  } finally {
+    f.dispose();
+    context.db = null;
+  }
+});
+
+void test('only Super Admin can schedule the global Account dropdown and replace an older decision', async () => {
+  const f = makeDatabase();
+  try {
+    const key = 'accountDropdown';
+    const now = Date.now(), starts = now + 300000;
+    const change = { ...pause, key, starts, reason: 'Use the direct dashboard link.' };
+    assert.equal(features[key].shops, false);
+    assert.equal((await readControl(f.db, key)).enabled, true);
+    await assert.rejects(saveControl(f.db, 'operator', change, now), /permission/);
+    await saveControl(f.db, 'owner', change, now);
+    const scheduled = await readControl(f.db, key, null, starts - 1);
+    assert.equal(scheduled.enabled, true);
+    assert.equal((await readControl(f.db, key, null, starts)).enabled, false);
+    await assert.rejects(saveControl(f.db, 'owner', change, now));
+    await saveControl(f.db, 'owner', {
+      ...change, rule: initialRule(key), starts: null, currentStart: starts,
+      revision: scheduled.setting.revision, reason: 'Keep the menu available.',
+    }, now);
+    assert.equal((await readControl(f.db, key, null, starts + 1)).enabled, true);
+    const panel = await controlPanel(f.db, starts + 1);
+    assert.equal(panel.history.find(item => item.starts === starts)?.cancelled, true);
+  } finally {
+    f.dispose();
+    context.db = null;
+  }
+});
+
 void test('limited access, changed checklist, effective times and cancellation of an older schedule', async () => {
   const f = makeDatabase();
   try {

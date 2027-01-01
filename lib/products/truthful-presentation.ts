@@ -33,11 +33,13 @@ function countryName(value: string): string {
     try { return new Intl.DisplayNames(['en'], {type:'region'}).of(trimmed.toUpperCase()) ?? trimmed; }
     catch { return trimmed; }
   }
-  return trimmed;
+  // Capitalise a lower-case place name without rewriting initials or local spellings.
+  return trimmed.replace(/(^|,\s*)([a-z])/g, (_, prefix: string, initial: string) => prefix + initial.toUpperCase());
 }
 export function productOriginDisclosure(country: string | null | undefined, evidence: string | null | undefined): string {
-  if (!country?.trim() || unknownSourceValue.test(country.trim()) || !['seller_declared','verified'].includes(evidence ?? '')) return 'Not yet confirmed';
-  return countryName(country) + (evidence === 'verified' ? '' : ' (seller declared)');
+  const location = country?.replace(/\s*\(seller[ -]declared\)\s*$/i, '').trim();
+  if (!location || unknownSourceValue.test(location) || !['seller_declared','verified'].includes(evidence ?? '')) return 'Not yet confirmed';
+  return countryName(location);
 }
 
 // Remove preparation notes only from identified imports. The stored source stays unchanged.
@@ -58,11 +60,15 @@ export function publicProductName(name: string): string {
   return importsByName.has(normalizedName(name)) ? name.replace(/\b(?:handmade|handcrafted|hand-crafted|artisan-made)\s+/gi, '').trim() : name;
 }
 
-export function publicProductDetails<T extends ProductDetails>(product: T): Omit<T, 'originEvidenceReference'|'licenceReference'|'sellerSku'> & { originDisclosure: string } {
-  const {originEvidenceReference: _privateOriginEvidence, licenceReference: _privateLicence, sellerSku: _internalSellerCode, ...publicFields} = product;
-  const asin = [product.specifications, product.descriptionEn].join('\n').match(/\bASIN\s*:?\s*([A-Z0-9]{10})\b/i)?.[1]?.toUpperCase();
-  const sourceImport = asin ? importsByAsin.get(asin) : undefined;
-  const imported = sourceImport ?? importsByName.get(normalizedName(product.nameEn));
+export function recordedSource(specifications?: string | null, description?: string | null) {
+  const asin = [specifications, description].join('\n').match(/\bASIN\s*:?\s*([A-Z0-9]{10})\b/i)?.[1]?.toUpperCase();
+  return asin ? importsByAsin.get(asin) : undefined;
+}
+
+export function publicOrigin(
+  product: Pick<ProductDetails, 'countryOfOrigin' | 'originEvidenceStatus'>,
+  sourceImport?: ReturnType<typeof recordedSource>,
+) {
   const status = product.originEvidenceStatus ?? 'unverified';
   // A title match supports copy cleanup, but origin evidence needs explicit saved import identity.
   // Source declarations may correct an old implicit NP value without upgrading verification.
@@ -72,6 +78,14 @@ export function publicProductDetails<T extends ProductDetails>(product: T): Omit
   const originDisclosure = sourceCountry
     ? countryName(sourceCountry) + ' (source listing; unverified)'
     : productOriginDisclosure(country,status);
+  return { status, publicCountry, originDisclosure };
+}
+
+export function publicProductDetails<T extends ProductDetails>(product: T): Omit<T, 'originEvidenceReference'|'licenceReference'|'sellerSku'> & { originDisclosure: string } {
+  const {originEvidenceReference: _privateOriginEvidence, licenceReference: _privateLicence, sellerSku: _internalSellerCode, ...publicFields} = product;
+  const sourceImport = recordedSource(product.specifications, product.descriptionEn);
+  const imported = sourceImport ?? importsByName.get(normalizedName(product.nameEn));
+  const { status, publicCountry, originDisclosure } = publicOrigin(product, sourceImport);
   if (!imported) return {...publicFields, countryOfOrigin: publicCountry, originDisclosure};
   return {
     ...publicFields,

@@ -7,7 +7,7 @@ import { isTrustedMutationRequest } from '@/lib/http/request-security';
 import { readBoundedForm, BodyTooLargeError } from '@/lib/http/bounded-body';
 import { validateSellerDocument } from '@/lib/sellers/application';
 import { validateSellerDocumentContent } from '@/lib/documents/document-content';
-import { parseBankDetails, sellerBankState, submitSellerBankDetails, SellerBankError } from '@/lib/sellers/bank-details';
+import { bankFormOptions, checkBankIntake, parseBankDetails, removeFirstBankProof, sellerBankState, submitSellerBankDetails, SellerBankError } from '@/lib/sellers/bank-details';
 import { digestFormRequest } from '@/lib/forms/submission';
 import {currentProtectedPermission} from '@/lib/sellers/protected-change-requests';
 import {ProtectedChangeError,protectedCapabilityState} from '@/lib/sellers/protected-change-policy';
@@ -30,13 +30,15 @@ function failure(error: unknown) {
 }
 export async function GET(request?:Request) {
   try { const { actor,db, profile } = await owner(request); const caseId=request?new URL(request.url).searchParams.get('caseId')??undefined:undefined;
-    const { status, revision,change,identityRevision,bankRevision } = await sellerBankState(db, profile.sellerId,caseId);
+    const state = await sellerBankState(db,profile.sellerId,caseId);
+    const { status, revision,change,identityRevision,bankRevision } = state;
+    const options=await bankFormOptions(db,profile.sellerId,actor.userId,state);
     let permissionId:string|null=null;if(change?.permissionId)try{permissionId=(await currentProtectedPermission(db,profile.sellerId,change.id,change.permissionId,actor.userId)).id;}catch(error){if(!(error instanceof ProtectedChangeError))throw error;}
     const capability=await protectedCapabilityState(db,profile.sellerId);
     const current=await owner(request);
     if(current.actor.userId!==actor.userId || current.profile.sellerId!==profile.sellerId) throw new SellerBankError('The signed-in account changed. Reopen bank details for this account.',403);
-    return reply({ status, revision,userId:actor.userId,caseId:change?.id??null,permissionId,identityRevision,bankRevision,
-      activeCase:change?.status==='open'||capability.holds.some(hold=>hold.caseId===change?.id) }); }
+    return reply({ ...options,status, revision,userId:actor.userId,caseId:change?.id??null,permissionId,identityRevision,bankRevision,
+      reviewOpen:change?.status==='open',activeCase:change?.status==='open'||capability.holds.some(hold=>hold.caseId===change?.id) }); }
   catch (error) { return failure(error); }
 }
 export async function POST(request: Request) {
@@ -46,7 +48,11 @@ export async function POST(request: Request) {
     const rate = await consumePublicRequestRateLimit(db, request, { scope: `seller-bank:${actor.userId}`, limit: 10, windowMs: 60 * 60_000 });
     if (!rate.allowed) return rateLimitJson(rate);
     const data = await readBoundedForm(request, 6 * 1024 * 1024);
-    const allowed = new Set(['revision', 'payoutBeneficiary', 'bankName', 'bankBranch', 'bankAccountNumber', 'bankVerification','commandId','accountId','changeRequestId','permissionId']);
+    const action=data.get('action')??'submit';
+    if(action!=='submit'&&action!=='replaceFile'&&action!=='remove')throw new SellerBankError('Choose a bank action.',400);
+    const allowed = new Set(['action','revision','commandId','accountId',
+      ...(action==='submit'?['payoutBeneficiary','bankName','bankBranch','bankAccountNumber','changeRequestId','permissionId']:[]),
+      ...(action!=='remove'?['bankVerification']:[])]);
     if ([...data.keys()].some(key => !allowed.has(key) || data.getAll(key).length !== 1)) throw new SellerBankError('Invalid bank details form.', 400);
     const revision = data.get('revision');
     if(data.get('accountId')!==actor.userId)throw new SellerBankError('The signed-in account changed. Reopen bank details for this account.',409);
@@ -54,7 +60,11 @@ export async function POST(request: Request) {
     const changeRequestId=data.get('changeRequestId'),permissionId=data.get('permissionId');
     if((changeRequestId!==null||permissionId!==null)&&(typeof changeRequestId!=='string'||typeof permissionId!=='string'||!/^[A-Za-z0-9_-]{1,160}$/.test(changeRequestId)||!/^[A-Za-z0-9_-]{1,160}$/.test(permissionId)))throw new SellerBankError('A current exact bank replacement permission is required.',400);
     if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) throw new SellerBankError('Reload the bank details form.', 400);
-    const details = parseBankDetails(Object.fromEntries(data));
+    if(action==='remove'){
+      await removeFirstBankProof(db,{sellerId:profile.sellerId,actorId:actor.userId,revision,commandId,now:Date.now()});
+      return reply({ok:true});
+    }
+    const details = action==='replaceFile'?null:parseBankDetails(Object.fromEntries(data));
     const file = data.get('bankVerification');
     if (!(file instanceof File) || !file.size) throw new SellerBankError('Attach bank evidence showing the beneficiary and account.', 400);
     const error = validateSellerDocument(file) ?? await validateSellerDocumentContent(file);
@@ -66,6 +76,7 @@ export async function POST(request: Request) {
     if(!saved){
       const current = await sellerBankState(db, profile.sellerId,typeof changeRequestId==='string'?changeRequestId:undefined);
       if (current.revision !== revision) throw new SellerBankError('Bank details changed. Review the current bank record before submitting.');
+      if(!changeRequestId)await checkBankIntake(db,profile.sellerId,current,Date.now(),action==='replaceFile');
       if(current.status==='verified'||changeRequestId){if(typeof changeRequestId!=='string'||typeof permissionId!=='string')throw new SellerBankError('Request scoped permission before replacing reviewed bank details.');
         await currentProtectedPermission(db,profile.sellerId,changeRequestId,permissionId,actor.userId);}
       await db.prepare(`INSERT OR IGNORE INTO audit_logs(id,actor_id,action,subject_type,subject_id,next_json,created_at)

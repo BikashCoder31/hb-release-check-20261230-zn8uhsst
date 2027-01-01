@@ -65,7 +65,7 @@ export async function buildManagedMakerDetailStatements(
     (await managedMakerAgreementContext(snapshot))
   )
     throw new ManagedMakerTermsChangedError(
-      'Managed Maker terms have changed. Reload and explicitly accept the current company identity and retention rate.',
+      'The selling terms have changed. Reload the page and check the company name and your share. Tick the box if you agree.',
     );
   const guards: D1PreparedStatement[] = [];
   for (const setting of [account, retention]) {

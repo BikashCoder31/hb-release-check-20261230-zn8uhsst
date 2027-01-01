@@ -1,3 +1,4 @@
+import { speedReport } from '../performance/metrics';
 import { activeStepCategories } from './packing';
 import { staffMutationGuard } from '../db/repositories/staff-mutation-guard';
 import { offerGuard } from '../products/offer-support';
@@ -148,6 +149,8 @@ export async function controlPanel(
     packing: counts.get(shop.id) ?? 0,
   }));
   return {
+    ...(current.websitePerformance.rule.mode==='on' && current.websitePerformance.rule.speed?.monitor
+      ? {speedReport:speedReport(db,current.websitePerformance.rule.speed,now)}:{}),
     proofAccesses: Number(proofActivity?.total ?? 0),
     settings: current,
     history: history.map(({ revision, ...entry }) =>

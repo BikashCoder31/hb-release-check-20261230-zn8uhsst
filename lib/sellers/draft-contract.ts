@@ -26,7 +26,7 @@ export function isDraftToken(value: unknown): value is string {
 export function parseDraftAnswers(raw: unknown, customKeys: readonly string[]): DraftAnswers {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > 100)
     throw new SellerDraftError('Invalid draft fields.');
-  const allowed = new Set([...draftFieldNames, 'registrationStep', ...customKeys.map(key => `custom.${key}`)]);
+  const allowed = new Set([...draftFieldNames, 'registrationStep', 'withdrawDocument', ...customKeys.map(key => `custom.${key}`)]);
   const entries = Object.entries(raw);
   for (const [key, values] of entries) {
     if (!allowed.has(key) || !Array.isArray(values) || values.length > 100 ||
@@ -34,6 +34,9 @@ export function parseDraftAnswers(raw: unknown, customKeys: readonly string[]): 
       throw new SellerDraftError('Invalid draft field.');
     if (key === 'registrationStep' && (values.length !== 1 || !/^[0-4]$/.test(values[0])))
       throw new SellerDraftError('Invalid application step.');
+    if (key === 'withdrawDocument' && (values.length > draftFileNames.size || new Set(values).size !== values.length ||
+      values.some(value => !/^\d+:[a-zA-Z]+$/.test(value) || !draftFileNames.has(value.split(':')[1]))))
+      throw new SellerDraftError('Check which files to remove.');
     if (key === 'registrationEmailChoice' && (values.length !== 1 || values[0].length > 254))
       throw new SellerDraftError('Invalid seller registration email field.');
   }

@@ -39,7 +39,7 @@ void test('the reviewed source inventory includes fixed security controls beside
     { path: 'app/auth/link-google/page.tsx', ordinal: 1, formId: 'system.google-link' },
     { path: 'app/seller-access-denied/page.tsx', ordinal: 1, formId: 'identity.logout' },
     { path: 'app/staff-access-denied/page.tsx', ordinal: 1, formId: 'identity.logout' },
-    { path: 'components/account/account-navigation.tsx', ordinal: 1, formId: 'identity.logout' },
+    { path: 'components/account/account-actions.tsx', ordinal: 1, formId: 'identity.logout' },
     { path: 'components/account/rewards-panel.tsx', ordinal: 1, formId: 'account.daily-reward' },
     { path: 'components/account/rewards-panel.tsx', ordinal: 2, formId: 'account.points-redemption' },
     { path: 'components/admin/account-recovery-assistance.tsx', ordinal: 1, formId: 'system.assisted-recovery-request' },

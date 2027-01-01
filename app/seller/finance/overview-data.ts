@@ -1,7 +1,7 @@
 import { independentOrderItemSql } from '@/lib/payments/company-owned';
 import { getEffectiveBusinessSetting } from '@/lib/db/repositories/business-settings';
 import { payoutRunCalendar } from '@/lib/payments/payout-run-calendar';
-import { sellerBankState } from '@/lib/sellers/bank-details';
+import { maskedVerifiedBank, sellerBankState } from '@/lib/sellers/bank-details';
 
 const localTime = 'Asia/Kathmandu';
 
@@ -45,18 +45,7 @@ export async function readEarningsOverview(db: D1Database, sellerId: string, own
 }
 
 async function readMaskedBank(db: D1Database, sellerId: string, ownerId: string, now: number) {
-  const state = await sellerBankState(db, sellerId, undefined, now);
-  if (state.status !== 'verified') return null;
-  const extract = (key: 'bankName' | 'bankAccountNumber' | 'payoutBeneficiary') => {
-    const expression = `json_extract(b.details_json, '$.${key}')`;
-    return (db as D1Database & { dialect?: string }).dialect === 'mariadb' ? `JSON_UNQUOTE(${expression})` : expression;
-  };
-  return db.prepare(`SELECT ${extract('bankName')} AS bankName, substr(${extract('bankAccountNumber')}, -4) AS lastFour,
-    ${extract('payoutBeneficiary')} AS beneficiary, s.payout_account_reference AS reference
-    FROM seller_profiles s JOIN seller_beneficiary_versions b
-      ON b.seller_id=s.id AND b.id=substr(s.payout_account_reference,13)
-    WHERE s.id=? AND s.user_id=? AND s.payout_account_reference=?`)
-    .bind(sellerId, ownerId, state.reference).first<{ bankName: string; lastFour: string; beneficiary: string; reference: string }>();
+  return maskedVerifiedBank(db, sellerId, ownerId, await sellerBankState(db, sellerId, undefined, now));
 }
 
 export function payoutCutoffLabel(time: string) {

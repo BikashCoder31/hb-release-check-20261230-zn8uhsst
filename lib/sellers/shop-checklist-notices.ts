@@ -3,6 +3,7 @@ import { operationalNotificationChannels, operationalNotificationRequestId } fro
 import { commandReceipt } from '../workflows/contracts';
 import { readSellerPayoutFixes, sellerPayoutFixOpenSql } from './payout-fixes';
 import { checklistReminderIntervalMs, getSellerChecklist } from './shop-checklist';
+import { firstBankAccess } from './bank-options';
 import {
   checklistDate, checklistDocumentLabels, checklistRequestAction, checklistRequestTemplate, documentExpiryTemplate,
   documentExpiryWindowMs, nearExpiryPredicate,
@@ -57,12 +58,17 @@ export async function requestSellerChecklistItem(db: D1Database, input: {
     throw new ChecklistRequestError('This item changed. Refresh the seller checklist and review the current details.');
   if (allowed.availableAt > now) throw new ChecklistRequestError('A reminder can be sent once every 24 hours.');
 
+  // A seller may have added their first account or the early option may have
+  // closed since the checklist was read. Do not queue an impossible request.
+  const firstAccount = itemId==='bank' && item.status==='missing';
+  const bankAccess = firstAccount ? await firstBankAccess(db,sellerId,now) : null;
+  if (bankAccess && !bankAccess.enabled) throw new ChecklistRequestError('Wait until the shop is approved to ask for bank details.');
   const openFix = item.openFix ? (await readSellerPayoutFixes(db, sellerId)).find(fix => fix.kind === item.id && fix.waitingFor === 'seller') : null;
   if (item.openFix && !openFix) throw new ChecklistRequestError('The seller has already updated this item. Refresh the checklist.');
   const eventId = crypto.randomUUID();
   const guardId = crypto.randomUUID();
   const source = `FROM seller_profiles s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.user_id=? AND s.user_id<>?
-    AND ${activeOwner}`;
+    AND ${activeOwner}${firstAccount ? " AND COALESCE(s.payout_account_reference,'')=''" : ''}`;
   const sourceValues = [sellerId, owner.userId, actorId];
   const expirySubject = 'Please renew your ' + item.label.toLowerCase();
   const subject = (remind ? 'Reminder: please update your ' + item.label.toLowerCase()
@@ -74,6 +80,7 @@ export async function requestSellerChecklistItem(db: D1Database, input: {
       ...authority.statements,
       // InnoDB takes the seller row lock before the recent-request predicate reads committed history.
       db.prepare('UPDATE seller_profiles SET updated_at=updated_at WHERE id=?').bind(sellerId),
+      ...(bankAccess?.guards() ?? []),
       db.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN
         EXISTS(SELECT 1 ${source} ${openFix ? `AND ${sellerPayoutFixOpenSql(db, 's.id', '?')}` : ''})
         AND EXISTS(SELECT 1 FROM users reviewer WHERE HEX(reviewer.id)=HEX(?) AND HEX(reviewer.auth_subject)=HEX(?))
@@ -93,6 +100,8 @@ export async function requestSellerChecklistItem(db: D1Database, input: {
     const recent = await db.prepare(`SELECT 1 FROM audit_logs WHERE subject_type=? AND subject_id=? AND action=? AND command_key IS NULL AND created_at>?`)
       .bind(sourceType, relatedId, checklistRequestAction, now - checklistReminderIntervalMs).first();
     if (recent) throw new ChecklistRequestError('A reminder can be sent once every 24 hours.');
+    if (firstAccount && error instanceof Error && /(?:CHECK|CONSTRAINT).*valid/i.test(error.message))
+      throw new ChecklistRequestError('Bank setup changed. Refresh the seller checklist before asking again.');
     throw error;
   }
 }

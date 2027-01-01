@@ -36,6 +36,8 @@ import {
   type OperationsSetup,
 } from './operations-setup';
 import { ControlUsage } from './control-usage';
+import { SpeedOverview, SpeedSettings } from './performance-settings';
+import { speedSummary } from '@/lib/performance/options';
 import { audience, ControlPreview } from './control-preview';
 import { nepalDateTimeInput, parseNepalDateTime } from '@/lib/commission/rates';
 import { examples } from '@/lib/control-centre/examples';
@@ -47,12 +49,15 @@ import {
   usesVisitCounts,
 } from '@/lib/control-centre/operational-status';
 import { directory, updateNames } from '@/lib/control-centre/directory';
+import { sellerMenuChoices, sellerMenuKeys } from '@/lib/sellers/account-shortcuts';
 import {
   hasResponseWindow,
   requiresReview,
   needsConfirmation,
   currentSetting,
   type GiftOptions,
+  bankReminderTimes,
+  type BankReminderTime,
   features,
   featureKeys,
   initialRule,
@@ -181,6 +186,11 @@ function RuleDetails({
           {rule.recoveryDays === 1 ? 'day' : 'days'}
         </p>
       )}
+      {rule.speed && rule.mode==='on' && <p>{speedSummary(rule.speed)}</p>}
+      {rule.bankReminderTime && <p>Start reminders · {bankReminderTimes[rule.bankReminderTime]}</p>}
+      {rule.sellerMenu && <p>Seller menu · {rule.sellerMenu.length
+        ? rule.sellerMenu.map(key => sellerMenuChoices[key]).join(', ')
+        : 'Account security and sign out only'}</p>}
       {rule.gift && (
         <div className="mt-2 space-y-1">
           <p>
@@ -781,6 +791,7 @@ export function ControlCentre({
           </button>
         ))}
       </fieldset>
+      {(view==='Features'||view==='All settings')&&update===14&&<SpeedOverview report={panel.speedReport}/>}
       {view !== 'Approvals' && !!panel.requests.length && (
         <button
           type="button"
@@ -941,6 +952,7 @@ export function ControlCentre({
                   <p className="mt-1 max-w-2xl text-sm leading-6 text-[#465573]">
                     {feature.description}
                   </p>
+                  {key==='websitePerformance' && update!==14 && <Link prefetch={false} className="mt-1 inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4" href="/admin/control-centre?update=14">See speed checks</Link>}
                   {['on', 'selected'].includes(setting.rule.mode) &&
                     (access.parent ||
                       ['Unavailable', 'Check setup'].includes(
@@ -1263,6 +1275,12 @@ function impact(
   at: number,
   setup?: OperationsSetup,
 ) {
+  if(name==='websitePerformance')return 'All shops. New requests use the saved settings. Existing orders, payments and original files stay as they are. Already saved copies may stay in browsers until they expire.';
+  if(name==='earlyBankDetails')return 'Both seller types. Changing this never cancels an application or a bank review. Every payout still needs a verified account.';
+  if(name==='bankReminders')return 'Sellers see the latest reminder when they open Today. We only ask if they can add an account. Existing payments stay as they are.';
+  if(name==='bankProofRemoval')return 'Only first submissions still waiting for a check. We keep the review history. Sellers can add a new file in Earnings.';
+  if (name === 'sellerAccountMenu')
+    return 'Both types of seller see changes when they reopen the menu. Reload Seller Studio to see a new menu button. Existing work, bank checks and staff permissions stay the same.';
   if (name === 'orders')
     return (
       'Orders already in progress stay open. Current count · ' +
@@ -1282,6 +1300,8 @@ function impact(
     return 'Only staff who can already open a task can take it. Their permissions stay the same.';
   if (name === 'twoStepSetup')
     return 'This only changes optional setup. Required sign-in checks and recovery still work.';
+  if (name === 'registrationWithdrawal')
+    return 'Only open applications can change. Verified files and bank records stay locked. Turning this back on lets applicants request removal again.';
   if (name === 'accountProtection')
     return 'Only the links in My account change. People can still open their security and privacy settings.';
   if (name === 'proofMaintenance')
@@ -1867,6 +1887,28 @@ function Editor({
                     </span>
                   </label>
                 )}
+                {name==='websitePerformance'&&rule.speed&&rule.mode==='on'&&<SpeedSettings value={rule.speed} change={speed=>setRule({...rule,speed})}/>}
+                {name === 'sellerAccountMenu' && rule.sellerMenu && (rule.mode === 'on' || rule.mode === 'selected') &&
+                  <fieldset className="min-w-0 rounded-xl border p-3">
+                    <legend className="px-1 font-semibold">Seller menu shortcuts</legend>
+                    <p className="mb-2 text-sm">Choose what appears under the shop photo. Account security and sign out always stay. Hiding a shortcut keeps the page available in Seller Studio.</p>
+                    {sellerMenuKeys.map(key => (
+                      <label key={key} className="flex min-h-11 items-center gap-3 py-2 text-sm">
+                        <input type="checkbox" className="size-5 shrink-0" checked={rule.sellerMenu?.includes(key)}
+                          onChange={event => setRule({ ...rule, sellerMenu: sellerMenuKeys.filter(item =>
+                            item === key ? event.target.checked : rule.sellerMenu?.includes(item)) })} />
+                        {sellerMenuChoices[key]}
+                      </label>
+                    ))}
+                    <p className="mt-2 text-sm">Bank reminders follow the timing you set in Bank reminders. Staff also need Staff link in the shop turned on. A selected shop needs a saved registration.</p>
+                  </fieldset>}
+                {name==='bankReminders' && (rule.mode==='on' || rule.mode==='selected') &&
+                  <label className="block space-y-2 font-semibold">Start bank reminders
+                    <select className={field} value={rule.bankReminderTime}
+                      onChange={event=>setRule({...rule,bankReminderTime:event.target.value as BankReminderTime})}>
+                      {Object.entries(bankReminderTimes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>}
                 {name === 'gifts' && rule.gift && (
                   <GiftFields
                     value={rule.gift}

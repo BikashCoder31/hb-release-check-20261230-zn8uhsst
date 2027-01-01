@@ -14,5 +14,8 @@ export async function getTeamTaskDestination(db:D1Database,actorId:string,taskId
  if(row.kind==='checkpoint'){tab='calendar';anchor='checkpoint-'+row.sourceId;}
  if(row.kind==='procedure_ack'){tab='policies';anchor='procedure-'+row.sourceId.slice(0,-((row.subjectId?.length??0)+1));}
  if(row.kind==='policy_review'){tab='policies';anchor='policy-review-'+row.id;}
- return {taskId:row.id,kind:row.kind,href:'/admin/team?tab='+tab+'&task='+encodeURIComponent(row.id)+'#'+encodeURIComponent(anchor)};
+ const access = tab==='people' && row.subjectId ? {
+  taskId: row.id, personId: row.subjectId, kind: row.kind, status: source.status, title: source.teamTask.title,
+ } : null;
+ return {taskId:row.id,kind:row.kind,access,href:'/admin/team?tab='+tab+'&task='+encodeURIComponent(row.id)+'#'+encodeURIComponent(anchor)};
 }

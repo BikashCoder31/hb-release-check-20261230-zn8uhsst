@@ -11,6 +11,7 @@ import { getSellerCenterAccess } from '@/lib/db/repositories/seller-center-acces
 import { sellerWorkspaceLink } from '@/lib/sellers/workspace-link';
 import { loadSellerApplicationTerms } from '@/lib/sellers/application-terms';
 import { readSellerDraft } from '@/lib/sellers/draft-store';
+import { showControl } from '@/lib/control-centre/access';
 import { hasVerifiedRegistrationEmail, normalizeSellerRegistrationEmail } from '@/lib/sellers/registration-email';
 
 export const dynamic = 'force-dynamic';
@@ -30,9 +31,10 @@ export default async function SellerRegistrationPage() {
   if (owner.sellerId) redirect('/seller/registration');
   const clock = await database.prepare("SELECT unixepoch('now') * 1000 AS now").first<{ now: number }>();
   const now = Number(clock?.now ?? 0);
-  const [{ managed, registered }, draft] = await Promise.all([
+  const [{ managed, registered }, draft, earlyBankDetails] = await Promise.all([
     loadSellerApplicationTerms(database, now),
     readSellerDraft(database, owner.userId, now),
+    showControl(database,'earlyBankDetails'),
   ]);
   const emails = [...new Set([normalizeSellerRegistrationEmail(identity.email),
     normalizeSellerRegistrationEmail(draft?.answers.registrationEmailChoice?.[0])])]
@@ -45,7 +47,7 @@ export default async function SellerRegistrationPage() {
       <SiteHeader sellerLink={sellerWorkspaceLink(owner)} />
       <main id="main-content" tabIndex={-1} className={shell + ' flex-1 pt-6 pb-14 sm:pt-8 md:pb-[5.5rem]'}>
         <Link href="/sell" className="mb-3 inline-flex min-h-11 items-center text-sm font-semibold text-[#A8232E] underline underline-offset-4">← Sell with us</Link>
-        <SellerRegistrationIntakeForm wizard accountId={owner.userId} accountEmail={owner.email} verifiedEmails={verifiedEmails}
+        <SellerRegistrationIntakeForm wizard earlyBankDetails={earlyBankDetails} accountId={owner.userId} accountEmail={owner.email} verifiedEmails={verifiedEmails}
           managedTerms={managed.status === 'ready' ? managed.terms : undefined}
           registeredTerms={registered.status === 'ready' ? { percent: registered.terms.percent, context: registered.terms.context } : undefined} />
         <details className="mt-6"><summary className="min-h-12 cursor-pointer py-3 font-semibold">How to apply</summary><RegistrationGuide /></details>

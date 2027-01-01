@@ -20,6 +20,8 @@ import { ColourSizeChoices } from './colour-size-choices';
 
 const fieldClass = 'min-h-11 min-w-0 w-full rounded-lg border border-[#D7C4A9] bg-white px-3 py-2 font-normal placeholder:text-muted-foreground';
 const labelClass = 'grid min-w-0 content-start gap-1.5 text-sm font-semibold';
+// Share label, input and validation rows, even when only one label wraps or one field has an error.
+const amountPairClass = 'grid min-w-0 gap-3 @min-[480px]:grid-cols-2 @min-[480px]:gap-y-1.5 @min-[480px]:[&>label]:row-span-3 @min-[480px]:[&>label]:grid-rows-subgrid';
 const actionClass = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#D7C4A9] px-3 text-sm font-semibold disabled:opacity-50';
 const hasPack = (row: OfferDraft | undefined) => !!row && (row.baseUnit !== 'piece' || (offerCount(row.unitsPerOffer) ?? 0) > 1);
 const isBlankChoice = (row: OfferDraft) => isBlankOfferDetails(row) && !Object.values(row.selection).some(Boolean);
@@ -504,11 +506,11 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
           {saleMeasureUnits.map(unit=><option key={unit} value={unit}>{saleMeasures[unit].label}</option>)}
         </select>
       </label>
-      <div className={choiceFieldsClass}>
+      <div className={amountPairClass}>
         <OfferAmountField {...amountProps} field="unitsPerOffer" />
         <OfferAmountField {...amountProps} field="stockIntent" />
       </div>
-      <div className={choiceFieldsClass}>
+      <div className={amountPairClass}>
         <OfferAmountField {...amountProps} field="price" />
         <OriginalPriceField {...amountProps} />
       </div>
@@ -655,11 +657,11 @@ export function GuidedProductOffers({ matrix, onChange, onPhoto, examples, conte
                   </label>;
                 })}
               </fieldset>
-              <div className="grid min-w-0 gap-3 @sm:grid-cols-2">
+              <div className={amountPairClass}>
                 <OfferAmountField row={fixed} first onChange={patch=>editRow(fixed,patch)} examples={examples} field="unitsPerOffer" />
                 <OfferAmountField row={fixed} first onChange={patch=>editRow(fixed,patch)} examples={examples} field="stockIntent" />
               </div>
-              <div className="grid min-w-0 gap-3 @sm:grid-cols-2">
+              <div className={amountPairClass}>
                 <OfferAmountField row={fixed} first required onChange={patch=>editRow(fixed,patch)} examples={examples} field="price" />
                 <OriginalPriceField row={fixed} first onChange={patch => editRow(fixed, patch)} examples={examples} />
               </div>

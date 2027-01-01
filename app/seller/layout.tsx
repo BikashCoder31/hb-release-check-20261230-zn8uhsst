@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import { showControl } from '@/lib/control-centre/access';
 import {SellerAccessBoundary} from '@/components/seller/seller-access-boundary';
 import Link from 'next/link';
 import { signOutPath } from '@/app/auth';
@@ -39,12 +40,15 @@ export default async function SellerLayout({
   const participation = seller.sellerId ? await database.prepare('SELECT participation_route AS route FROM seller_participation_profiles WHERE seller_id=?').bind(seller.sellerId).first<{route:string}>() : null;
   const notices = !seller.approvedSeller || !seller.sellerId || participation?.route === 'managed_maker' ? [] : await getSellerCommissionNotices(database, seller.sellerId);
   const feeOffers = !seller.approvedSeller || !seller.sellerId || participation?.route === 'managed_maker' ? null : await currentRegisteredFeeOffers(database,seller.sellerId);
-  const [publicShop, profileExtras, sellerWork] = await Promise.all([
+  const [publicShop, profileExtras, sellerWork, menuEnabled] = await Promise.all([
     seller.sellerId ? getPublicMakerProfile(database, seller.sellerId) : null,
     seller.sellerId ? getReviewedPublicProfileExtras(database, seller.sellerId).catch(() => null) : null,
     seller.approvedSeller && seller.sellerId ? getSellerWorkSummary(database, seller.sellerId).catch(() => null) : null,
+    showControl(database, 'sellerAccountMenu', seller.sellerId),
   ]);
   const shopPhoto = profileExtras?.media.find(media => media.kind === 'profile_image');
+  const shopAvatar = shopPhoto ? <Image src={`/api/profile-media/${encodeURIComponent(shopPhoto.id)}`} alt="" width={46} height={46}
+    unoptimized data-media-mode="cover" className={mediaObjectClass('cover', 'size-10 shrink-0 rounded-lg')} /> : null;
   const addProductHref = seller.sellerId
     ? seller.approvedSeller ? '/seller/products/new' : '/sell/application/products/new'
     : undefined;
@@ -71,6 +75,7 @@ export default async function SellerLayout({
       </a>
       <div className="sticky top-0 z-30 min-w-0 lg:col-start-2 lg:row-start-1">
         <SellerNavigation {...navigation} mode="toolbar" signOut={signOut}
+          menuOwner={menuEnabled ? seller.userId : undefined} shopPhoto={menuEnabled ? shopAvatar : null}
           brand={<Image src="/brand/hastabazaar-mark-96.png" alt="" width={30} height={30} sizes="30px" priority
             data-media-mode="contain" className={mediaObjectClass('contain', 'size-[30px] shrink-0 rounded-md')} />}
           notifications={<>
@@ -82,8 +87,7 @@ export default async function SellerLayout({
       <SellerAccessBoundary actorId={seller.userId}>
         <aside className="hidden min-w-0 border-e bg-[#FFFCF7] lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:block">
           <SellerNavigation {...navigation} mode="sidebar" signOut={signOut}
-            shopPhoto={shopPhoto ? <Image src={`/api/profile-media/${encodeURIComponent(shopPhoto.id)}`} alt="" width={40} height={40}
-              unoptimized data-media-mode="cover" className={mediaObjectClass('cover', 'size-10 shrink-0 rounded-lg')} /> : null}
+            shopPhoto={shopAvatar}
             desktopBrand={
               <Link href="/seller" className="flex min-h-11 w-fit items-center gap-2 rounded-xl">
                 <Image data-media-mode="contain" src="/brand/hastabazaar-mark-96.png" alt=""

@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import Link from 'next/link';
 import { ArrowUpRight, ImageIcon, MapPin, ShieldCheck } from 'lucide-react';
 import { notFound } from 'next/navigation';
@@ -16,6 +17,8 @@ import {
   listPublishedProductsByMaker,
   type MakerProductRow,
 } from '@/lib/db/repositories/customers';
+import { fullProductOriginal } from '@/lib/products/offer-price-display';
+import { ProductCardOrigin } from '@/components/catalog/product-card-origin';
 import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { showControl } from '@/lib/control-centre/access';
 import { listingOrderBlock } from '@/lib/catalog/order-availability';
@@ -91,17 +94,19 @@ function MakerProductCard({ product, blocked }: { product: MakerProductRow; bloc
     <Link href={`/products/${product.slug}`} className="group min-w-0 rounded-[16px] focus-visible:outline-[#14213D]">
       <div data-media-frame="cover" className={mediaFrameClass('cover', 'aspect-square rounded-[16px] bg-[#E8DDCB]')}>
         {product.primaryMediaId ? (
-          <Image src={`/api/product-media/${product.primaryMediaId}`} alt={product.nameEn} data-media-mode="cover"
-            width={600} height={600} unoptimized sizes={mediaSizes.makerGrid}
+          // eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks.
+          <img loading="lazy" {...storefrontPhoto(`/api/product-media/${product.primaryMediaId}`, 'card')} alt={product.nameEn} data-media-mode="cover"
+            width={600} height={600} sizes={mediaSizes.makerGrid}
             className={mediaObjectClass('cover', 'motion-safe:transition-transform motion-safe:group-hover:scale-[1.025]')} />
         ) : <div aria-hidden="true" className="absolute inset-0 grid place-items-center"><ImageIcon className="size-8 text-[#6C6255]" /></div>}
       </div>
       <h3 className="mt-3 text-sm font-bold leading-snug sm:text-base">{product.nameEn}</h3>
+      <ProductCardOrigin value={product.originDisclosure} />
       <div className="mt-2 flex flex-wrap items-start justify-between gap-1.5">
         <p className="text-sm font-bold sm:text-base">
           {product.pricePaisa === null ? 'Price unavailable' : (
             <StorefrontPrice pricePaisa={product.pricePaisa}
-              originalPaisa={product.offerSet?.display.compareAtPricePaisa} from={product.priceFrom} />
+              originalPaisa={fullProductOriginal(product)} from={product.priceFrom} />
           )}
         </p>
         {dispatch ? <p className={`rounded-full px-2.5 py-1 text-xs font-semibold ${dispatch === 'Ready to dispatch' ? 'bg-[#E1EEE5] text-[#1F4D35]' : 'bg-[#EDE4D3] text-[#14213D]'}`}>{dispatch}</p> : null}

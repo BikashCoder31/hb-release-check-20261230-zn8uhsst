@@ -90,7 +90,7 @@ export async function POST(request:Request) {
     const form=await validateSellerFormSubmission(db,registeredTransitionFormId,submitted.version,submitted.customAnswers,requestId);
     validatedVersionId=form.versionId;
     const now=Date.now();const terms=await getRegisteredSellerTerms(db,now);
-    if(formText(data,'acceptedTerms')!=='yes'||formText(data,'registeredTermsContext')!==terms.context||formText(data,'agreementVersion')!==terms.agreementVersion||formText(data,'agreementLanguage')!=='en')throw new RouteTransitionError('Review and accept the displayed current English seller terms.');
+    if(formText(data,'acceptedTerms')!=='yes'||formText(data,'registeredTermsContext')!==terms.context||formText(data,'agreementVersion')!==terms.agreementVersion||formText(data,'agreementLanguage')!=='en')throw new RouteTransitionError('Read and accept the latest seller agreement to continue.');
     const taxMode=formText(data,'taxMode');
     if(!['PAN','VAT','BOTH'].includes(taxMode))throw new RangeError('Choose PAN, VAT or both.');
     const documents:SellerApplicationDocument[]=[];const references:string[]=[];

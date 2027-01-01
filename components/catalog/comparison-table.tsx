@@ -1,5 +1,5 @@
 import { HelpChoose } from './help-choose';
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { ComparisonProduct } from '@/lib/catalog/public-comparison';
@@ -57,8 +57,10 @@ export function ComparisonTable({ products, missing, helper=false }: { helper?:b
       <caption className="sr-only">Current public prices and product details</caption>
       <thead><tr>{products.map(p => <th key={p.slug} scope="col" className="align-top px-1.5 sm:px-4">
         <Link href={productPath(p)} className="block font-semibold hover:underline">
-          {p.image && <Image data-media-mode="cover" alt="" unoptimized width={320} height={320} src={'/api/product-media/' + encodeURIComponent(p.image)}
-            className="mb-2 aspect-square w-full max-w-52 rounded-xl object-cover"/>}
+          {p.image && (
+            // eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks.
+            <img data-media-mode="cover" alt="" loading="lazy" width={320} height={320} sizes="(min-width: 768px) 208px, 33vw" {...storefrontPhoto('/api/product-media/' + encodeURIComponent(p.image), 'card')}
+            className="mb-2 aspect-square w-full max-w-52 rounded-xl object-cover"/>)}
           {p.name}
         </Link>
         <RemoveComparison slugs={slugs} slug={p.slug} name={p.name}/>

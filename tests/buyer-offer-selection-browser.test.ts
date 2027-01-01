@@ -8,16 +8,16 @@ import postcss from 'postcss';
 import { showControl } from '../lib/control-centre/access';
 import { saveControl } from '../lib/control-centre/management';
 import { getPublishedProductBySlug } from '../lib/db/repositories/products';
-import { productOriginDisclosure } from '../lib/products/truthful-presentation';
 import { publishedOfferFixture } from './helpers/public-offer-fixture';
 import { stubFixtureImage, stubFixtureLink } from './helpers/browser-fixture-link';
 
 void test('the buyer sees the linked colour, actual photo, measurements and reachable purchase buttons on small and large screens', async t => {
   const fixture = await publishedOfferFixture({ colours: true });
   t.after(() => fixture.dispose());
+  fixture.sqlite.prepare("UPDATE products SET country_of_origin='NP',origin_evidence_status='seller_declared' WHERE id=?").run(fixture.productId);
   const product = await getPublishedProductBySlug(fixture.db, fixture.slug);
   assert.ok(product?.offerSet);
-  product.originDisclosure = productOriginDisclosure('NP', 'seller_declared');
+  assert.equal(product.originDisclosure,'Nepal');
   product.sizeChartSrc='/api/product-media/sizechart_fixture';
   const set = product.offerSet;
   set.details = { ...set.details, sizeGuide: 'Small: Holds 100 ml\nMedium: Holds 250 ml · Width 25.4 cm\nLarge: Holds 350 ml', unitContents: 'One handmade cup' };
@@ -79,7 +79,7 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
   await visit('?colour=indigo');
   const description = page.getByRole('region', { name: 'Product description' });
   await description.getByText('Country of origin', { exact: true }).waitFor();
-  assert.equal(await description.locator('p').first().innerText(), 'Country of origin · Nepal (seller declared)');
+  const originLine=description.locator('p').first();
   assert.equal(await page.getByText('Country of origin', { exact: true }).count(), 1);
   const colour = page.getByRole('group', { name: 'Colour', exact: true });
   const size = page.getByRole('group', { name: 'Size', exact: true });
@@ -101,6 +101,11 @@ void test('the buyer sees the linked colour, actual photo, measurements and reac
 
   for (const width of [320, 390, 768, 1280, 1440]) {
     await page.setViewportSize({ width, height: 840 });
+    assert.equal(await originLine.innerText(), 'Country of origin · Nepal');
+    if (process.env.HB_PRODUCT_SCREENSHOTS && (width===390 || width===1440)) {
+      await originLine.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+      await originLine.screenshot({path:process.env.HB_PRODUCT_SCREENSHOTS+'/origin-'+width+'.png',animations:'disabled'});
+    }
     // A resize during smooth scrolling can move both links between two
     // Playwright calls. Check the visible links in a single layout pass.
     const [shop, reviews] = await page.evaluate(() => [

@@ -1,3 +1,4 @@
+import { BankReminder } from '@/components/seller/bank-reminder';
 import { env } from 'cloudflare:workers';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -27,6 +28,7 @@ import { getSellerEarnings } from '@/lib/seller/earnings';
 import { sellerMoney } from '@/lib/seller/presentation';
 import { sellerTaskTimestamp } from '@/lib/seller/task-presentation';
 import { assertSellerWorkspaceViewer, readSellerWorkspaceTasks, type SellerWorkspaceTask } from '@/lib/seller/workspace-tasks';
+import { shopShortcuts } from '@/lib/sellers/profile-sections';
 import { getSellerChecklist, sellerChecklistView } from '@/lib/sellers/shop-checklist';
 import { getStudioReadiness } from '@/lib/sellers/studio-readiness';
 import { isSellerOrderTurn, readSellerOrderQueue, type SellerQueueOrder } from './orders/order-queue';
@@ -104,6 +106,11 @@ export default async function SellerDashboardPage() {
   const termsHref = isManaged ? '/sell/application#selling-fee-terms' : '/seller/registration';
   const termsForm = !isManaged && commission && !termsAccepted ? <SellerAgreementAcceptance termsContext={commission.context} /> : null;
   const hasProgramHistory = isManaged || program.supplies.length > 0 || program.transitions.length > 0;
+  const shopLinks = <nav aria-label="Manage your shop" className="rounded-xl border bg-card p-4">
+      <h2 className="font-semibold">Manage your shop</h2>
+      <div className="mt-1 grid grid-cols-2 gap-x-3 md:grid-cols-4">{shopShortcuts.map(({id,name})=>
+        <Link key={id} prefetch={false} href={'/seller/profile#'+id} className="inline-flex min-h-11 items-center text-sm font-semibold text-[#a8232e] underline underline-offset-4">{name}</Link>)}</div>
+    </nav>;
   const shopDetails = <>
     <details id="seller-readiness" className="scroll-mt-28 rounded-xl border bg-card px-4">
       <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Shop readiness</summary>
@@ -127,7 +134,7 @@ export default async function SellerDashboardPage() {
     const onboarding = checklist.onboarding;
     await assertSellerWorkspaceViewer(db, seller.userId, seller.sellerId, seller.authSubject);
     return <div className="space-y-6">
-      <SellerGettingStarted model={onboarding} agreementId={agreementId} bankStatus={readiness?.bankStatus ?? null} payoutFixes={payoutFixes} canSell={checklist.canSell}
+      <SellerGettingStarted model={onboarding} bankReminder={readiness?.bankReminder??null} agreementId={agreementId} bankStatus={readiness?.bankStatus ?? null} payoutFixes={payoutFixes} canSell={checklist.canSell}
         missingProfile={checklist.groups.find(group=>group.id==='shop')?.items.filter(item=>item.status==='missing').map(item=>item.label)}
         date={localDay.format(now)} tradingName={seller.tradingName} agreement={termsForm ?? <>
           {termsAccepted ? <p className="flex items-start gap-2 text-sm text-[#465573]">
@@ -136,6 +143,7 @@ export default async function SellerDashboardPage() {
           </p> : <p className="text-sm text-[#465573]">Review the current terms for your selling route.</p>}
           <Link className="section-link min-h-11 text-sm text-[#A8232E] underline" href={termsHref}>View agreement and fee terms</Link>
         </>} />
+      {shopLinks}
       {shopDetails}
     </div>;
   }
@@ -213,6 +221,7 @@ export default async function SellerDashboardPage() {
       </div>
       <p className="mt-2 text-sm text-muted-foreground">{localDay.format(now)} · <strong className="text-[#14213D]">{required.length} {required.length === 1 ? 'thing needs' : 'things need'} you</strong> · {waiting.length} {waiting.length === 1 ? 'is' : 'are'} with Hastabazaar</p>
     </header>
+    {shopLinks}
     {readiness?.checks.some(check => check.id === 'holiday') &&
       <p className="rounded-xl bg-[#FFF6E4] p-3 text-sm">Holiday Mode is on. Keep looking after existing orders.{' '}
         <Link href="/seller/profile#holiday-heading" className="font-semibold underline">Manage your break</Link></p>}
@@ -221,17 +230,12 @@ export default async function SellerDashboardPage() {
     <SellerActionOverview first={first} remaining={remaining} waiting={waiting} unavailable={!work || work.unavailableFamilies.length > 0} />
     <QuestionInbox key={seller.userId} actor={seller.userId} audience="seller" />
     <SellerPayoutFixes fixes={payoutFixes} place="today" canSell={checklist.canSell} />
-    {!payoutFixes.length && bankStatus && bankStatus !== 'verified' ? <section aria-labelledby="seller-finish-bank"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3">
-      <div className="min-w-0">
-        <p className="text-xs font-semibold text-muted-foreground">Get paid</p>
-        <h2 id="seller-finish-bank" className="mt-1 text-sm font-semibold">{bankStatus === 'missing' ? 'Add your bank account' : 'Verify your bank account'}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{bankStatus === 'missing' ? 'Add your bank account to receive your money. You can take orders without it once your shop and products are ready.' : 'Hastabazaar needs to verify your saved details before a payout.'}</p>
-      </div>
-      <Link href="/seller/finance#bank-details" className="section-link min-h-11">
-        {bankStatus === 'missing' ? 'Add bank details' : 'View bank details'}
-      </Link>
-    </section> : null}
+    {!payoutFixes.length && readiness?.bankReminder && <BankReminder stage={readiness.bankReminder} />}
+    {!payoutFixes.length && bankStatus && !['missing','verified'].includes(bankStatus) &&
+      <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3">
+        <h2 className="text-sm font-semibold">{bankStatus==='pending'?'Bank details under review':'Bank details need another check'}</h2>
+        <Link href="/seller/finance#bank-details" className="section-link min-h-11">View bank details</Link>
+      </section>}
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
       <section aria-labelledby="seller-today-money" className="min-w-0 rounded-2xl border bg-card p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="seller-today-money" className="font-semibold">Your money</h2>

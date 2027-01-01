@@ -5,6 +5,7 @@ import type { FeaturedProduct } from '@/lib/catalog/featured-products';
 import {publicProfileFieldSql} from '@/lib/sellers/public-profile-sql';
 import type { RecentlyViewedPolicy } from '@/lib/configuration/types';
 import { publicProductVisibility } from '@/lib/products/eligibility';
+import { cardOriginColumns, withCardOrigin, type CardOriginRow } from '@/lib/products/public-card-origin';
 import { publicProductName } from '@/lib/products/truthful-presentation';
 
 export type RecentlyViewedProduct = FeaturedProduct & Readonly<{
@@ -15,7 +16,7 @@ export type RecentlyViewedProduct = FeaturedProduct & Readonly<{
   lastViewedAt: number | null;
 }>;
 
-type ProductRow = Readonly<PublicOfferQueryFields & PublicOfferProductFields & {
+type ProductRow = Readonly<CardOriginRow & PublicOfferQueryFields & PublicOfferProductFields & {
   id: string; slug: string; name: string; pricePaisa: number|null;
   compareAtPricePaisa: number | null; inventoryQuantity: number;
   purchasable: number|boolean;
@@ -29,6 +30,7 @@ function asProduct(row: ProductRow): RecentlyViewedProduct {
     id: row.id,
     slug: row.slug,
     name: publicProductName(row.name),
+    originDisclosure: withCardOrigin(row).originDisclosure,
     pricePaisa,
     priceFrom:row.priceFrom??false,maximumPricePaisa:row.maximumPricePaisa??pricePaisa,purchasable:Number(row.purchasable)===1,
     compareAtPricePaisa: row.compareAtPricePaisa === null ? null : Number(row.compareAtPricePaisa),
@@ -79,7 +81,7 @@ export async function recordRecentlyViewedProduct(
 
 function productSelect(historyJoin: string, orderBy: string, now: number,query:Awaited<ReturnType<typeof publicCatalogueQuery>>): string {
   return `${query.withClause} SELECT ${publicOfferQueryColumns(query)},CASE WHEN ${query.purchasable()} THEN 1 ELSE 0 END AS purchasable,products.id,products.slug,products.name_en AS name,
-   ${query.price()} AS pricePaisa,products.compare_at_price_paisa AS compareAtPricePaisa,
+   ${cardOriginColumns}, ${query.price()} AS pricePaisa,products.compare_at_price_paisa AS compareAtPricePaisa,
    ${query.stock()} AS inventoryQuantity,categories.name_en AS category,
    ${publicProfileFieldSql('publicName')} AS tradingName,media.id AS mediaId,
    ${historyJoin ? 'recently_viewed_products.last_viewed_at' : 'NULL'} AS lastViewedAt

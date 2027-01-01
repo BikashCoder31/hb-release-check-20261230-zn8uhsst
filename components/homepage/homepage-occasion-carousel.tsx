@@ -224,7 +224,7 @@ export function HomepageOccasionCarousel({
                   {slide.cards.map((card, cardIndex) => {
                     const Icon = icons[card.icon];
                     return (
-                      <Link
+                      <Link prefetch={false}
                         key={cardIndex}
                         href={card.destination}
                         className={styles.card}

@@ -25,7 +25,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
       if(globalThis.queryFixtures.failed.has(id))throw Error('Configuration read failed');
       return globalThis.queryFixtures.configs[id]?{found:1}:null;
     }}}}}}}`,
-    '@/app/auth': 'export async function requireAuthenticatedUser(){throw Error("Unexpected provider authentication")};export async function getAuthenticatedUser(){return null};export function signInPath(path){return "/login?next="+path}',
+    '@/app/auth': 'export async function requireAuthenticatedUser(){throw Error("Unexpected provider authentication")};export async function getAuthenticatedUser(){return null};export function signOutPath(){return "/logout"};export function signInPath(path){return "/login?next="+path}',
     '@/lib/auth/staff': 'export async function requireStaffPage(){return {id:"staff",role:"super_admin",permissions:[]}}',
     '@/lib/auth/seller-center': 'export async function requireSellerCenterPage(){return {sellerId:"seller",userId:"owner",approvedSeller:true}}',
     '@/lib/auth/seller': 'export async function requireSellerPage(){return {sellerId:"seller",id:"owner"}}',
@@ -105,6 +105,15 @@ void test('storefront and checkout headers use the original Hastabazaar slogan',
     assert.ok(html.includes('Handmade Nepal. For a Sustainable World.'));
     assert.doesNotMatch(html, /thoughtful finds/i);
   }
+});
+
+void test('a signed-in shopper can open the dashboard before the menu script loads', async () => {
+  const { AccountDropdown } = await import('../components/layout/account-dropdown');
+  const html = renderToStaticMarkup(React.createElement(AccountDropdown, {
+    sellerLink: null, staffLabel: null, signOutPath: '/logout',
+  }));
+  assert.match(html, /<a href="\/account"/);
+  assert.doesNotMatch(html, /<button/);
 });
 
 void test('storefront, mobile and checkout navigation call the shopping cart Cart', async () => {

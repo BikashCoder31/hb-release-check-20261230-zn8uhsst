@@ -13,7 +13,7 @@ export default async function Page({params,searchParams}:{params:Promise<{id:str
   if(staff.role!=='super_admin') redirect('/staff-access-denied');
   const db=requireDatabase(env as unknown as {DB?:D1Database});
   const source=await db.prepare(`SELECT d.seller_id AS sellerId, CASE WHEN ${sellerDocumentNeedsReplacementSql(db)}
-    THEN 1 ELSE 0 END AS needsReplacement FROM seller_documents d WHERE d.id=?`)
+    THEN 1 ELSE 0 END AS needsReplacement FROM seller_documents d WHERE d.id=? AND d.status<>'withdrawn'`)
     .bind(id).first<{sellerId:string;needsReplacement:number}>();
   if(!source) notFound();
   const workspace=await sellerDocumentWorkspace(db,source.sellerId,staff.id,'staff');

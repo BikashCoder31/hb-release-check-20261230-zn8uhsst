@@ -11,7 +11,7 @@ export async function GET(_request:Request,context:{params:Promise<{id:string}>}
     const {id}=await context.params,database=requireDatabase(bindings);
     const owned=()=>database.prepare(`SELECT d.object_key AS objectKey,d.original_name AS originalName,d.mime_type AS mimeType
       FROM seller_documents d JOIN seller_profiles s ON s.id=d.seller_id JOIN users u ON u.id=s.user_id
-      WHERE d.id=? AND HEX(d.id)=HEX(?) AND s.user_id=? AND HEX(s.user_id)=HEX(?) AND u.status='active' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller'))`)
+      WHERE d.id=? AND d.status<>'withdrawn' AND HEX(d.id)=HEX(?) AND s.user_id=? AND HEX(s.user_id)=HEX(?) AND u.status='active' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role IN ('customer','seller'))`)
       .bind(id,id,viewer.userId,viewer.userId).first<{objectKey:string;originalName:string;mimeType:string}>();
     const document=await owned();
     if(!document) return reply('Document not found.',404);

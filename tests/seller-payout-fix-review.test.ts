@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reviewSellerApplication, type SellerReviewAction } from '../lib/db/repositories/seller-applications';
-import { sellerBankState, submitSellerBankDetails, reviewSellerBankDetails } from '../lib/sellers/bank-details';
+import { bankFormOptions, sellerBankState, submitSellerBankDetails, reviewSellerBankDetails } from '../lib/sellers/bank-details';
 import { applicationDocumentProblemsGuard, readApplicationDocumentProblems, readSellerPayoutFixes } from '../lib/sellers/payout-fixes';
 import { reviewSellerDocument, submitUnverifiedDocumentCorrection } from '../lib/sellers/document-review';
 import { validateSellerFormSubmission } from '../lib/forms/submission';
@@ -167,8 +167,13 @@ void test('an open bank fix keeps a rejected version out of verification until i
     });
     const firstBankId = 'payout-fix-bank-first';
     await upload(firstBankId,now+1);
+    const beforeReview=await sellerBankState(db,sellerId);
+    const correction=async()=>bankFormOptions(db,sellerId,'registered-owner',await sellerBankState(db,sellerId));
+    assert.equal((await correction()).correction,false);
     await reviewSellerDocument(db,{ sellerId,documentId:firstBankId,actorId:'reviewer',decision:'request_correction',
       neededBefore:'first_payout',reason:'The bank document must show the entire account holder name.',now:now+2 });
+    assert.notEqual(beforeReview.revision,(await sellerBankState(db,sellerId)).revision);
+    assert.equal((await correction()).correction,true);
     const expectedProblemReviews = (await readApplicationDocumentProblems(db,sellerId)).map(problem=>problem.reviewId);
     assert.equal(expectedProblemReviews.length,1);
     await assert.rejects(reviewSellerApplication(db,{ sellerId,actorId:'reviewer',action:approveWithFixes,
@@ -186,6 +191,7 @@ void test('an open bank fix keeps a rejected version out of verification until i
     await assert.rejects(verify(now+4),/still needs to upload/i);
     const secondBankId='payout-fix-bank-second';
     await upload(secondBankId,now+5);
+    assert.equal((await correction()).correction,false);
     assert.equal((await open())[0].waitingFor,'staff');
     const repeatNote='The account number is cut off. Upload the complete bank statement.';
     await reviewSellerDocument(db,{sellerId,documentId:secondBankId,actorId:'reviewer',decision:'request_correction',

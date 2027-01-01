@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { companyStoreMakerFixture } from './helpers/company-store-maker-fixture';
-import { bankReviewOptions, bankReviewSummary, privateBankWorkspace, sellerBankState, submitSellerBankDetails, reviewSellerBankDetails } from '../lib/sellers/bank-details';
+import { bankFormOptions, bankReviewOptions, bankReviewSummary, privateBankWorkspace, sellerBankState, submitSellerBankDetails, reviewSellerBankDetails, removeFirstBankProof } from '../lib/sellers/bank-details';
 import { prepareSellerPayout } from '../lib/db/repositories/payouts';
 import { getManagedClearanceScope } from '../lib/managed-commerce/live-clearance';
 import { ProtectedAdminBeforeWriteError, readProtectedAdminOutcome } from '../lib/sellers/protected-admin-recovery';
@@ -54,7 +54,15 @@ void test('bank details stay pending until independently reviewed and stale/fore
     assert.equal(f.sqlite.prepare("SELECT id FROM seller_beneficiary_versions WHERE seller_id='maker'").get(), undefined);
     await reviewSellerBankDetails(f.db, { sellerId: 'maker', actorId: 'reviewer', revision: pending.revision, reference: 'REVIEW-1', reason: 'Independently checked fictional evidence',
       ownershipBasis:'same_person',identityEvidenceConfirmed:true,releaseBankHold:true,now: f.now });
-    assert.equal((await sellerBankState(f.db, 'maker')).status, 'verified');
+    const verified = await sellerBankState(f.db, 'maker');
+    assert.equal(verified.status, 'verified');
+    const options=await bankFormOptions(f.db,'maker',seller.userId,verified,f.now);
+    assert.deepEqual(options.verifiedAccount,{bankName:'Fictional Bank',lastFour:'6789'});
+    assert.equal(options.canRemove,false);
+    for(const revision of [pending.revision,verified.revision]) {
+      await assert.rejects(removeFirstBankProof(f.db,{sellerId:'maker',actorId:seller.userId,revision,now:f.now,commandId:crypto.randomUUID()}),/document changed/);
+    }
+    assert.equal((await sellerBankState(f.db,'maker')).revision,verified.revision);
     const audit = f.sqlite.prepare("SELECT next_json FROM audit_logs WHERE action LIKE 'seller.bank_details.%'").all();
     assert.doesNotMatch(JSON.stringify(audit), /123456789|Fictional Bank/);
   } finally { f.sqlite.close(); }

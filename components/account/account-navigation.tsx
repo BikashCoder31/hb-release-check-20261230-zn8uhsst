@@ -5,35 +5,31 @@ import {
   CircleHelp,
   Gift,
   Heart,
-  House,
   LogOut,
-  MapPin,
   Package,
   ShieldCheck,
-  Undo2,
-  UserRound,
   UsersRound,
-  Wallet,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { isRiderPortalEnabled } from '@/lib/riders/availability';
+import { accountActions, AccountSignOutForm } from './account-actions';
 
 const groups = [
   { title: 'Shopping', links: [
-    { href: '/account', label: 'Overview', icon: House },
-    { href: '/account/orders', label: 'My orders', icon: Package },
-    { href: '/account/refunds', label: 'Returns & help', icon: Undo2 },
+    { ...accountActions.dashboard, label: 'Overview' },
+    accountActions.orders,
+    { ...accountActions.refunds, label: 'Returns & help' },
     { href: '/account/wishlist', label: 'Saved items', icon: Heart },
   ] },
   { title: 'Money & rewards', links: [
-    { href: '/account/wallet', label: 'Wallet & rewards', icon: Wallet },
+    accountActions.wallet,
     { href: '/account/referrals', label: 'Refer a friend', icon: UsersRound },
   ] },
   { title: 'Settings', links: [
-    { href: '/account/addresses', label: 'Addresses', icon: MapPin },
-    { href: '/account/profile', label: 'Profile & sign-in', icon: UserRound },
+    accountActions.addresses,
+    { ...accountActions.profile, label: 'Profile & sign-in' },
     { href: '/account/notifications', label: 'Notifications', icon: Bell },
     { href: '/account/privacy', label: 'Privacy', icon: ShieldCheck },
   ] },
@@ -52,6 +48,34 @@ export function AccountNavigation({ displayName, email, signOutPath, showAssigne
   const initial = Array.from(displayName.trim())[0]?.toUpperCase() || 'H';
   const showRiderLink = isRiderPortalEnabled() && showAssignedDeliveries;
   const sidebar = useRef<HTMLElement>(null);
+  const mobileMenu = useRef<HTMLDetailsElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = mobileMenu.current;
+    if (!menu) return;
+    // The account layout survives client navigation. Close on route changes,
+    // including Back, and on same-page choices that don't change the path.
+    const close = () => { menu.open = false; };
+    close();
+    const dismiss = (event: MouseEvent) => {
+      if (!menu.open || !(event.target instanceof Element)) return;
+      if (!menu.contains(event.target) || event.target.closest('a[href]')) close();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (menu.open && event.key === 'Escape' && !event.defaultPrevented) {
+        close();
+        menu.querySelector('summary')?.focus();
+      }
+    };
+    document.addEventListener('click', dismiss);
+    menu.addEventListener('keydown', escape);
+    window.addEventListener('pageshow', close);
+    return () => {
+      document.removeEventListener('click', dismiss);
+      menu.removeEventListener('keydown', escape);
+      window.removeEventListener('pageshow', close);
+    };
+  }, [pathname]);
 
   useLayoutEffect(() => {
     const panel = sidebar.current;
@@ -100,7 +124,7 @@ export function AccountNavigation({ displayName, email, signOutPath, showAssigne
       </div>
       <div className="account-menu-panel lg:hidden">
         {workspaceLinks ? <div className="px-2 pt-2">{workspaceLinks}</div> : null}
-        <details>
+        <details ref={mobileMenu}>
           <summary aria-label="My account menu" className="min-h-11 cursor-pointer content-center rounded-xl px-4 text-sm font-semibold text-[#14213D] focus-visible:outline-2 focus-visible:outline-[#14213D]">My account</summary>
           <div className="px-2 pb-2">
             <AccountLinks pathname={pathname} showRiderLink={showRiderLink} />
@@ -114,11 +138,11 @@ export function AccountNavigation({ displayName, email, signOutPath, showAssigne
 
 function AccountSignOut({ action }: { action: string }) {
   return (
-    <form data-form-id="identity.logout" method="POST" action={action} target="_top" className="shrink-0 border-t border-[#EFE7D9] pt-1">
+    <AccountSignOutForm action={action}>
       <button type="submit" className={`${baseLink} w-full font-semibold`}>
         <LogOut className="size-4 shrink-0" aria-hidden="true" />Sign out
       </button>
-    </form>
+    </AccountSignOutForm>
   );
 }
 

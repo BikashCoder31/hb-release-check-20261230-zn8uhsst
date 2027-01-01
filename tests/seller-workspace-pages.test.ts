@@ -36,7 +36,7 @@ void test('both Seller Studio menus and the shopping account show security optio
     assert.equal(await securitySignInDestination(f.db, f.roles.maker, '/seller'),
       privileged ? '/auth/continue?return_to=%2Fseller' : '/seller', 'mailbox sign-in still checks the second factor');
     const studio = renderToStaticMarkup(await SellerLayout({ children: null }));
-    const links = [...studio.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(?:(?!<\/a>)[\s\S])*?Account security<\/a>/g)];
+    const links = [...studio.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(?:(?!<\/a>)[\s\S])*?Account security(?:(?!<\/a>)[\s\S])*?<\/a>/g)];
     const expected = privileged ? '/security?return_to=%2Fseller' : '/account/security';
     assert.deepEqual(links.map(link => link[1]), [expected, expected], 'desktop and mobile security destinations');
     const settings = renderToStaticMarkup(await AccountSecurity());
@@ -53,6 +53,80 @@ void test('both Seller Studio menus and the shopping account show security optio
     f.sqlite.prepare('DELETE FROM user_roles WHERE user_id=? AND role=?').run(f.roles.maker, role);
   }
   await checkLinks(false);
+});
+
+void test('the seller menu verifies the current owner, scopes optional links and never returns evidence', async t => {
+  const f = await completeVersionFixture(Date.now());
+  t.after(() => f.dispose());
+  globalThis.sellerPageDb = f.db;
+  const { GET } = await import('../app/api/seller/account-menu/route');
+  const { default: SellerLayout } = await import('../app/seller/layout');
+  const { readControl } = await import('../lib/control-centre/access');
+  const { saveControl } = await import('../lib/control-centre/management');
+  const { initialRule } = await import('../lib/control-centre/features');
+  const { ACTOR_INTENT_HEADER } = await import('../lib/http/actor-intent');
+  const get = (actor:string, shop:string) => GET(new Request('https://shop.test/api/seller/account-menu', {
+    headers: { [ACTOR_INTENT_HEADER]:actor, 'X-Hastabazaar-Shop':shop },
+  }));
+  const read = async (actor:string, shop:string) => {
+    const res = await get(actor, shop);
+    assert.equal(res.status,200);
+    assert.match(res.headers.get('Cache-Control')!, /private, no-store/);
+    const data = await res.json() as { menu: import('../lib/sellers/account-menu').SellerMenu | null };
+    assert.doesNotMatch(JSON.stringify(data),/FIX-BANK|@local|accountNumber|originalName|reviewReason|subjectId|sellerId|userId|documentId|revision/i);
+    return data.menu;
+  };
+  const save = async (key:'sellerAccountMenu'|'staffShortcuts'|'bankReminders',rule:Record<string,unknown>) => {
+    const {setting} = await readControl(f.db,key);
+    await saveControl(f.db,f.roles.superAdmin,{key,revision:setting.revision,starts:null,currentStart:null,
+      reason:'Check seller account shortcuts',rule:{...initialRule(key),...rule}});
+  };
+  globalThis.sellerPageUserId = f.roles.customer;
+  assert.equal((await get(f.roles.customer,'registered')).status,403);
+  globalThis.sellerPageUserId = f.roles.registered;
+  assert.equal((await get(f.roles.maker,'maker')).status,409);
+  assert.equal((await get(f.roles.registered,'maker')).status,409);
+  const registered = await read(f.roles.registered,'registered');
+  assert.equal(registered?.edit,'profile');
+  assert.equal(registered?.staff,null);
+  assert.equal(registered?.view,'public');
+  assert.notEqual(registered?.status,'Shop open', 'A public page alone does not mean a shop takes orders');
+  assert.equal(registered?.bank,true);
+  assert.deepEqual(await read(f.roles.registered,'registered'),registered);
+  f.sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES(?,'admin',1)").run(f.roles.registered);
+  assert.equal((await read(f.roles.registered,'registered'))?.staff,'Admin dashboard');
+  await save('staffShortcuts',{mode:'paused'});
+  assert.equal((await read(f.roles.registered,'registered'))?.staff,null);
+  await save('sellerAccountMenu',{mode:'selected',shops:['maker'],sellerMenu:['bank','documents','hints']});
+  assert.equal(await read(f.roles.registered,'registered'),null);
+  const simple=renderToStaticMarkup(await SellerLayout({children:null}));
+  assert.doesNotMatch(simple,/studio-account-trigger/);
+  assert.match(simple,/Account security/);
+  assert.match(simple,/Sign out/);
+  f.sqlite.prepare('UPDATE users SET auth_subject=? WHERE id=?').run('maker-owner',f.roles.maker);
+  f.sqlite.exec("UPDATE seller_participation_profiles SET application_stage='approved_for_activation' WHERE seller_id='maker'");
+  globalThis.sellerPageUserId='maker-owner';
+  f.sqlite.exec("UPDATE seller_profiles SET status='under_review' WHERE id='maker'");
+  const limited = await read(f.roles.maker,'maker');
+  assert.ok(limited);
+  assert.equal(limited.edit,null);
+  assert.equal(limited.view,null);
+  assert.equal(limited.help,false);
+  assert.equal(limited.shopping,false);
+  assert.equal(limited.documents,true);
+  assert.equal(limited.fixes,0);
+  const rejected = f.sqlite.prepare("UPDATE seller_documents SET status='rejected' WHERE seller_id='maker' AND kind='representative_identity'").run();
+  assert.ok(rejected.changes);
+  assert.equal((await read(f.roles.maker,'maker'))?.fixes,1);
+  await save('sellerAccountMenu',{mode:'selected',shops:['maker'],sellerMenu:['documents']});
+  assert.equal((await read(f.roles.maker,'maker'))?.fixes,0);
+  await save('sellerAccountMenu',{mode:'on'});
+  const maker = await read(f.roles.maker,'maker');
+  assert.equal(maker?.edit,'profile');
+  assert.equal(maker?.bank,true);
+  assert.notEqual(maker?.status,'Under review');
+  await save('sellerAccountMenu',{mode:'paused'});
+  assert.equal(await read(f.roles.maker,'maker'),null);
 });
 
 void test('a Super Admin pause reaches the account settings page without hiding two-step management or recovery', async t => {

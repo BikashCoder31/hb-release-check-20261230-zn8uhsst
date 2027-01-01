@@ -11,6 +11,7 @@ import {deliveredLiveFinancialFixture} from './helpers/live-financial-lifecycle-
 import {getLiveManagedPayoutPreview, prepareLiveManagedPayout} from '../lib/managed-commerce/live-payout-operations';
 import {activateManagedMakerLive,getManagedLiveActivationReview,managedLiveEligibilityGuards,readManagedLiveEligibility} from '../lib/managed-commerce/live-activation';
 import {getSellerReadiness} from '../lib/sellers/readiness';
+import {getStudioReadiness} from '../lib/sellers/studio-readiness';
 import {sellerBankState, submitSellerBankDetails, reviewSellerBankDetails} from '../lib/sellers/bank-details';
 
 void test('a maker with verified government ID and no personal PAN can open and sell after clearance',async()=>{
@@ -36,6 +37,15 @@ void test('a maker with verified government ID and no personal PAN can open and 
   await db.batch(await managedLiveEligibilityGuards(db,live.proof,now));
   assert.equal((await getPublicOfferSet(db,f.productId))?.orderable,true);
   assert.equal((await getSellerReadiness(db,sellerId)).payouts,false);
+ } finally { f.dispose(); }
+});
+
+void test('a first sale still in its delivery hold does not promise available earnings', async () => {
+ const f=await deliveredLiveFinancialFixture(7,true);
+ try {
+  const check=await getStudioReadiness(f.db,f.sellerId);
+  assert.equal(check.bankReminder,'sale');
+  assert.equal(check.payouts,false);
  } finally { f.dispose(); }
 });
 
@@ -72,6 +82,7 @@ void test('a cleared maker can sell and earn before adding a bank, but only a ve
    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM managed_payouts WHERE seller_id=?").get(sellerId)!.n, 0);
   };
   await checkHeld('without-bank');
+  assert.equal((await getStudioReadiness(db,sellerId)).bankReminder,'earnings');
   const state = await sellerBankState(db, sellerId);
   const id = 'first-bank-evidence';
   await submitSellerBankDetails(db, {sellerId, actorId:ownerId, revision:state.revision, now:Date.now(),
@@ -81,8 +92,10 @@ void test('a cleared maker can sell and earn before adding a bank, but only a ve
   assert.equal((await readManagedLiveEligibility(db,sellerId,Date.now())).enabled, true);
   assert.equal((await getPublicOfferSet(db,f.productId))?.orderable,true);
   await checkHeld('pending-bank');
+  assert.ok(!(await getStudioReadiness(db,sellerId)).bankReminder);
   await reviewSellerBankDetails(db, {sellerId, actorId:'reviewer', revision:pending.revision, reference:'FICTIONAL-INDEPENDENT-BENEFICIARY', reason:'Independently review the original maker identity and account.', ownershipBasis:'same_person', identityEvidenceConfirmed:true, releaseBankHold:true, commandId:'first-bank-verified', now:Date.now()});
   const live = await readManagedLiveEligibility(db,sellerId,Date.now());
+  assert.ok(!(await getStudioReadiness(db,sellerId)).bankReminder);
   assert.equal(live.enabled, true, JSON.stringify(live.blockers));
   assert.equal(live.proof?.activationDecisionId, f.activation.id);
   assert.ok(live.proof?.beneficiaryVersionId);

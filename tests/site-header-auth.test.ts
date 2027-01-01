@@ -28,13 +28,14 @@ void test('header Orders link is visible only to authenticated customers', async
           bundle.onResolve(
             {
               filter:
-                /^(next\/(image|link)|@\/app\/auth|@\/components\/layout\/(brand-wordmark|mobile-navigation|rewards-shortcut)|@\/components\/storefront\/customer-phone-tabs|@\/components\/ui\/input|@\/lib\/catalog\/storefront-navigation)$/,
+                /^(next\/(image|link|navigation)|@\/app\/auth|@\/components\/layout\/(brand-wordmark|mobile-navigation|rewards-shortcut)|@\/components\/storefront\/customer-phone-tabs|@\/components\/ui\/input|@\/lib\/catalog\/storefront-navigation)$/,
             },
             ({ path }) => ({ path, namespace: 'test-stub' }),
           );
           bundle.onLoad(
             { filter: /.*/, namespace: 'test-stub' },
             ({ path }) => {
+              if (path === 'next/navigation') return { contents: "exports.usePathname=()=>'/';", loader: 'js' };
               if (path === 'next/link') {
                 return {
                   contents:
@@ -52,7 +53,7 @@ void test('header Orders link is visible only to authenticated customers', async
               if (path === '@/app/auth') {
                 return {
                   contents:
-                    "exports.getAuthenticatedUser=async()=>null;exports.signInPath=(path)=>'/login?return_to='+encodeURIComponent(path);",
+                    "exports.getAuthenticatedUser=async()=>null;exports.signOutPath=()=>'/logout';exports.signInPath=(path)=>'/login?return_to='+encodeURIComponent(path);",
                   loader: 'js',
                 };
               }

@@ -57,7 +57,7 @@ export async function POST(request: Request): Promise<Response> {
     const allowed = new Set(['offerId', 'context', 'language', 'accepted', 'requestId', 'formVersion', 'customAnswers']);
     if (Object.keys(raw).some(key => !allowed.has(key)) || raw.accepted !== true || raw.language !== 'en' ||
       typeof raw.offerId !== 'string' || typeof raw.context !== 'string' || typeof raw.requestId !== 'string')
-      return reply({ error: 'Review and explicitly accept the displayed English terms.' }, 400);
+      return reply({ error: 'Read the selling terms and tick the box if you agree.' }, 400);
     const form = await validateSellerFormSubmission(db, managedTermsFormId, raw.formVersion, raw.customAnswers, raw.requestId);
     const receipt = await acceptManagedTerms(db, { sellerId: participation.sellerId, actorId: owner.userId,
       offerId: raw.offerId, context: raw.context, language: 'en', requestId: raw.requestId, now: Date.now(),

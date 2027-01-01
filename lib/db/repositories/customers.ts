@@ -12,6 +12,7 @@ import {PublicCatalogueRequest, publicCatalogueQuery} from '@/lib/products/publi
 import {CURRENT_CUSTOMER_ROLE_SQL,assertCurrentCustomerScope} from '@/lib/auth/customer-scope';
 import {attachPublicOfferRows,publicOfferQueryColumns,type PublicOfferProductFields,type PublicOfferQueryFields} from '@/lib/products/public-offers';
 import {currentProductMediaSql,currentProductMediaOrder} from '../../products/publication-media';
+import { cardOriginColumns, withCardOrigin, type CardOriginRow } from '@/lib/products/public-card-origin';
 import { publicProductName } from '@/lib/products/truthful-presentation';
 import {publicProfileFieldSql} from '@/lib/sellers/public-profile-sql';
 import { payableOrderTotalSql } from './platform-service-fee';
@@ -72,6 +73,8 @@ export interface CustomerAddressInput {
 }
 
 export interface WishlistProductRow extends PublicOfferProductFields {
+  originDisclosure?: string;
+  compareAtPricePaisa?: number | null;
   purchasable?: boolean;
   id: string;
   slug: string;
@@ -141,6 +144,7 @@ export async function listPublishedProductsByMaker(database: D1Database, sellerI
   const catalogue=await publicCatalogueQuery(database);
   const result = await database.prepare(
     `${catalogue.withClause} SELECT ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS nameEn, products.name_ne AS nameNe,
+      ${cardOriginColumns}, products.compare_at_price_paisa AS compareAtPricePaisa,
       ${catalogue.price()} AS pricePaisa, ${catalogue.stock()} AS inventoryQuantity,
       categories.slug AS categorySlug, categories.name_en AS categoryName, categories.name_ne AS categoryNameNe,
       products.made_to_order AS madeToOrder, products.preparation_days AS preparationDays,
@@ -151,8 +155,9 @@ export async function listPublishedProductsByMaker(database: D1Database, sellerI
      LEFT JOIN seller_participation_profiles participation ON participation.seller_id = seller_profiles.id
      WHERE products.seller_id = ? AND ${publicProductVisibility()}
      ORDER BY products.published_at DESC`,
-  ).bind(sellerId).all<MakerProductRow & PublicOfferQueryFields>();
-  return attachPublicOfferRows(database,result.results.map(item=>({...item,nameEn:publicProductName(item.nameEn)})),catalogue);
+  ).bind(sellerId).all<MakerProductRow & PublicOfferQueryFields & CardOriginRow>();
+  const rows = await attachPublicOfferRows(database, result.results, catalogue);
+  return rows.map(row => ({ ...withCardOrigin(row), nameEn: publicProductName(row.nameEn) }));
 }
 
 export async function listCustomerOrders(database: D1Database, userId: string, limit = 100): Promise<readonly CustomerOrderRow[]> {
@@ -504,6 +509,7 @@ export async function listWishlist(database: D1Database, userId: string, request
   const catalogue = await request.read(database);
   const result = await database.prepare(
     `${catalogue.withClause} SELECT ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS nameEn, products.name_ne AS nameNe,
+      ${cardOriginColumns}, products.compare_at_price_paisa AS compareAtPricePaisa,
       ${catalogue.price()} AS pricePaisa, ${catalogue.stock()} AS inventoryQuantity,
       ${publicProfileFieldSql('publicName')} AS tradingName, wishlist_items.created_at AS savedAt,
       (SELECT product_media.id FROM product_media WHERE product_media.product_id = products.id AND ${currentProductMediaSql('product_media')} ORDER BY ${currentProductMediaOrder('product_media')} LIMIT 1) AS primaryMediaId
@@ -511,8 +517,9 @@ export async function listWishlist(database: D1Database, userId: string, request
      INNER JOIN seller_profiles ON seller_profiles.id = products.seller_id
      WHERE wishlist_items.user_id = ? AND ${publicProductVisibility()}
      ORDER BY wishlist_items.created_at DESC`,
-  ).bind(userId).all<WishlistProductRow & PublicOfferQueryFields>();
-  return attachPublicOfferRows(database,result.results.map(item=>({...item,nameEn:publicProductName(item.nameEn)})),catalogue);
+  ).bind(userId).all<WishlistProductRow & PublicOfferQueryFields & CardOriginRow>();
+  const rows = await attachPublicOfferRows(database, result.results, catalogue);
+  return rows.map(row => ({ ...withCardOrigin(row), nameEn: publicProductName(row.nameEn) }));
 }
 
 export async function isWishlisted(database: D1Database, userId: string, productId: string): Promise<boolean> {

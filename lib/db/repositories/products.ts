@@ -22,6 +22,7 @@ import { publicProductDetails, publicProductName } from '@/lib/products/truthful
 import {publicProfileFieldSql} from '@/lib/sellers/public-profile-sql';
 import { productClosurePredicate } from './product-closure';
 import { businessNotificationStatements } from '../../operations/business-notifications';
+import { cardOriginColumns, publicOriginColumns, publishedOriginStatus, withCardOrigin, type CardOriginRow } from '@/lib/products/public-card-origin';
 import type { FeaturedProduct } from '@/lib/catalog/featured-products';
 import { createProductSku } from '@/lib/products/submission';
 import { normalizeSellerSku, sellerSkuSql } from '../../products/stock-codes';
@@ -1557,21 +1558,9 @@ export interface PublicProductRow extends Partial<PublicSellingIdentity>,PublicO
 
 // Some published listings still have the initial submission's default status.
 // Only recover the seller's declaration from the matching current publication.
-// Older imports can contain a default country that nobody actually supplied.
-const publicOriginColumns = `products.country_of_origin AS countryOfOrigin,
-  products.origin_evidence_status AS originEvidenceStatus,
-  CASE WHEN products.origin_evidence_status='unverified' AND products.country_of_origin<>''
-    AND products.origin_evidence_reference IS NULL
-    AND NOT EXISTS (SELECT 1 FROM product_legacy_observations legacy WHERE legacy.product_id=products.id)
-    THEN 1 ELSE 0 END AS mayUsePublishedOrigin`;
-
 function catalogueProductDetails<T extends PublicProductRow & { mayUsePublishedOrigin: number }>(row: T) {
-  const { mayUsePublishedOrigin, ...product } = row;
-  const published = product.offerSet?.publicVersionId && product.offerSet.details?.countryOfOrigin;
-  if (mayUsePublishedOrigin && typeof published === 'string' && published.trim() &&
-      published.trim() === product.countryOfOrigin?.trim()) {
-    product.originEvidenceStatus = 'seller_declared';
-  }
+  const { mayUsePublishedOrigin: _mayUse, ...product } = row;
+  product.originEvidenceStatus = publishedOriginStatus(row);
   return publicProductDetails(product);
 }
 
@@ -1595,7 +1584,7 @@ export interface PublicCatalogueFilters {
   sort?: 'relevance' | 'newest' | 'price-low' | 'price-high' | 'name';
 }
 
-interface HomepageProductQueryRow extends Partial<PublicSellingIdentity>,PublicOfferQueryFields,PublicOfferProductFields {
+interface HomepageProductQueryRow extends CardOriginRow, Partial<PublicSellingIdentity>,PublicOfferQueryFields,PublicOfferProductFields {
   id: string;
   purchasable?: boolean | number;
   slug: string;
@@ -1659,6 +1648,7 @@ function homepageProduct(
     id: row.id,
     slug: row.slug,
     name: publicProductName(row.name),
+    originDisclosure: withCardOrigin(row).originDisclosure,
     pricePaisa,
     compareAtPricePaisa:
       row.compareAtPricePaisa === null
@@ -1686,6 +1676,9 @@ function homepageLimit(value: number): number {
   return value;
 }
 
+// For promoted and top products, keep the full purchase check last in WHERE.
+// Extra AND clauses around the managed seller checks can exceed D1's expression
+// depth. Rows passing that filter are already purchasable, so select it once.
 export async function listHomepagePromotedProducts(
   database: D1Database,
   now = Date.now(),
@@ -1696,7 +1689,7 @@ export async function listHomepagePromotedProducts(
   const catalogue = await request.read(database, now);
   const result = await database
     .prepare(
-      `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS name, ${catalogue.price()} AS pricePaisa, products.compare_at_price_paisa AS compareAtPricePaisa,
+      `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, 1 AS purchasable, products.id, products.slug, products.name_en AS name, ${cardOriginColumns}, ${catalogue.price()} AS pricePaisa, products.compare_at_price_paisa AS compareAtPricePaisa,
       categories.name_en AS category, ${publicProfileFieldSql('publicName')} AS tradingName,
       homepage_media.id AS mediaId
      FROM promotions
@@ -1712,13 +1705,13 @@ export async function listHomepagePromotedProducts(
      )
      WHERE promotions.status = 'active' AND promotions.placement = 'homepage'
        AND promotions.starts_at <= ? AND promotions.ends_at > ?
-       AND ${catalogue.purchasable()}
        AND categories.is_active = 1 AND ${catalogue.stock()} > 0
        AND NOT EXISTS (
          SELECT 1 FROM homepage_product_controls
          WHERE homepage_product_controls.product_id = products.id
            AND homepage_product_controls.is_hidden = 1
        )
+       AND ${catalogue.purchasable()}
      ORDER BY promotions.created_at DESC, promotion_products.sort_order ASC
      LIMIT ?`,
     )
@@ -1749,7 +1742,6 @@ export async function listActiveHomepagePromotions(
        INNER JOIN categories ON categories.id = products.category_id
        WHERE promotions.status = 'active' AND promotions.placement = 'homepage'
          AND promotions.starts_at <= ? AND promotions.ends_at > ?
-         AND ${catalogue.purchasable()}
          AND categories.is_active = 1 AND ${catalogue.stock()} > 0
          AND NOT EXISTS (
            SELECT 1 FROM homepage_product_controls
@@ -1761,6 +1753,7 @@ export async function listActiveHomepagePromotions(
            WHERE offer_media.product_id = products.id AND ${currentProductMediaSql('offer_media')}
              AND offer_media.mime_type LIKE 'image/%'
          )
+         AND ${catalogue.purchasable()}
        GROUP BY promotions.id, promotions.name_en, promotions.starts_at, promotions.ends_at
        HAVING COUNT(DISTINCT products.id) > 0
        ORDER BY promotions.created_at DESC
@@ -1787,7 +1780,7 @@ export async function listHomepageLatestProducts(
   ]);
   const result = await database
     .prepare(
-      `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS name,
+      `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS name, ${cardOriginColumns},
         ${catalogue.price()} AS pricePaisa,
         products.compare_at_price_paisa AS compareAtPricePaisa,
         categories.name_en AS category, categories.slug AS categorySlug,
@@ -1834,7 +1827,7 @@ export async function listHomepageTopProducts(
   const catalogue = await request.read(database, now);
   const result = await database
     .prepare(
-      `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, CASE WHEN ${catalogue.purchasable()} THEN 1 ELSE 0 END AS purchasable, products.id, products.slug, products.name_en AS name,
+      `${catalogue.withClause} SELECT ${publicSellingIdentityColumns(catalogue.now)}, ${publicOfferQueryColumns(catalogue)}, 1 AS purchasable, products.id, products.slug, products.name_en AS name, ${cardOriginColumns},
         ${catalogue.price()} AS pricePaisa,
         products.compare_at_price_paisa AS compareAtPricePaisa,
         categories.name_en AS category, ${publicProfileFieldSql('publicName')} AS tradingName,
@@ -1854,13 +1847,13 @@ export async function listHomepageTopProducts(
        WHERE orders.status = 'delivered' AND orders.delivered_at IS NOT NULL
          AND orders.delivered_at >= ? AND orders.delivered_at <= ?
          AND order_items.fulfillment_status = 'delivered'
-         AND ${catalogue.purchasable()}
          AND categories.is_active = 1 AND ${catalogue.stock()} > 0
          AND NOT EXISTS (
            SELECT 1 FROM homepage_product_controls
            WHERE homepage_product_controls.product_id = products.id
              AND homepage_product_controls.is_hidden = 1
          )
+         AND ${catalogue.purchasable()}
        GROUP BY products.id, products.slug, products.name_en, products.price_paisa,
          products.compare_at_price_paisa, categories.name_en,
          seller_profiles.trading_name, homepage_media.id, products.published_at
@@ -2142,7 +2135,8 @@ async function publishedFilters(database: D1Database, filters: PublicCatalogueFi
     ? sizeChoices(filters.sizes) : [];
   const scope=facets?'facet':sizes.length?'chosen':undefined;
   const search = productSearch(database, filters.query);
-  const price = catalogue.price('products', search.colours,scope);
+  const { price, purchasable, join } = catalogue.filterExpressions(search.colours, scope,
+    counts || Boolean(filters.readyToDispatch) || filters.minimumPricePaisa !== undefined || filters.maximumPricePaisa !== undefined);
   const conditions = ["products.status='published'", publicProductVisibility('products', catalogue.now), 'categories.is_active=1'];
   const bindings: Array<string | number> = [];
   if (scope) {
@@ -2184,7 +2178,7 @@ async function publishedFilters(database: D1Database, filters: PublicCatalogueFi
     // Old gift links and facet counts must not offer immediate dispatch during an order pause.
     ready = await showProductControl(database, 'orders')
       ? `(products.made_to_order = 0 AND products.preparation_days = 0
-        AND ${catalogue.stock('products', search.colours,scope)} > 0 AND (${catalogue.purchasable('products', search.colours,scope)}))`
+        AND ${catalogue.stock('products', search.colours,scope)} > 0 AND (${purchasable}))`
       : '1 = 0';
     if (!counts) conditions.push(ready);
   }
@@ -2242,7 +2236,7 @@ async function publishedFilters(database: D1Database, filters: PublicCatalogueFi
   return {
     flags, applied,
     withClause: catalogue.withClause + (search.cte ? ', ' + search.cte : ''),
-    source: `${productSource} ${search.join} WHERE ${conditions.join(' AND ')}`,
+    source: `${productSource} ${join} ${search.join} WHERE ${conditions.join(' AND ')}`,
     search, price, bindings, sizes,
   };
 }

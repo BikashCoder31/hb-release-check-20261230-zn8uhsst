@@ -22,7 +22,7 @@ function routeValues(answers: DraftAnswers): RouteValues {
   };
 }
 function readAnswers(form: HTMLFormElement, config: PublishedFormConfig): DraftAnswers {
-  const allowed = new Set([...draftFieldNames, ...config.fields.filter(field => field.status === 'active').map(field => `custom.${field.key}`)]);
+  const allowed = new Set([...draftFieldNames, 'withdrawDocument', ...config.fields.filter(field => field.status === 'active').map(field => `custom.${field.key}`)]);
   const answers: DraftAnswers = {};
   const data = new FormData(form);
   for (const name of allowed) {
@@ -57,6 +57,9 @@ export function useSellerDraft(formRef: RefObject<HTMLFormElement | null>, accou
   const savedSequence = useRef(0);
   const uploadedFiles = useRef(new Map<string, File>());
   const removed = useRef(new Set<string>());
+  // The picker changes before autosave returns. Keep a cleared field empty even
+  // if a receipt for the previous selection arrives while removing it.
+  const [selections, setSelections] = useState<Record<string, string | null>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoring = useRef(false);
   const stopped = useRef(false);
@@ -127,7 +130,7 @@ export function useSellerDraft(formRef: RefObject<HTMLFormElement | null>, accou
     const ready = () => { sequence.current++; update({ draft, status: 'dirty', message: 'Your chosen entries are ready to save. No registration decision has been submitted.' });
       if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { void flush(); }, 1200); };
     if (!useSaved) { ready(); return; }
-    restoring.current = true; removed.current.clear(); formRef.current.reset();
+    restoring.current = true; removed.current.clear(); setSelections({}); formRef.current.reset();
     flushSync(() => latest.current.restoreRoute(routeValues(draft.answers)));
     requestAnimationFrame(() => { if (!currentScope.current() || stopped.current) return; if (formRef.current) restoreAnswers(formRef.current, draft.answers); restoring.current = false; ready(); });
   }
@@ -138,26 +141,46 @@ export function useSellerDraft(formRef: RefObject<HTMLFormElement | null>, accou
     const form = formRef.current;
     const snapshot = current.current;
     if (!form || !latest.current.config || !latest.current.accountId || snapshot.status === 'loading' || snapshot.status === 'conflict' || stopped.current) return false;
-    let atSequence = pendingSave.current?.atSequence ?? sequence.current;
+    // A failed upload may still have a retry waiting. Never resend a file
+    // that the seller has since removed or replaced. A fresh save still has
+    // to match the last confirmed draft revision.
+    if (pendingSave.current && [...pendingSave.current.newFiles].some(([name, file]) => {
+      const control = form.elements.namedItem(name);
+      return !(control instanceof HTMLInputElement) || control.files?.[0] !== file;
+    })) pendingSave.current = null;
+    const atSequence = pendingSave.current?.atSequence ?? sequence.current;
     if (atSequence === savedSequence.current && snapshot.draft) return true;
     // If loading failed, never overwrite a possibly existing draft with an empty one.
     if (!attempt.current) { update({ ...snapshot, status: 'error', message: 'Reload to retrieve your saved draft before editing. Keep any unsaved answers on this page.' }); return false; }
-    let input: DraftSave = { revision: snapshot.draft?.revision ?? null, changeId: crypto.randomUUID(), attemptId: attempt.current,
-      formVersion: latest.current.config.version, answers: readAnswers(form, latest.current.config), files: {} };
-    if (registrationStep) input.answers.registrationStep = [String(registrationStep.current)];
-    let data = new FormData();
-    let newFiles = new Map<string, File>();
-    for (const field of draftFileNames) {
-      const control = form.elements.namedItem(field);
-      if (!(control instanceof HTMLInputElement) || control.type !== 'file') continue;
-      const file = control.files?.[0];
-      const saved = snapshot.draft?.files[field];
-      if (file?.size && uploadedFiles.current.get(field) !== file) { data.set(field, file); newFiles.set(field, file); }
-      else if (saved && !removed.current.has(field)) input.files[field] = saved.id;
+    if (!pendingSave.current) {
+      const input: DraftSave = { revision: snapshot.draft?.revision ?? null, changeId: crypto.randomUUID(), attemptId: attempt.current,
+        formVersion: latest.current.config.version, answers: readAnswers(form, latest.current.config), files: {} };
+      if (registrationStep) input.answers.registrationStep = [String(registrationStep.current)];
+      const data = new FormData();
+      const newFiles = new Map<string, File>();
+      for (const field of draftFileNames) {
+        const control = form.elements.namedItem(field);
+        if (!(control instanceof HTMLInputElement) || control.type !== 'file') continue;
+        const file = control.files?.[0];
+        const saved = snapshot.draft?.files[field];
+        if (file?.size && uploadedFiles.current.get(field) !== file) { data.set(field, file); newFiles.set(field, file); }
+        else if (saved && !removed.current.has(field)) input.files[field] = saved.id;
+      }
+      data.set('payload', JSON.stringify(input));
+      pendingSave.current = { input, data, newFiles, atSequence };
     }
-    data.set('payload', JSON.stringify(input));
-    if (pendingSave.current) ({ input, data, newFiles, atSequence } = pendingSave.current);
-    else pendingSave.current = { input, data, newFiles, atSequence };
+    const { input, data, newFiles } = pendingSave.current;
+    function acknowledge(draft: SellerDraft, message: string) {
+      pendingSave.current = null;
+      for (const [field, file] of newFiles) uploadedFiles.current.set(field, file);
+      savedSequence.current = atSequence;
+      const latestSaved = atSequence === sequence.current;
+      if (latestSaved) {
+        setSelections({});
+        removed.current.clear();
+      }
+      update({ draft, status: latestSaved ? 'ready' : 'dirty', message: latestSaved ? message : 'New changes are waiting to save…' });
+    }
     update({ ...snapshot, status: 'saving', message: 'Saving progress… Please keep this page open.' });
     try {
       const response = await fetch(endpoint, { method: 'PUT', headers: headers(), body: data });
@@ -171,10 +194,7 @@ export function useSellerDraft(formRef: RefObject<HTMLFormElement | null>, accou
       }
       const draft = body.draft as SellerDraft;
       if (draft?.revision !== input.changeId || draft.attemptId !== input.attemptId) throw new Error('The save receipt did not match this attempt.');
-      pendingSave.current = null;
-      for (const [field, file] of newFiles) uploadedFiles.current.set(field, file);
-      savedSequence.current = atSequence;
-      update({ draft, status: atSequence === sequence.current ? 'ready' : 'dirty', message: atSequence === sequence.current ? 'Progress saved to your account.' : 'New changes are waiting to save…' });
+      acknowledge(draft, 'Progress saved to your account.');
       return true;
     } catch {
       if (!currentScope.current()) return false;
@@ -185,10 +205,7 @@ export function useSellerDraft(formRef: RefObject<HTMLFormElement | null>, accou
         const body = await response.json() as { draft?: SellerDraft | null };
         if (!currentScope.current() || deny(response)) return false;
         if (response.ok && body.draft?.revision === input.changeId) {
-          pendingSave.current = null;
-          for (const [field, file] of newFiles) uploadedFiles.current.set(field, file);
-          savedSequence.current = atSequence;
-          update({ draft: body.draft, status: atSequence === sequence.current ? 'ready' : 'dirty', message: 'Saved progress recovered.' });
+          acknowledge(body.draft, 'Saved progress recovered.');
           return true;
         }
       } catch { /* The page retains all answers and files for an explicit retry. */ }
@@ -253,18 +270,33 @@ export function useSellerDraft(formRef: RefObject<HTMLFormElement | null>, accou
     const draft = current.current.draft;
     if (draft) await fetch(endpoint, { method: 'DELETE', headers: { ...headers(), 'If-Match': draft.revision } }).catch(() => undefined);
   }
+  function selectFile(field: HTMLInputElement) {
+    const {name} = field;
+    const file = field.files?.[0];
+    if (!currentScope.current() || stopped.current || !draftFileNames.has(name) || !file) return;
+    removed.current.delete(name);
+    setSelections(previous => ({ ...previous, [name]: file.name }));
+  }
+  function fileName(name: string) {
+    return Object.hasOwn(selections, name) ? selections[name] : state.draft?.files[name]?.name;
+  }
   function removeFile(name: string) {
+    if (!currentScope.current() || stopped.current || !draftFileNames.has(name) || current.current.status === 'conflict') return;
     removed.current.add(name); uploadedFiles.current.delete(name);
+    setSelections(previous => ({ ...previous, [name]: null }));
     const field = formRef.current?.elements.namedItem(name);
-    if (field instanceof HTMLInputElement) field.value = '';
+    if (field instanceof HTMLInputElement && field.type === 'file') {
+      field.value = '';
+    }
     const draft = current.current.draft;
     if (draft) { const files = { ...draft.files }; delete files[name]; update({ ...current.current, draft: { ...draft, files } }); }
     changed();
+    return flush();
   }
   function getSaveError() {
     const { status, message } = current.current;
     return status === 'error' || status === 'conflict' ? message : null;
   }
-  return { ...state, accessDenied, changed, flush, getSaveError, removeFile, attachSavedFiles, confirmedSubmission, conflictDraft, reviewLatest, resolveConflict,
+  return { ...state, accessDenied, changed, flush, getSaveError, selectFile, fileName, removeFile, attachSavedFiles, confirmedSubmission, conflictDraft, reviewLatest, resolveConflict,
     attemptId: () => attempt.current, canEdit: !accessDenied && state.status !== 'loading', hasUnsaved: ['dirty', 'saving', 'error', 'conflict'].includes(state.status) };
 }

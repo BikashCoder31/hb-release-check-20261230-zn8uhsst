@@ -1,4 +1,4 @@
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import Link from 'next/link';
 import { ArrowRight, CalendarDays, Gift, Heart, Package, Sparkles } from 'lucide-react';
 import { categoryImage } from '@/lib/catalog/category-presentation';
@@ -38,12 +38,12 @@ function CategoryCards({ entries }: { entries: readonly DiscoveryCategory[] }) {
           <Link key={entry.id} href={shopTaxonomyHref('category', entry.slug)} prefetch={false} data-media-frame="cover"
             className={`@container group relative isolate flex min-h-[11.875rem] min-w-0 flex-col justify-end overflow-hidden rounded-[22px] bg-[#e6d8c4] text-white ${wide || entries.length === 1 ? 'col-span-2' : ''} ${tall ? 'lg:row-span-2' : ''} ${entries.length === 1 ? 'lg:col-span-3' : ''} ${focus}`}>
             {image ? (
-              <Image data-media-mode="cover" src={image.src} alt="" fill
-                unoptimized={image.src.startsWith('/api/')}
+              // eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks.
+              <img loading="lazy" data-media-mode="cover" {...storefrontPhoto(image.src, 'card')} alt=""
                 sizes={wide
                   ? '(min-width: 1360px) 630px, (min-width: 1024px) calc(50vw - 57px), (min-width: 768px) calc(100vw - 96px), calc(100vw - 32px)'
                   : '(min-width: 1360px) 410px, (min-width: 1024px) 30vw, calc(50vw - 24px)'}
-                className="object-cover motion-safe:transition-transform motion-safe:group-hover:scale-[1.025]" />
+                className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:group-hover:scale-[1.025]" />
             ) : (
               <div className="absolute inset-0 grid place-items-center" aria-hidden="true">
                 <Package className="size-12 text-[#14213D]/65" />
@@ -126,8 +126,9 @@ function OccasionCards({ entries }: { entries: readonly OccasionRow[] }) {
             className={`@container relative isolate flex min-h-[140px] min-w-0 scroll-mt-44 flex-col gap-4 overflow-hidden rounded-[20px] px-3 py-4 md:min-h-[170px] md:gap-7 md:p-[22px] ${image ? 'justify-end bg-[#14213D] text-white' : `justify-between ${card}`} ${focus}`}>
             {image ? (
               <>
-                <Image src={image} alt="" fill unoptimized={image.startsWith('/api/')} data-media-mode="cover"
-                  sizes="(min-width: 1360px) 306px, (min-width: 1024px) 24vw, calc(50vw - 24px)" className="object-cover" />
+                {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+                <img loading="lazy" {...storefrontPhoto(image, 'card')} alt="" data-media-mode="cover"
+                  sizes="(min-width: 1360px) 306px, (min-width: 1024px) 24vw, calc(50vw - 24px)" className="absolute inset-0 size-full object-cover" />
                 <span className="absolute inset-0 bg-linear-to-t from-[#14213D]/95 via-[#14213D]/25 to-transparent" />
               </>
             ) : (
@@ -152,8 +153,9 @@ function InSeason({ occasion }: { occasion: OccasionRow }) {
   return (
     <section aria-labelledby="in-season-title" className="grid overflow-hidden rounded-[24px] bg-[#14213D] text-white lg:min-h-[360px] lg:grid-cols-[1.1fr_1fr]">
       <div className="relative min-h-[260px] overflow-hidden lg:min-h-[360px]" data-media-frame="cover">
-        <Image src={image} unoptimized={image.startsWith('/api/')} alt="" fill data-media-mode="cover"
-          sizes="(min-width: 1440px) 662px, (min-width: 1024px) 50vw, 100vw" className="object-cover" />
+        {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+        <img loading="lazy" {...storefrontPhoto(image, 'banner')} alt="" data-media-mode="cover"
+          sizes="(min-width: 1440px) 662px, (min-width: 1024px) 50vw, 100vw" className="absolute inset-0 size-full object-cover" />
       </div>
       <div className="flex flex-col items-start justify-center gap-3 px-5 py-[26px] md:p-9 lg:p-10">
         <span className="rounded-full bg-[#E8C27A] px-2.5 py-1 text-xs font-semibold text-[#14213D]">In season now</span>

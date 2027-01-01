@@ -19,6 +19,8 @@ void test('public prices use the chosen offer and show savings only for a higher
         import React from 'react';
         import { createRoot } from 'react-dom/client';
         import { StorefrontProductDetail } from './components/catalog/storefront-product-detail';
+        import { HomepageProductCard } from './components/homepage/homepage-products';
+        import homepage from './components/homepage/homepage.module.css';
         import { ProductCard } from './components/catalog/product-card';
         import { SavedProductGrid } from './components/account/saved-product-grid';
         import { CartOfferSavings } from './components/commerce/cart-offer-savings';
@@ -38,12 +40,14 @@ void test('public prices use the chosen offer and show savings only for a higher
         const product={id:'sample',nameEn:'Crochet flower key ring',pricePaisa:display.pricePaisa,
           compareAtPricePaisa:display.compareAtPricePaisa,priceFrom:display.from,preparationDays:2,
           media:[{id:'flower',altEn:'Pink flower key ring'}],inventoryQuantity:20,purchasable:true,
-          sellerId:'seller',tradingName:'Sample Crafts',descriptionEn:'One handmade flower key ring.',
+          sellerId:'seller',tradingName:'Sample Crafts',originDisclosure:'Bhaktapur, Nepal',descriptionEn:'One handmade flower key ring.',
           offerSet:{productId:'sample',versionId:'v1',details:{},orderable:true,display,offers,
             axes:varied?[{id:'colour',label:'Colour',values}]:[]}};
         const card={...product,name:product.nameEn,image:'/flower.svg',imageAlt:product.nameEn,
           slug:'sample',category:'Gift',price:'315'};
         const normal={...card,slug:'other',name:'Crochet flower charm',compareAtPricePaisa:null};
+        const savedItem=options.has('legacy') ? {...card,offerSet:null} :
+          options.has('oldpair') ? {...card,pricePaisa:30000,compareAtPricePaisa:60000} : card;
         const line={offerId:fixed.id,offerVersionId:fixed.versionId,publicVersionId:'published',
           pricePaisa:fixed.pricePaisa,quantity:2,inventoryQuantity:20,productStatus:'published',
           selectedOffer:fixed,currentChoice:{...fixed,publicVersionId:'published'}};
@@ -52,7 +56,11 @@ void test('public prices use the chosen offer and show savings only for a higher
           <section aria-label="More products" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <ProductCard product={card}/><ProductCard product={normal}/>
           </section>
-          <section aria-label="Saved products"><SavedProductGrid items={[card]}/></section>
+          <section aria-label="Homepage" className={homepage.page+' '+homepage.arrivals}>
+            <HomepageProductCard product={card}/>
+            <HomepageProductCard product={{...normal,originDisclosure:'Not yet confirmed'}}/>
+          </section>
+          <section aria-label="Saved products"><SavedProductGrid items={[savedItem]}/></section>
           {!varied && <section aria-label="Cart savings">
             <CartOfferSavings item={line}/>
             <CartOfferSavings item={{...line,publicVersionId:'stale'}}/>
@@ -60,6 +68,7 @@ void test('public prices use the chosen offer and show savings only for a higher
         </>);
       `,
     },
+    outfile: 'storefront.js',
     bundle: true,
     write: false,
     platform: 'browser',
@@ -122,12 +131,14 @@ void test('public prices use the chosen offer and show savings only for a higher
   async function visit(mode: string) {
     await page.goto('https://sample.test/products/keyring?' + mode);
     await page.addStyleTag({ content: styles.css });
-    await page.addScriptTag({ content: sample.outputFiles[0].text });
+    await page.addStyleTag({ content: sample.outputFiles.find(file=>file.path.endsWith('.css'))!.text });
+    await page.addScriptTag({ content: sample.outputFiles.find(file=>file.path.endsWith('.js'))!.text });
     await page.locator('[data-public-offer-price]').waitFor();
   }
   const price = page.getByLabel('Product options and price');
   const more = page.getByRole('region', { name: 'More products' });
   const cards = more.getByRole('link');
+  const home = page.getByRole('region',{ name: 'Homepage' }).getByRole('article');
   const saved = page.getByRole('region', { name: 'Saved products' });
   const cart = page.getByRole('region', { name: 'Cart savings' });
   const outputs = process.env.HB_BUYER_PRICE_PICTURES;
@@ -137,10 +148,18 @@ void test('public prices use the chosen offer and show savings only for a higher
         await page.setViewportSize({ width, height: 880 });
         await visit(mode);
         await page.evaluate(() =>
-          Promise.all(Array.from(document.images, (img) => img.decode())),
+          Promise.all(Array.from(document.images, (img) => {
+            // Full-page test pictures include cards below the lazy-load threshold.
+            img.loading = 'eager';
+            return img.decode();
+          })),
         );
         await page.screenshot({
           path: outputs + '-' + mode + '-' + width + '.png',
+          animations: 'disabled',
+        });
+        await home.first().screenshot({
+          path: outputs + '-home-' + mode + '-' + width + '.png',
           animations: 'disabled',
         });
         await more.screenshot({
@@ -158,13 +177,23 @@ void test('public prices use the chosen offer and show savings only for a higher
     );
     assert.equal(await page.locator('del').count(), 0);
   }
+  await visit('legacy&sale');
+  assert.match(await saved.innerText(),/37% OFF/);
+  await visit('oldpair&sale');
+  assert.doesNotMatch(await saved.innerText(),/NPR 500|NPR 600|OFF|You save/);
   await visit('partial');
   assert.match(
     (await price.innerText()).replace(/\s+/g, ' '),
     /NPR 765\.50\s*NPR 1,000\s*23\.5% OFF\s*You save NPR 234\.50\./,
   );
   await visit('sale');
-  for (const area of [price, cards.first(), saved]) {
+  assert.match(await home.first().innerText(),/On sale/i);
+  assert.doesNotMatch(await home.last().innerText(),/On sale|origin|not yet confirmed|% off/i);
+  for (const card of [home.first(), cards.first(), saved]) {
+    assert.match(await card.innerText(),/Origin · Bhaktapur, Nepal/);
+    assert.doesNotMatch(await card.innerText(),/seller[ -]declared/i);
+  }
+  for (const area of [price, home.first(), cards.first(), saved]) {
     assert.match(
       (await area.innerText()).replace(/\s+/g, ' '),
       /NPR 315\s*NPR 500\s*37% OFF\s*You save NPR 185\./,
@@ -184,6 +213,8 @@ void test('public prices use the chosen offer and show savings only for a higher
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    assert.equal(await home.first().evaluate(el=>el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await home.first().locator('del').isVisible(),true);
     if (width < 1024)
       assert.match(
         await page.locator('h1').first().locator('..').innerText(),

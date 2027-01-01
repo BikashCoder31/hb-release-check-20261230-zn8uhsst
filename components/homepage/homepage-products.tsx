@@ -1,10 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import Link from 'next/link';
 import { ArrowDown, ArrowRight, Heart } from 'lucide-react';
 import { WishlistButton } from '@/components/account/wishlist-button';
+import { ProductCardOrigin } from '@/components/catalog/product-card-origin';
 import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { SellerDisclosure } from '@/components/commerce/seller-disclosure';
 import type { HomepageProduct } from '@/lib/db/repositories/products';
@@ -40,22 +41,23 @@ export function HomepageProductCard({
 
   return (
     <article aria-label={product.name} className={styles.product + (rank ? ' ' + styles.ranked : '')}>
-      <Link href={'/products/' + encodeURIComponent(product.slug)} className={styles.productLink}>
+      <Link prefetch={false} href={'/products/' + encodeURIComponent(product.slug)} className={styles.productLink}>
         {rank ? (
           <div data-media-frame="cover" className={mediaFrameClass('cover', `aspect-[3/4] ${styles.photo}`)}>
-            <Image data-media-mode="cover" src={product.image} alt={product.imageAlt} fill sizes={rankedSizes}
-              unoptimized={product.image.startsWith('/api/')} className={mediaObjectClass('cover')} />
+            {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+            <img loading="lazy" data-media-mode="cover" {...storefrontPhoto(product.image, 'card')} alt={product.imageAlt} sizes={rankedSizes} className={mediaObjectClass('cover')} />
             <span className={styles.rank} aria-hidden="true">{rank}</span>
           </div>
         ) : (
           <div data-media-frame="contain" className={mediaFrameClass('contain', `aspect-square ${styles.photo}`)}>
-            <Image data-media-mode="contain" src={product.image} alt={product.imageAlt} fill sizes={arrivedSizes}
-              unoptimized={product.image.startsWith('/api/')} className={mediaObjectClass('contain')} style={{ objectFit: 'contain' }} />
+            {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+            <img loading="lazy" data-media-mode="contain" {...storefrontPhoto(product.image, 'card')} alt={product.imageAlt} sizes={arrivedSizes} className={mediaObjectClass('contain')} style={{ objectFit: 'contain' }} />
             {tag.label ? <span className={styles.tag} data-label={tag.tone}>{tag.label}</span> : null}
           </div>
         )}
         <h3>{product.name}</h3>
         {product.tradingName ? <p>by {product.makerName ?? product.tradingName}</p> : null}
+        <ProductCardOrigin value={product.originDisclosure} />
         <div className={styles.price}>
           {product.pricePaisa == null ? 'Price unavailable' : (
             <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />
@@ -117,14 +119,14 @@ export function HomepageNewArrivals({
         </div>
         {visible.length ? (
           <>
-            {savedIds === null ? <p>We couldn’t load your saved items. <Link href="/account/wishlist">Open your wishlist</Link></p> : null}
+            {savedIds === null ? <p>We couldn’t load your saved items. <Link prefetch={false} href="/account/wishlist">Open your wishlist</Link></p> : null}
             <p className="sr-only" aria-live="polite">{visible.length} {visible.length === 1 ? 'product' : 'products'}</p>
             <div className={styles.arrivals}>
               {visible.map(product => <HomepageProductCard key={product.id} product={product} saved={savedIds?.includes(product.id)}
                 signInHref={signInHref} canSave={savedIds !== null} />)}
             </div>
             <div className="mt-8 flex justify-center">
-              <Link href={'/shop?' + moreParams.toString()} className={styles.outlinedButton}>
+              <Link prefetch={false} href={'/shop?' + moreParams.toString()} className={styles.outlinedButton}>
                 See all new arrivals <ArrowRight size={17} aria-hidden="true" />
               </Link>
             </div>
@@ -133,7 +135,7 @@ export function HomepageNewArrivals({
           <div className="rounded-2xl border bg-white p-6">
             <h3 className="font-heading text-2xl">Fresh finds are on the way.</h3>
             <p className="mt-2">New products will appear here as soon as they’re ready to shop.</p>
-            <Link href="#categories" className={styles.more}>Explore craft categories <ArrowDown size={16} aria-hidden="true" /></Link>
+            <Link prefetch={false} href="#categories" className={styles.more}>Explore craft categories <ArrowDown size={16} aria-hidden="true" /></Link>
           </div>
         )}
       </div>

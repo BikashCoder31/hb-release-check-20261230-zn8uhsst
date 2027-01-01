@@ -41,11 +41,11 @@ function Ownership({task,actorId}:{task:NativeReviewTask;actorId:string}){
  {hasPending?<button disabled={busy} onClick={()=>{if(pending.current)void assign(pending.current.ownerId);}} className="rounded border px-3 py-2 max-md:min-h-11">Retry the same assignment</button>:<div className="flex gap-2 max-md:flex-wrap"><button disabled={busy||reason.trim().length<10} onClick={()=>void assign(actorId)} className="rounded border px-3 py-2 max-md:min-h-11">Take ownership</button>{task.ownerId?<button disabled={busy||reason.trim().length<10} onClick={()=>void assign(null)} className="rounded border px-3 py-2 max-md:min-h-11">Release assignment</button>:null}</div>}
  {message?<output className="block">{message}</output>:null}<p className="text-xs text-muted-foreground">Assignment preserves the original case age. It does not approve evidence or grant decision authority.</p></div></details>;
 }
-type ReviewQueueProps={tasks:readonly Task[];actorId:string;unavailable?:boolean;observedAt?:number;partialSources?:readonly string[];sellerDirectoryAvailable?:boolean;sellerRole?:'admin'|'super_admin'};
+type ReviewQueueProps={reviewerNames?:Record<string,string>;tasks:readonly Task[];actorId:string;unavailable?:boolean;observedAt?:number;partialSources?:readonly string[];sellerDirectoryAvailable?:boolean;sellerRole?:'admin'|'super_admin'};
 export function SharedReviewQueue(props:ReviewQueueProps){
  return <ReviewQueue key={props.actorId} {...props}/>;
 }
-function ReviewQueue({tasks,actorId,unavailable=false,observedAt:providedObservedAt,partialSources=[],sellerDirectoryAvailable=false,sellerRole}:ReviewQueueProps){
+function ReviewQueue({tasks,actorId,reviewerNames={},unavailable=false,observedAt:providedObservedAt,partialSources=[],sellerDirectoryAvailable=false,sellerRole}:ReviewQueueProps){
  const pathname=usePathname(),routeParams=useSearchParams(),query=useSyncExternalStore(subscribeFilters,currentSearch,()=>routeParams.toString()),params=new URLSearchParams(query),filters=readReviewQueueFilters(params);
  const [mountedAt]=useState(()=>Date.now()),observedAt=providedObservedAt??mountedAt;
  const active=tasks.filter(t=>reviewTaskOpen(t)&&(filters.type==='all'||filters.type===t.sourceType)),matching=filterReviewQueue(tasks,actorId,filters,observedAt),pageCount=Math.max(1,Math.ceil(matching.length/20)),currentPage=Math.min(filters.page,pageCount);
@@ -77,6 +77,7 @@ function ReviewQueue({tasks,actorId,unavailable=false,observedAt:providedObserve
  }
  const visible = groupDocuments ? [...groups.values()].flat() : pageRows;
  const owners=[...new Set(tasks.flatMap(task=>task.ownerId?[task.ownerId]:[]))].sort();
+ const labels=new Map(owners.map((id,index)=>[id,Object.hasOwn(reviewerNames,id)?reviewerNames[id]:'Staff member '+(index+1)]));
  return <section id="seller-review-queue" className="min-w-0 space-y-4 rounded-2xl border bg-card p-5" aria-labelledby="shared-review-heading">
   <h2 id="shared-review-heading" tabIndex={-1} className="font-heading text-2xl">{sellerHeading ?? (filters.type==='seller_document'?'Documents':filters.type==='document_change'?'Updated documents':'Shared review queue')}</h2>
   {partialSources.length?<div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
@@ -99,7 +100,7 @@ function ReviewQueue({tasks,actorId,unavailable=false,observedAt:providedObserve
    <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
     <label className="min-w-0 text-sm">Department<select value={filters.department} onChange={event=>change({department:event.target.value})} className={control}><option value="all">All permitted departments</option>{reviewDepartments.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
     <label className="min-w-0 text-sm">Type<select value={filters.type} onChange={event=>change({type:event.target.value})} className={control}><option value="all">All permitted types</option>{Object.entries(names).filter(([type])=>tasks.some(task=>reviewTaskDisplayType(task)===type)).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
-    <label className="min-w-0 text-sm">Owner<select value={filters.owner} onChange={event=>change({owner:event.target.value})} className={control}><option value="all">All owners</option><option value="me">Assigned to me</option><option value="unassigned">Unassigned</option>{owners.filter(owner=>owner!==actorId).map(owner=><option key={owner} value={owner}>{owner}</option>)}</select></label>
+    <label className="min-w-0 text-sm">Owner<select value={filters.owner} onChange={event=>change({owner:event.target.value})} className={control}><option value="all">All owners</option><option value="me">Assigned to me</option><option value="unassigned">Unassigned</option>{owners.filter(owner=>owner!==actorId).map(owner=><option key={owner} value={owner}>{labels.get(owner)}</option>)}</select></label>
     <label className="min-w-0 text-sm">Priority<select value={filters.priority} onChange={event=>change({priority:event.target.value})} className={control}><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="overdue">Overdue staff action</option><option value="recorded">Recorded priority review</option><option value="routine">Routine or waiting</option></select></label>
    </div>
    <RecordedDateRangeFields
@@ -119,6 +120,7 @@ function ReviewQueue({tasks,actorId,unavailable=false,observedAt:providedObserve
    <output className="block text-sm">{matching.length} matching tasks · Page {currentPage} of {pageCount}</output>
    {matching.length?<ul className={sellerHeading ? 'min-w-0 divide-y border-t' : 'grid min-w-0 gap-3 lg:grid-cols-2'}>{visible.map((task,index)=>{
     const previous = visible[index-1];
+    const team=task.sourceType==='team_governance' && !('finance' in task);
     const shop = groupDocuments && !('finance' in task) && task.sellerName &&
       (!previous || 'finance' in previous || !task.sellerId || previous.sellerId !== task.sellerId) ? task.sellerName : null;
     const priority=reviewPriority(task,observedAt),due=reviewDueAt(task),back=`${returnTo}#review-task-${encodeURIComponent(task.id)}`;
@@ -127,17 +129,18 @@ function ReviewQueue({tasks,actorId,unavailable=false,observedAt:providedObserve
      {shop && <p className="mb-3 rounded-lg bg-muted/60 px-3 py-2 font-semibold">{shop}</p>}
      {priority.key!=='routine'?<p className="text-xs font-semibold">{priority.label}</p>:null}<h3 className="font-semibold">{groupDocuments && !('finance' in task) && task.sellerName
       ? (task.recordTitle || names[task.sourceType]) + ' · ' + (task.sourceStatus==='verified' ? 'Checked' : task.uploadAt ? 'Updated' : task.sourceType==='document_change' ? 'Change requested' : task.sourceStatus==='pending' ? 'New' : task.sourceStatus.replaceAll('_',' '))
-      : reviewTaskLabel(task) + ' · ' + reviewTitle(task)}</h3>
-     <ActivityLine actorId={actorId} activity={reviewActivity(task)} linkSelector="[data-review-open]" overdue={priority.key==='urgent'&&reviewOverdue(task,observedAt)}/>
-     <p className="text-sm">{task.status.replaceAll('_',' ')} · {!('finance' in task) && task.categoryReviewPending ? 'category check' : task.sourceStatus.replaceAll('_',' ')} · Next: {task.nextActor==='You'?'Seller':task.nextActor}</p>
+      : task.sourceType==='team_governance' ? reviewTitle(task) : reviewTaskLabel(task) + ' · ' + reviewTitle(task)}</h3>
+     <ActivityLine unreadLabel={team?"Unread":undefined} actorId={actorId} activity={reviewActivity(task)} linkSelector="[data-review-open]" overdue={priority.key==='urgent'&&reviewOverdue(task,observedAt)}/>
+     {team ? <p className="text-sm">{task.status==='awaiting_review'?'Needs action':reviewTaskOpen(task)?'Waiting for a reply':task.status==='completed'?'Completed':'No action needed'}</p> :
+     <p className="text-sm">{task.status.replaceAll('_',' ')} · {!('finance' in task) && task.categoryReviewPending ? 'category check' : task.sourceStatus.replaceAll('_',' ')} · Next: {task.nextActor==='You'?'Seller':task.nextActor}</p>}
      <p className="text-sm">
        {reviewActivity(task).at!==task.startedAt?<>Opened {sellerDate(task.startedAt)} · </>:null}
        {due===null?'No current agreed response deadline':`${reviewHasNextUpdate(task)?'Recorded next update':'Original response target'} ${sellerDate(due)}`}
        {due!==null&&reviewOverdue(task,observedAt)?<strong className="text-red-800"> · {taskDuration(observedAt-due)} overdue</strong>
          :reviewTaskOpen(task)&&observedAt>=task.startedAt?' · Open for '+taskDuration(observedAt-task.startedAt):null}
      </p>
-     <p className="text-sm">{!reviewHasAssignment(task)?'Open the payment record to see who can act':task.ownerId===actorId?'Assigned to you':task.ownerId?`Assigned reviewer: ${task.ownerId}`:'Nobody assigned yet'}</p>
-     <Link data-review-open className="section-link inline-flex min-h-11 items-center" href={full?.href ?? taskHref(task,back)} onClick={()=>remember(task)}>{full?.label ?? 'Open review'} →</Link>
+     <p className="text-sm">{!reviewHasAssignment(task)?'Open the payment record to see who can act':task.ownerId===actorId?'Assigned to you':task.ownerId?'Assigned to '+labels.get(task.ownerId):'Nobody assigned yet'}</p>
+     <Link data-review-open className="section-link inline-flex min-h-11 items-center" href={full?.href ?? taskHref(task,back)} onClick={()=>remember(task)}>{full?.label ?? (team ? task.teamTask?.action : undefined) ?? 'Open review'} →</Link>
      {full && <Link className="section-link mx-2 inline-flex min-h-11 items-center" href={taskHref(task,back)} onClick={()=>remember(task)}>View shop</Link>}{' '}
      {!('finance'in task)?<Link className="section-link inline-flex min-h-11 items-center" href={withAdminReturnTo('/admin/review-tasks/'+encodeURIComponent(task.id)+'/history',back)} onClick={()=>remember(task)}>{reviewTaskCanAssign(task)?'Assignment history and handover':'Assignment history'}</Link>:null}
      {!('finance'in task)&&reviewTaskCanAssign(task)?<Ownership key={`${actorId}:${task.id}`} task={task} actorId={actorId}/>:null}

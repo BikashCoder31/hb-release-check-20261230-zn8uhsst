@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { SellerAccountMenu } from './seller-account-menu';
 import { usePathname } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
@@ -33,6 +34,7 @@ type NavigationProps = {
   previewShopHref?: string | null;
   shopLive?: boolean;
   shopPhoto?: ReactNode;
+  menuOwner?: string;
   signOut?: string;
   addProductHref?: string;
   openOrderCount?: number | null;
@@ -106,7 +108,7 @@ function WorkspaceLinks({ pathname, canReplyToReviews, orderCount, label, close 
   </nav>;
 }
 
-function SellerAccountMenu({ name, initials, signOut, securityHref }: { name: string; initials: string; signOut?: string; securityHref: string }) {
+function BasicSellerAccountMenu({ name, initials, signOut, securityHref }: { name: string; initials: string; signOut?: string; securityHref: string }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const close = () => { if (menu.current) menu.current.open = false; };
@@ -146,7 +148,7 @@ function SellerAccountMenu({ name, initials, signOut, securityHref }: { name: st
 
 export function SellerNavigationView({
   pathname, tradingName, sellerId, canReplyToReviews, publicShopHref, previewShopHref, shopLive = false, shopPhoto,
-  signOut, addProductHref, openOrderCount, notifications, brand, desktopBrand, mode, hasSecurityWorkspaceRole,
+  signOut, addProductHref, openOrderCount, notifications, brand, desktopBrand, mode, hasSecurityWorkspaceRole, menuOwner,
 }: NavigationProps & { pathname: string }) {
   const name = tradingName.trim() || 'Your shop';
   const securityHref = hasSecurityWorkspaceRole ? '/security?return_to=%2Fseller' : '/account/security';
@@ -162,6 +164,7 @@ export function SellerNavigationView({
   const dialogId = useId();
   const titleId = useId();
   const close = () => dialog.current?.close();
+  useEffect(() => { dialog.current?.close(); }, [pathname]);
   useEffect(() => {
     if (mode === 'sidebar') return;
     const desktop = window.matchMedia('(min-width: 64rem)');
@@ -180,14 +183,17 @@ export function SellerNavigationView({
             <span className="min-w-0"><strong className="block wrap-anywhere leading-tight">{name}</strong>
               <span className="block text-xs font-semibold text-[#A8232E]">Seller Studio</span></span>
           </Link>
-          {shopHref ? <Link href={shopHref} className="header-action hidden lg:inline-flex"><Eye className="size-4" aria-hidden="true" />View shop</Link> : null}
+          {!menuOwner && shopHref ? <Link href={shopHref} className="header-action hidden lg:inline-flex"><Eye className="size-4" aria-hidden="true" />View shop</Link> : null}
           {notifications}
           <div className="hidden items-center gap-2 lg:flex">
             {sellerId || current?.id !== 'home' ? <Link href={productHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#A8232E] px-4 text-sm font-semibold text-white hover:bg-[#8D1D27]">
               <PrimaryIcon className="size-4" aria-hidden="true" />{primaryLabel}
             </Link> : null}
-            <SellerAccountMenu name={name} initials={initials} signOut={signOut} securityHref={securityHref} />
+            {!menuOwner && <BasicSellerAccountMenu key={pathname} name={name} initials={initials} signOut={signOut} securityHref={securityHref} />}
           </div>
+          {menuOwner && <SellerAccountMenu key={menuOwner + ':' + (sellerId ?? '') + ':' + pathname}
+            actorId={menuOwner} sellerId={sellerId} name={name} initials={initials} photo={shopPhoto}
+            publicHref={publicHref} securityHref={securityHref} signOut={<SellerSignOut action={signOut} />} />}
           <button type="button" data-mobile-shortcut="menu" aria-label="Open seller menu" aria-haspopup="dialog"
             aria-controls={dialogId} onClick={() => dialog.current?.showModal()} className="grid size-11 shrink-0 place-items-center rounded-lg lg:hidden">
             <Menu className="size-5" aria-hidden="true" />

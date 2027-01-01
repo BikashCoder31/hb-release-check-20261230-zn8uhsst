@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import {completeVersionFixture} from './helpers/complete-version-fixture';
 import {readyRegisteredSeller} from './helpers/ready-registered-seller';
 import {createIncentiveDb} from './helpers/incentive-db';
+import { activatedLiveMakerFixture } from './helpers/activated-live-maker-fixture';
+import { nativeFinanceClone } from './helpers/native-finance-clone';
+import { localPricingDatabase } from '../lib/staging/local-pricing-database';
 import { readFile } from 'node:fs/promises';
 import {DatabaseSync,type SQLInputValue} from 'node:sqlite';
 import test from 'node:test';
 import { companyDetails } from '../lib/content/company-details';
+import { listPublishedProductsByMaker, listWishlist, setWishlistItem } from '../lib/db/repositories/customers';
 import { listHomepageMakers } from '../lib/homepage/homepage-storefront-data';
 
 import {
@@ -15,6 +19,7 @@ import {
   listHomepagePromotedProducts,
   listHomepageTopProducts,
   listPublishedProducts,
+  readPublishedPage,
   setHomepageProductVisibility,
 } from '../lib/db/repositories/products';
 
@@ -184,6 +189,14 @@ void test('homepage collections use only real eligible listings and truthful ran
     assert.equal(latest[0].tradingName, 'Fictional Shop', 'The approved public name is authoritative over a private legacy name.');
     assert.equal(latest[0].label, 'New');
     assert.equal(latest[0].id, 'newest');
+    await setWishlistItem(fixture.database,{userId:'customer',productId:'newest',saved:true,now:fixture.now});
+    const wishlist = await listWishlist(fixture.database,'customer');
+    const shop = await listPublishedProductsByMaker(fixture.database,'registered');
+    for (const rows of [latest,wishlist,shop]) {
+      const card = rows.find(row => row.id === 'newest');
+      assert.equal(card?.pricePaisa,125000);
+      assert.equal(card?.compareAtPricePaisa,150000);
+    }
     assert.equal(latest[0].categorySlug, 'home-decor');
     assert.equal(makers.find(maker => maker.id === 'registered')?.image?.src, '/api/product-media/media-sold-out');
     assert.ok(makers.every(maker => maker.id !== 'disabled-seller'));
@@ -205,6 +218,39 @@ void test('homepage and shop queries stay within native D1 expression limits', a
     assert.deepEqual(await listPublishedProducts(fixture.db, { sort: 'price-low' }), []);
   } finally {
     await fixture.dispose();
+  }
+});
+
+void test('native homepage sections keep the customer price with an active managed maker', async t => {
+  const source = await activatedLiveMakerFixture('home-pricing', false, {
+    initialOffer: { price: '400', stockIntent: '9' },
+  });
+  t.after(() => source.dispose());
+  const now = Date.now();
+  source.sqlite.prepare(`INSERT INTO promotions(id,name_en,name_ne,status,placement,starts_at,ends_at,created_at,created_by,note,created_request_id,updated_at)
+    VALUES ('home-offer','Fictional offer','काल्पनिक','active','homepage',?,?,?,'reviewer','Fictional placement','home-offer',?)`)
+    .run(now - 1000, now + 60000, now, now);
+  source.sqlite.prepare("INSERT INTO promotion_products(promotion_id,product_id,sort_order) VALUES ('home-offer',?,0)").run(source.productId);
+  const native = await nativeFinanceClone(source.sqlite);
+  t.after(() => native.dispose());
+  const priced = localPricingDatabase(native.db, {
+    HASTABAZAAR_VARIANT_PRICING: 'on', HASTABAZAAR_RUNTIME_ENV: 'local_staging',
+    APP_ORIGIN: 'http://localhost:3018', NODE_ENV: 'development',
+  });
+  for (const db of [native.db, priced]) {
+    const latest = await listHomepageLatestProducts(db);
+    const promoted = await listHomepagePromotedProducts(db, now);
+    const promotions = await listActiveHomepagePromotions(db, now);
+    assert.deepEqual(await listHomepageTopProducts(db, { now }), []);
+    assert.equal(promotions[0]?.productCount, 1);
+    assert.equal(promoted[0]?.id, source.productId);
+    assert.equal(promoted[0]?.pricePaisa, latest.find(item => item.id === source.productId)?.pricePaisa);
+    const price = db === priced ? 48000 : 40000;
+    assert.equal(promoted[0]?.pricePaisa, price);
+    const atLimit = await readPublishedPage(db, { maximumPricePaisa: price, withPhoto: true });
+    assert.equal(atLimit.products.find(item => item.id === source.productId)?.pricePaisa, price);
+    const belowLimit = await readPublishedPage(db, { maximumPricePaisa: price - 100, withPhoto: true });
+    assert.ok(!belowLimit.products.some(item => item.id === source.productId));
   }
 });
 

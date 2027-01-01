@@ -51,7 +51,7 @@ void test('the shared review queue uses AD by default and filters the same Nepal
   }).map(([id, startedAt]) => ({
     id, startedAt, sourceId: id, sourceType: 'seller_document',
     sourceRevision: 'v1', dueAt: null, calendarVersion: 'continuous-v1',
-    hasDeadline: 0, ownerId: null, revision: 0, orderId: null, priority: false,
+    hasDeadline: 0, ownerId: id==='first' ? 'a'.repeat(64) : null, revision: 0, orderId: null, priority: false,
     backupId: null, status: 'awaiting_review', sourceStatus: 'submitted',
     triagedAt: null, nextActor: 'Hastabazaar', sellerId: null, sellerName: null,
     nextUpdateAt: null,
@@ -64,7 +64,7 @@ void test('the shared review queue uses AD by default and filters the same Nepal
       contents: `import {createRoot} from 'react-dom/client';
         import {SharedReviewQueue} from './components/admin/shared-review-queue';
         createRoot(document.getElementById('root')).render(
-          <SharedReviewQueue tasks={${JSON.stringify(tasks)}} actorId="fixture-reviewer" />
+          <SharedReviewQueue tasks={${JSON.stringify(tasks)}} actorId="fixture-reviewer" reviewerNames={{['a'.repeat(64)]: 'Rita Rai'}} />
         );`,
     },
     bundle: true,
@@ -106,6 +106,9 @@ void test('the shared review queue uses AD by default and filters the same Nepal
       assert.deepEqual(errors, []);
       throw error;
     }
+    assert.equal(await page.getByText('Assigned to Rita Rai',{exact:true}).count(),1);
+    assert.equal(await page.locator('option',{hasText:'Rita Rai'}).count(),1);
+    assert.equal((await page.locator('body').innerText()).includes('a'.repeat(64)),false);
     assert.equal(await calendar.count(), 1, 'The queue should offer a date calendar choice.');
     assert.equal(await calendar.inputValue(), 'ad');
     assert.equal(await page.getByLabel('Opened from (AD)', { exact: true }).inputValue(), '2026-11-18');

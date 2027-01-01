@@ -1,3 +1,4 @@
+import { showControl } from '@/lib/control-centre/access';
 import { registrationEntry } from '@/lib/managed-commerce/conversion-queue';
 import { conversionRuntime, upgradeEnvironment } from '@/lib/managed-commerce/upgrade-environment';
 import { env } from 'cloudflare:workers';
@@ -23,12 +24,13 @@ export default async function SellerRegistrationPage() {
   const db = requireDatabase(env as unknown as { DB?: D1Database });
   const now = registrationObservedAt();
   const environment = upgradeEnvironment();
-  const [page, accountEmailVerified, checklist, registration] = await Promise.all([
+  const [page, accountEmailVerified, checklist, registration, earlyBankDetails] = await Promise.all([
     readRegistrationPageEvidence(db, viewer, now),
     hasVerifiedRegistrationEmail(db, viewer, viewer.email.toLowerCase()),
     viewer.sellerId ? getSellerChecklist(db, viewer.sellerId, { ownerId: viewer.userId, audience: 'seller', now }) : emptySellerChecklist(),
     viewer.sellerId ? registrationEntry(db,{sellerId:viewer.sellerId,actorId:viewer.userId,
       native:conversionRuntime(environment), environment}).catch(()=>null) : null,
+    !viewer.sellerId && showControl(db,'earlyBankDetails'),
   ]);
   const { record, terms, documents, lockedKinds, initial } = page;
   const applicant = !viewer.approvedSeller && Boolean(viewer.sellerId);
@@ -60,7 +62,7 @@ export default async function SellerRegistrationPage() {
         {documents && <a href="#document-history-title" className="section-link min-h-11">Request a change to verified details</a>}
       </nav>}
       {initial?.editable || !viewer.sellerId ? (
-        <SellerRegistrationIntakeForm workspace accountId={viewer.userId} accountEmail={viewer.email} initial={initial}
+        <SellerRegistrationIntakeForm workspace earlyBankDetails={earlyBankDetails} accountId={viewer.userId} accountEmail={viewer.email} initial={initial}
           verifiedEmails={accountEmailVerified ? [viewer.email.toLowerCase()] : undefined}
           lockedFields={protectedRegistrationFields(lockedKinds, page.reviewedNumber)} lockedDocumentKinds={lockedKinds}
           managedTerms={terms.managed.status === 'ready' ? terms.managed.terms : undefined}

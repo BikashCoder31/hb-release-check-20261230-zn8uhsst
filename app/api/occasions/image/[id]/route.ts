@@ -3,5 +3,5 @@ import { publishedTaxonomyImageRequest } from '@/lib/catalog/taxonomy-image-rout
 export const dynamic = 'force-dynamic';
 
 export function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return publishedTaxonomyImageRequest('occasion', params);
+  return publishedTaxonomyImageRequest('occasion', params, _request);
 }

@@ -53,6 +53,7 @@ async function keyring(original: string, variants = false) {
     [],
     {
       nameEn: 'Fictional flower doll key ring',
+      countryOfOrigin: 'Bhaktapur, Nepal',
       unitContents: 'One key ring',
       inventoryQuantity: '20',
       returnEligible: 'no',
@@ -177,6 +178,14 @@ for (const original of ['', '500']) {
         assert.equal(first.compareAtPricePaisa, null);
         assert.equal(first.pricePaisa, 31500);
         const draft = await f.owner();
+        // Older published items can have an origin on file with no verification yet.
+        const id = draft.publication!.productId;
+        f.sqlite.prepare("UPDATE products SET origin_evidence_status='unverified' WHERE id=?").run(id);
+        const origin = () => f.sqlite.prepare(
+          'SELECT country_of_origin, origin_evidence_status, origin_evidence_reference FROM products WHERE id=?',
+        ).get(id);
+        const before = origin();
+        assert.equal(before?.country_of_origin, 'Bhaktapur, Nepal');
         assert.equal(draft.publication?.current?.offers[0].compareAt, '');
         assert.equal(draft.offers.offers[0].compareAt, original);
         await assert.rejects(f.propose('300.00', ''), /actual selling|change/i);
@@ -196,6 +205,7 @@ for (const original of ['', '500']) {
         assert.equal((await f.priceNow()).compareAtPricePaisa, null);
         await f.publish();
         const sale = await f.priceNow();
+        assert.deepEqual(origin(), before, 'A price-only review must preserve origin and its status');
         assert.equal(sale.pricePaisa, first.pricePaisa);
         assert.equal(sale.compareAtPricePaisa, 50000);
         assert.deepEqual(

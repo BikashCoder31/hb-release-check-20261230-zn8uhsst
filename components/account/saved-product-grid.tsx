@@ -5,6 +5,8 @@ import { CollectionPicker } from './collection-picker';
 import { WishlistButton } from '@/components/account/wishlist-button';
 import { AddSavedToBag } from '@/components/account/add-saved-to-bag';
 import type { WishlistProductRow } from '@/lib/db/repositories/customers';
+import { fullProductOriginal } from '@/lib/products/offer-price-display';
+import { ProductCardOrigin } from '@/components/catalog/product-card-origin';
 import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { mediaFrameClass, mediaObjectClass, mediaSizes } from '@/lib/media/responsive-media';
 
@@ -41,10 +43,11 @@ export function SavedProductGrid({ items, collection }: {
             <div className="min-w-0 flex-1">
               <Link href={href} className="block min-h-11 rounded-md text-sm leading-snug focus-visible:outline-2 focus-visible:outline-[#a8232e]">
                 <span className="block break-words font-semibold">{item.nameEn}</span>
+                <ProductCardOrigin value={item.originDisclosure} />
                 <span className="mt-0.5 block text-[#465573]">
                   {item.pricePaisa === null ? 'Price unavailable' : (
                     <StorefrontPrice pricePaisa={item.pricePaisa} from={item.priceFrom}
-                      originalPaisa={item.offerSet?.display.pricePaisa === item.pricePaisa ? item.offerSet.display.compareAtPricePaisa : null} />
+                      originalPaisa={fullProductOriginal(item)} />
                   )}
                 </span>
               </Link>

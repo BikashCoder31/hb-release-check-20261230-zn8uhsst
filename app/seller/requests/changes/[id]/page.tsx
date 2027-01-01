@@ -24,9 +24,10 @@ export default async function SellerProtectedChangePage({params}:{params:Promise
       <p>Existing orders keep their original obligations and any separate restrictions. A document decision does not execute a bank transfer.</p>
       <p>Next action: {workspace.permission?'supply only the permitted replacement fields and evidence.':record.status==='open'?'Hastabazaar must review the current scope or replacement.':holds.length?'Hastabazaar must record the remaining hold disposition and readiness outcome.':'see the recorded outcome and any other outstanding requests.'}</p>
     </section>
-    {record.kind==='bank'?<SellerBankDetailsForm accountId={viewer.userId} caseId={id} defaults={workspace.bank?.current?.details} allowedFields={workspace.permission?JSON.parse(workspace.permission.scope) as string[]:undefined}/>:null}
+    {record.firstBankReview ? <Link href="/seller/finance#bank-details" className="section-link underline">Manage your bank document in Earnings →</Link> :
+      record.kind==='bank'?<SellerBankDetailsForm accountId={viewer.userId} caseId={id} defaults={workspace.permission?workspace.bank?.current?.details:undefined} allowedFields={workspace.permission?JSON.parse(workspace.permission.scope) as string[]:undefined}/>:null}
     {record.kind==='identity'&&workspace.permission?<ProtectedIdentityForm caseId={id} permissionId={workspace.permission.id} accountId={viewer.userId} fields={workspace.fields} defaults={workspace.identity} evidenceKinds={workspace.possibleEvidence}/>:null}
-    {['open','rejected'].includes(record.status)?<ProtectedChangeWithdrawal caseId={id} version={record.version} accountId={viewer.userId}/>:null}
+    {!record.firstBankReview&&['open','rejected'].includes(record.status)?<ProtectedChangeWithdrawal caseId={id} version={record.version} accountId={viewer.userId}/>:null}
     <section className="space-y-3 rounded-xl border p-5"><h2 className="font-heading text-xl">Case history</h2><ol className="space-y-3">{workspace.history.map(event=><li key={event.id}><p>{event.action.replaceAll('_',' ')} · {date(event.createdAt)}</p><p>{event.reason}</p></li>)}</ol></section>
     <SellerDocumentHistory workspace={workspace.evidence}/>
   </div>;

@@ -10,8 +10,27 @@ For new changes approved by two people, **History** shows who requested and who 
 
 ## What this local version controls
 
-The 80 controls below have separate settings in each environment. Twenty-one start off. A new shop starts with manual opening. Seller registration is free by default. Staff help with activation is available only after registration opens and the owner invites someone. The practice and real registration settings are separate.
+The 87 controls below have separate settings in each environment. Twenty-one start off. A new shop starts with manual opening. Seller registration is free by default. Staff help with activation is available only after registration opens and the owner invites someone. The practice and real registration settings are separate.
 
+- **[Update 14 · Website performance](http://localhost:3018/admin/control-centre?update=14)** shows recent page times and photo work. Choose **Manage** to adjust photo quality, public page work, quiet hours and warning levels. Older photo preparation and CDN sharing start off. Keep them off until the host is ready. [See timing, recovery and hosting checks](../performance/README.md).
+
+Under **Settings → Control Centre → Update 14 → Customers**, a Super Admin can change **Account dropdown**. It starts on for everyone signed in. Seller links follow shop access. Staff links also need **Staff link in the shop**. Pause it to open the dashboard directly. Sign out stays on the dashboard. Changes apply when the header next loads, now or after the scheduled time in Nepal. A newer choice replaces an older plan. Check **History** and turn the menu back on to restore it. Orders and sign-ins stay as they are.
+
+In **Settings → Control Centre → Update 14 → Sellers**, a Super Admin can manage **Seller Studio account menu**. It starts on for both types of seller. Choose all shops or selected shops and tick the shortcuts to show. A new applicant without a saved shop uses the all-shops setting. Account security and sign out stay available. The separate daily menu and all existing applications, reviews, permissions, bank checks, orders and payout holds stay in place.
+
+- Choose a shop view, profile or registration, bank details, documents, reminders, help, shopping, products and staff shortcuts. Bank reminders follow the existing start time and bank access rules. Admin links also require current staff access and **Staff link in the shop**. Sellers only see a public link when their shop is public. A private preview stays inside Seller Studio.
+- Apply now or schedule changes in Nepal time. Reopen the menu to check the latest choices. Reload Seller Studio after switching between the simple and full menus. A newer decision replaces the earlier plan. Open **History** to check past choices, then save the choices you want again to restore them.
+
+Under **Settings → Control Centre → Update 14 → Sellers**, a Super Admin can change three bank settings. All three start on. Changes apply now or at the scheduled Nepal time. Check **History** for the previous choice, who changed it and why. To go back, save the earlier choice again. A newer decision replaces an older plan.
+
+- **Bank details at registration** applies to all makers selling through Hastabazaar and all registered businesses. The default is **I’ll add them later**. **Add bank details now** opens Earnings after the application is saved. Pausing this choice delays new bank submissions until shop approval. Existing reviews and corrections can continue, including a first account taken back for a new file.
+- **Bank reminders** can apply to all shops or selected shops. Start after registration by default, after a first recorded sale or when earnings are ready. Seller Studio shows one reminder while an account is missing and the seller can add it. There is no email job. Turning reminders off leaves the status and any review notes in Earnings.
+- **Remove a bank document** applies to all shops or selected shops. The owner can take a first, unverified account out of review. A fresh check at save time protects against old pages. Pausing removal still allows replacement. Earlier files remain in private history. Turning removal back on never restores withdrawn files. The seller can send a new file from Earnings.
+
+Review bank submissions in the existing review queue. No setting releases a payment hold or changes past orders, account approvals or payment records. Payouts still require a verified account and all other checks.
+
+- **Remove submitted registration files** is on for all open applications. A seller can remove a draft upload at any time. After submission, the seller chooses **Remove file**, then submits the updated details. **Undo removal** is available until submission. The file leaves the application and staff review queue. Private review history stays. Verified files, bank records and protected changes stay locked. Required files still need to be supplied before approval.
+- Under **Security & privacy**, a Super Admin can pause new removals immediately or schedule the pause in Nepal time. The setting applies again when a seller submits an open form. Turn it back on to allow new removals. Earlier removals stay in effect. Use **History** to check who made a change and why.
 - **All updates** lets you choose a topic by name or number. Try [Update 6 · Seller Studio](http://localhost:3018/admin/control-centre?update=6). Open **Manage** to review the impact of a change. Look below the switches for related settings such as the daily AI limit. Select **All updates** to clear the filter.
 - **Blocked or needs setup** shows features that are switched on or limited to shops but cannot be used under the current rules. Follow the link to a required setting or open **Check setup**. If a shop is selected, all the settings it needs must allow the same shop. A shared pickup needs two eligible shops with different owners.
 - **Check setup** groups 17 controls under seven tasks. Expand a task to see what each switch does, check the tools it needs and open the right page. The status is the saved rule. A practice workspace, missing keys or a missing ledger can still block the action. These limits apply on the server too.
@@ -53,6 +72,7 @@ The 80 controls below have separate settings in each environment. Twenty-one sta
 | 7 | Manage brand names | On | Stop changes. Keep earlier decisions and the names shoppers already see. |
 | 7 | Filter by brand | On | Hide the filter and ignore brand choices in old links. Keep saved brands. |
 | 8 | Set up two-step sign-in | On | Pause new optional setups. Keep current checks, required steps and account recovery. |
+| 8 | Remove submitted registration files | On | Pause new removals. Sellers can still clear drafts and replace files. Earlier removals stay in effect. |
 | 8 | Account safety shortcuts | On | Remove the extra links. Security and privacy tools stay available in account settings. |
 | 8 | Protect older documents | **Off** | Pause new checks and copies. Keep access checks, saved copies and history. |
 | 9 | Payment and parcel filters | On | Use the standard order filters. Payment tasks, tracking, returns and refunds stay available. |
@@ -105,6 +125,12 @@ The 80 controls below have separate settings in each environment. Twenty-one sta
 | 13 | Start several orders | **Off** | Start orders one at a time. Keep work already started. |
 | 13 | Warehouse bills | **Off** | Stop new bills. Keep existing bills, credits and reports. |
 | 13 | Book several pickups | On | Book one pickup at a time. Keep earlier bookings. |
+| 14 | Website performance | On | Use standard photos and separate page reads. Pause new photo jobs and measurements. Keep originals and completed orders. |
+| 14 | Account dropdown | On | Account opens the dashboard directly. All account pages and sign out stay available. |
+| 14 | Seller Studio account menu | On | Use the simple account menu. Keep seller pages, account security and sign out available. |
+| 14 | Bank details at registration | On | Wait until shop approval for new bank accounts. Keep reviews, corrections and payouts open. |
+| 14 | Bank reminders | On | Hide reminders. Earnings still shows payment checks and any fixes needed. |
+| 14 | Remove a bank document | On | Pause new removals. Sellers can still replace a wrong file. Verified accounts stay protected. |
 
 ## Changing a feature
 

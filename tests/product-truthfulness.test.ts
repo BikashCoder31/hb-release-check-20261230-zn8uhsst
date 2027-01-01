@@ -3,9 +3,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { categoryMediaDb } from './helpers/category-media-db';
 import { createProductSubmission, getPublishedProductBySlug, listPublishedProducts } from '../lib/db/repositories/products';
+import { productOriginDisclosure } from '../lib/products/truthful-presentation';
 import { parseProductSubmission } from '../lib/products/submission';
 import { productReturnDisclosure } from '../lib/returns/presentation';
 import { phaseOneMarketplacePolicy } from '../lib/marketplace/policy';
+
+void test('public origin names keep the place, without adding a verification claim or old seller wording', () => {
+  assert.equal(productOriginDisclosure('bhutan','seller_declared'),'Bhutan');
+  assert.equal(productOriginDisclosure('bhaktapur, nepal (seller declared)','seller_declared'),'Bhaktapur, Nepal');
+  assert.equal(productOriginDisclosure('NP (seller-declared)','verified'),'Nepal');
+  assert.equal(productOriginDisclosure('नेपाल','seller_declared'),'नेपाल');
+  assert.equal(productOriginDisclosure('NP','unverified'),'Not yet confirmed');
+  assert.equal(productOriginDisclosure('Unknown (seller declared)','seller_declared'),'Not yet confirmed');
+});
 
 const staleReturns = 'Returns or exchanges are accepted within 10 days of delivery under the standard Hastabazaar return policy.';
 function submission() {
@@ -116,7 +126,7 @@ void test('public origin disclosure excludes private references while stored dec
     const product=await getPublishedProductBySlug(f.db,'decor');
     assert.ok(product);
     assert.equal(product.originEvidenceReference,undefined);
-    assert.match(product.originDisclosure??'',/^India .*seller declared/);
+    assert.equal(product.originDisclosure, 'India');
     assert.equal(f.sqlite.prepare("SELECT origin_evidence_reference FROM products WHERE id='product'").get()?.origin_evidence_reference,'Private supplier contract REF-42');
   } finally {f.dispose();}
 });
@@ -177,8 +187,13 @@ void test('maker, saved and recently viewed public listings use the same truthfu
     f.sqlite.prepare("INSERT INTO wishlist_items(user_id,product_id,created_at) VALUES('seller-user','product',2)").run();
     const {listPublishedProductsByMaker,listWishlist}=await import('../lib/db/repositories/customers');
     const {resolveRecentlyViewedProducts}=await import('../lib/db/repositories/recently-viewed');
+    f.sqlite.prepare("UPDATE products SET specifications='Model: ASIN TEST000002',country_of_origin='NP' WHERE id='product'").run();
     const maker=await listPublishedProductsByMaker(f.db,'seller');const saved=await listWishlist(f.db,'seller-user');
     const recent=await resolveRecentlyViewedProducts(f.db,{productIds:['product'],now:3,policy:{maxItems:12,retentionDays:90}});
+    for (const card of [maker[0],saved[0],recent[0]]) {
+      assert.equal(card.originDisclosure,'India (source listing; unverified)');
+      assert.doesNotMatch(JSON.stringify(card),/TEST000002|originSpecs|originDescription/);
+    }
     assert.equal(maker[0]?.nameEn,'Test Bow Wallet');assert.equal(maker[0]?.pricePaisa,82400);
     assert.equal(saved[0]?.nameEn,'Test Bow Wallet');assert.equal(saved[0]?.pricePaisa,82400);
     assert.equal(recent[0]?.name,'Test Bow Wallet');assert.equal(recent[0]?.imageAlt,'Test Bow Wallet');assert.equal(recent[0]?.pricePaisa,82400);

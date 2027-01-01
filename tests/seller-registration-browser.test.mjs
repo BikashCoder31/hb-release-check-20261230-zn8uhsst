@@ -74,7 +74,7 @@ void test('registration restores partial answers and files after reopening and s
     await page.goto('https://registration.test/'); await page.addScriptTag({ content:bundle.outputFiles[0].text });
     const submit = () => page.getByRole('button', { name:'Submit application',exact:true });
     const saveProgress = () => page.getByRole('button', { name:'Save progress now',exact:true });
-    const agreement = () => page.getByRole('checkbox', { name:/I have read and explicitly accept/ });
+    const agreement = () => page.getByRole('checkbox', { name:/I have read and accept the selling terms with/ });
     const acknowledgement = () => page.locator('input[name="applicationAcknowledgement"]');
     async function acceptCurrentTerms() {
       assert.equal(await submit().isDisabled(), true);

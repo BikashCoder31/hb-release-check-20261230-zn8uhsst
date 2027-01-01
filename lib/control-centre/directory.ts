@@ -15,6 +15,7 @@ export const updateNames: Record<number, string> = {
   11: 'Cart and delivery',
   12: 'Products and shops',
   13: 'Control Centre and packing',
+  14: 'Website performance, seller banking and account menus',
 };
 export function directoryUpdate(value: unknown) {
   return typeof value === 'string' && Object.hasOwn(updateNames, value)
@@ -67,7 +68,7 @@ export const directory: DirectoryGroup[] = [
   },
   {
     area: 'Customers',
-    updates: [9],
+    updates: [9, 14],
     links: [
       [
         'Recently viewed items',
@@ -86,7 +87,7 @@ export const directory: DirectoryGroup[] = [
   },
   {
     area: 'Sellers',
-    updates: [1, 2, 3, 6],
+    updates: [1, 2, 3, 6, 14],
     links: [
       [
         'Shop approvals',
@@ -429,7 +430,7 @@ export const directory: DirectoryGroup[] = [
   },
   {
     area: 'System & maintenance',
-    updates: [5, 8, 13],
+    updates: [5, 8, 13, 14],
     links: [
       [
         'Service checks for documents, fees, points, equipment, payments and email',
@@ -461,7 +462,7 @@ export const directory: DirectoryGroup[] = [
         'Health and backups',
         '/admin/system-health',
         'स्वास्थ्य ब्याकअप recovery restore transfer',
-        [5, 8, 13],
+        [5, 8, 13, 14],
         'work',
       ],
       [

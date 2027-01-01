@@ -90,7 +90,7 @@ function OwnedSellerProfileForm({profile,sellerId,accountId,isCurrent}:ProfilePr
       <fieldset className="contents" disabled={busy||hasPendingAttempt||checkingReference}>
       <FormGuide formId="seller.profile" />
       <h2 className="font-heading text-2xl sm:col-span-2">Private workshop location</h2>
-      <p className="text-sm sm:col-span-2">Public presentation and support contacts have their own actions above. Recorded values below are read-only in this workshop form.</p>
+      <p className="text-sm sm:col-span-2">Update your private workshop address here. To change your public shop name or phone number, choose Shop details or Contact details above.</p>
 
       <Field
         name="tradingName"

@@ -32,15 +32,21 @@ export function ActivityArrival({actorId}:{actorId:string}){
       const pending=JSON.parse(sessionStorage.getItem(pendingKey)??'null');
       if(!pending)return;
       sessionStorage.removeItem(pendingKey);
-      if(pending.actorId===actorId&&pending.path===pathname&&pending.query===query&&Date.now()-pending.when<60000)
+      if(pending.actorId!==actorId||Date.now()-pending.when>=60000)return;
+      const exact = pending.path===pathname && pending.query===query;
+      // Team links redirect. Only count the server-confirmed record that is on screen.
+      const task = pathname==='/admin/team' ? new URLSearchParams(query).get('task') : null;
+      const openedReview = task && pending.path==='/admin/team/tasks/'+encodeURIComponent(task)
+        && document.querySelector('[data-access-task]')?.getAttribute('data-access-task')===task;
+      if(exact || openedReview)
         markSeen(JSON.stringify(['hb.activity',actorId,pending.item]),pending.at);
     }catch{ /* No pending navigation. */ }
   },[actorId,pathname,query]);
   return null;
 }
 
-export function ActivityLine({actorId,activity,selected=false,linkSelector,overdue=false}:{
-  actorId?:string;activity:Activity;selected?:boolean;linkSelector?:string;overdue?:boolean;
+export function ActivityLine({actorId,activity,selected=false,linkSelector,overdue=false,unreadLabel='New'}:{
+  actorId?:string;activity:Activity;selected?:boolean;linkSelector?:string;overdue?:boolean;unreadLabel?:string;
 }){
   const ref=useRef<HTMLSpanElement>(null);
   const key=JSON.stringify(['hb.activity',actorId,activity.key]);
@@ -66,7 +72,7 @@ export function ActivityLine({actorId,activity,selected=false,linkSelector,overd
     return ()=>link?.removeEventListener('click',mark);
   },[actorId,activity.key,activity.at,key,selected,linkSelector]);
   return <span ref={ref} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-normal text-muted-foreground">
-    {actorId&&!selected&&seen>=0&&seen<activity.at?<span className="rounded-full bg-blue-100 px-2 py-0.5 font-semibold text-blue-900">{seen||activity.updated?'Updated':'New'}</span>:null}
+    {actorId&&!selected&&seen>=0&&seen<activity.at?<span className="rounded-full bg-blue-100 px-2 py-0.5 font-semibold text-blue-900">{seen||activity.updated?'Updated':unreadLabel}</span>:null}
     {overdue?<span className="font-semibold text-red-800">Overdue</span>:null}
     <span>{activity.label} · <time dateTime={new Date(activity.at).toISOString()} title="Nepal time">{time.format(activity.at)}</time></span>
   </span>;

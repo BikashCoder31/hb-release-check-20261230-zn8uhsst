@@ -36,7 +36,7 @@ async function sellerDocumentWorkspaceSource(db:D1Database,sellerId:string,actor
       NOT EXISTS(SELECT 1 FROM seller_documents n WHERE n.seller_id=d.seller_id AND n.kind=d.kind AND (n.uploaded_at>d.uploaded_at OR n.uploaded_at=d.uploaded_at AND n.id>d.id)) AS currentSubmission,
       CASE WHEN d.status='verified' AND NOT EXISTS(SELECT 1 FROM seller_documents n WHERE n.seller_id=d.seller_id AND n.kind=d.kind AND n.status='verified' AND (n.uploaded_at>d.uploaded_at OR n.uploaded_at=d.uploaded_at AND n.id>d.id)) THEN 1 ELSE 0 END AS currentEvidence,
       a.reason AS reviewReason,a.action AS reviewAction FROM seller_documents d LEFT JOIN users u ON u.id=d.reviewed_by LEFT JOIN audit_logs a ON a.id=d.review_request_id
-      WHERE d.seller_id=? ORDER BY d.uploaded_at DESC,d.id DESC`).bind(sellerId).all<DocumentEvidence>(),
+      WHERE d.seller_id=? AND d.status<>'withdrawn' ORDER BY d.uploaded_at DESC,d.id DESC`).bind(sellerId).all<DocumentEvidence>(),
     db.prepare(`SELECT r.id,r.document_id AS documentId,r.replacement_document_id AS replacementId,r.reason,r.status,r.requested_at AS requestedAt,
       r.reviewed_at AS reviewedAt,r.review_reason AS reviewReason,r.operation_request_id AS operationId,t.due_at AS dueAt,u.display_name AS owner,c.id AS protectedCaseId
       FROM seller_document_change_requests r LEFT JOIN review_tasks t ON t.source_type='document_change' AND t.source_id=r.id AND t.source_revision=r.id
@@ -46,7 +46,7 @@ async function sellerDocumentWorkspaceSource(db:D1Database,sellerId:string,actor
     currentProtectedIdentity(db,sellerId).then(facts=>facts.governmentIdType||facts.personalPan?
       {type:facts.governmentIdType,number:facts.governmentIdDescription,pan:facts.personalPan||null}:null),
     db.prepare(`SELECT a.id,a.action,a.reason,a.created_at AS createdAt,u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id
-      WHERE a.action IN ('seller.document.verified','seller.document.rejected','seller.document.correction_requested','seller.document.correction_submitted','seller.document.change_requested','seller.document.change_reviewed','seller.document.replacement_submitted')
+      WHERE a.action IN ('seller.document.withdrawn','seller.document.verified','seller.document.rejected','seller.document.correction_requested','seller.document.correction_submitted','seller.document.change_requested','seller.document.change_reviewed','seller.document.replacement_submitted')
       AND ((a.subject_type='seller_document' AND a.subject_id IN (SELECT id FROM seller_documents WHERE seller_id=?))
         OR (a.subject_type='seller_document_change_request' AND a.subject_id IN (SELECT id FROM seller_document_change_requests WHERE seller_id=?)))
       ORDER BY a.created_at DESC,a.id DESC`).bind(sellerId,sellerId).all<{id:string;action:string;reason:string;createdAt:number;actor:string|null}>(),

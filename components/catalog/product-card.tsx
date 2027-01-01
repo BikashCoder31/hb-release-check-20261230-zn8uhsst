@@ -1,6 +1,7 @@
+import { ProductCardOrigin } from '@/components/catalog/product-card-origin';
 import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { SellerDisclosure } from '@/components/commerce/seller-disclosure';
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 
@@ -28,12 +29,11 @@ export function ProductCard({
           'aspect-[4/5] rounded-[1.4rem] bg-muted',
         )}
       >
-        <Image
-          src={product.image}
+        {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+        <img loading="lazy"
+          {...storefrontPhoto(product.image, 'card')}
           alt={product.imageAlt}
           data-media-mode="cover"
-          fill
-          unoptimized={product.image.startsWith('/api/')}
           sizes={sizes}
           className={mediaObjectClass(
             'cover',
@@ -53,6 +53,7 @@ export function ProductCard({
             {product.makerName ?? product.tradingName}
           </p>
         ) : null}
+        <ProductCardOrigin value={product.originDisclosure} />
         {product.tradingName ? <SellerDisclosure managed={product.participationRoute==='managed_maker'} supplierName={product.makerName??product.tradingName} legalSellerName={product.legalSellerName}/> : null}
         <p className="mt-2 flex items-start justify-between gap-2 text-sm font-semibold text-primary">
           {product.pricePaisa != null ? <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />

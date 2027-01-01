@@ -1,3 +1,4 @@
+import {firstBankReviewSql} from './bank-options';
 import {ProtectedAdminBeforeWriteError,protectedAdminCasePreflight} from './protected-admin-recovery';
 import {staffMutationGuard} from '../db/repositories/staff-mutation-guard';
 import {getEffectiveBusinessSetting} from '../db/repositories/business-settings';
@@ -11,8 +12,9 @@ type Command={actorId:string;actorAuthSubject?:string|null;requestId:string;now:
 function explanation(reason:string,reference:string){const text=reason.trim(),evidence=reference.trim();if(text.length<10||text.length>1000||evidence.length<4||evidence.length>191)
   throw new ProtectedChangeError('Record an evidence reference and a reason with the next action.',400);return{reason:text,reference:evidence};}
 async function source(db:D1Database,id:string){const row=await db.prepare(`SELECT c.seller_id AS sellerId,c.source_request_id AS sourceRequestId,c.kind,c.status,
+  CASE WHEN ${firstBankReviewSql} THEN 1 ELSE 0 END AS firstBankReview,
   COALESCE(p.participation_route,'registered_seller') AS route FROM seller_protected_change_cases c LEFT JOIN seller_participation_profiles p ON p.seller_id=c.seller_id WHERE c.id=?`)
-  .bind(id).first<{sellerId:string;sourceRequestId:string|null;kind:string;status:string;route:string}>();if(!row)throw new ProtectedChangeError('Protected change not found.',404);return row;}
+  .bind(id).first<{sellerId:string;sourceRequestId:string|null;kind:string;status:string;firstBankReview:number;route:string}>();if(!row)throw new ProtectedChangeError('Protected change not found.',404);return row;}
 /** Current private bank facts must have an actual ownership decision tied to current identity. */
 function currentBankSql(now:number){return `EXISTS(SELECT 1 FROM seller_profiles bank_seller JOIN seller_protected_revisions bank_revision ON bank_revision.seller_id=bank_seller.id
   JOIN seller_beneficiary_versions bank_version ON bank_seller.payout_account_reference='BENEFICIARY:'||bank_version.id AND bank_version.seller_id=bank_seller.id
@@ -35,8 +37,9 @@ export async function withdrawProtectedChange(db:D1Database,input:Command&{caseI
   const current=await source(db,input.caseId);await protectedOwner(db,current.sellerId,input.actorId);
   const reason=explanation(input.reason,'OWNER-WITHDRAWAL').reason;
   const command=await protectedCommand(db,input,'withdrawn',input.caseId,String(input.expectedVersion),{reason});if(command.receipt.replayed)return;
+  if(Number(current.firstBankReview))throw new ProtectedChangeError('Open Earnings to replace or remove your bank document.');
   const eventId=crypto.randomUUID();await command.commit([...protectedOwnerGuards(db,current.sellerId,input.actorId),
-    ...protectedGuard(db,"EXISTS(SELECT 1 FROM seller_protected_change_cases WHERE id=? AND version=? AND status IN ('open','rejected'))",[input.caseId,input.expectedVersion]),
+    ...protectedGuard(db,`EXISTS(SELECT 1 FROM seller_protected_change_cases c WHERE c.id=? AND c.version=? AND c.status IN ('open','rejected') AND NOT (${firstBankReviewSql}))`,[input.caseId,input.expectedVersion]),
     db.prepare("UPDATE seller_protected_change_cases SET status='withdrawn',active_permission_id=NULL,version=version+1,operation_request_id=?,updated_at=? WHERE id=?").bind(eventId,input.now,input.caseId),
     ...(current.sourceRequestId?[db.prepare("UPDATE seller_document_change_requests SET status='rejected',active_permission_id=NULL WHERE id=?").bind(current.sourceRequestId)]:[]),
     protectedChangeEvent(db,input,input.caseId,'withdrawn',reason,{holdsRetained:true}),...await protectedChangeNotice(db,input.caseId,current.sourceRequestId,eventId,input),

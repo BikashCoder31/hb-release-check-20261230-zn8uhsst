@@ -14,7 +14,9 @@ import {
   UserRound,
 } from 'lucide-react';
 
-import { getAuthenticatedUser, signInPath } from '@/app/auth';
+import { getAuthenticatedUser, signInPath, signOutPath } from '@/app/auth';
+import { AccountDashboardLink, AccountDropdown } from '@/components/layout/account-dropdown';
+import { showControl } from '@/lib/control-centre/access';
 import { BrandWordmark } from '@/components/layout/brand-wordmark';
 import { RewardsShortcut } from '@/components/layout/rewards-shortcut';
 import { MobileNavigation } from '@/components/layout/mobile-navigation';
@@ -33,9 +35,10 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
   const [identity, searchPresentation] = await Promise.all([
     getAuthenticatedUser(), loadQueryPresentationConfig(db, 'catalog.header-search'),
   ]);
-  const [workspace, staffLabel] = await Promise.all([
+  const [workspace, staffLabel, dropdown] = await Promise.all([
     !identity ? null : sellerLink === undefined ? readSellerWorkspaceLink(db, identity.userId) : sellerLink,
     readStaffShortcut(db, identity?.userId),
+    identity && db ? showControl(db, 'accountDropdown') : false,
   ]);
   const savedHref = identity ? '/account/wishlist' : signInPath('/account/wishlist');
   const accountHref = identity ? '/account' : signInPath('/account');
@@ -56,7 +59,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
         <div className={`site-header-main shell flex min-h-20 items-center justify-between gap-2 py-3 sm:gap-5 ${styles.main}`}>
           <div className="site-header-brand-group flex min-w-0 items-center gap-1 sm:gap-2">
             <MobileNavigation sellerLink={workspace} staffLabel={staffLabel} />
-            <Link
+            <Link prefetch={false}
               href="/"
               aria-label="Hastabazaar home"
               title="Hastabazaar home"
@@ -100,7 +103,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
               href={identity ? '/account/rewards' : signInPath('/account/rewards')}
             />
             {identity ? (
-              <Link
+              <Link prefetch={false}
                 href="/account/wishlist"
                 aria-label="My wishlist"
                 className="header-action hidden sm:inline-flex"
@@ -117,7 +120,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
                 <Heart className="size-5" />
               </a>
             )}
-            <Link
+            <Link prefetch={false}
               href="/cart"
               aria-label="Shopping cart"
               title="Cart"
@@ -126,20 +129,15 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
               <ShoppingBag className="size-5" aria-hidden="true" />
               <span className="hidden lg:inline">Cart</span>
             </Link>
-            {identity ? (
-              <Link
-                href="/account"
-                className="header-action bg-secondary text-primary"
-              >
-                <UserRound className="size-5" />
-                <span className="hidden lg:inline">Account</span>
-                <span className="sr-only lg:hidden">My account</span>
-              </Link>
+            {identity && dropdown ? (
+              <AccountDropdown sellerLink={workspace} staffLabel={staffLabel} signOutPath={signOutPath('/')} />
+            ) : identity ? (
+              <AccountDashboardLink />
             ) : (
               <a
                 href={accountHref}
                 target="_top"
-                className="header-action bg-secondary text-primary"
+                className="header-action header-account"
               >
                 <UserRound className="size-5" />
                 <span className="hidden lg:inline">Sign in</span>
@@ -157,7 +155,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
             </Link>
           ) : <div className="shell flex min-h-11 items-center justify-between gap-3 max-[299px]:flex-wrap max-[299px]:gap-y-0 max-[299px]:pt-1">
             <span className="text-xs text-muted-foreground">Bring your work to Hastabazaar</span>
-            <Link
+            <Link prefetch={false}
               href="/sell#seller-application"
               className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 text-sm font-bold text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
@@ -172,12 +170,12 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
               aria-label="Primary navigation"
               className="flex flex-wrap items-center gap-x-6 xl:gap-x-8"
             >
-              <Link href="/" className={`nav-link inline-flex min-h-12 items-center gap-2 ${styles.homeLink}`}>
+              <Link prefetch={false} href="/" className={`nav-link inline-flex min-h-12 items-center gap-2 ${styles.homeLink}`}>
                 <House className="size-4" aria-hidden="true" />
                 Home
               </Link>
               {storefrontNavigation.map((item) => (
-                <Link
+                <Link prefetch={false}
                   key={item.href}
                   href={item.href}
                   className="nav-link inline-flex min-h-12 items-center"
@@ -188,7 +186,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
             </nav>
             <Link
               href={workspace?.href ?? '/sell'}
-              prefetch={workspace ? false : undefined}
+              prefetch={false}
               className={`inline-flex shrink-0 items-center gap-2 text-sm font-semibold ${styles.sell}`}
             >
               <Store className="size-4" aria-hidden="true" />
@@ -210,7 +208,7 @@ export function HeaderOrdersLink({
   if (!authenticated) return null;
 
   return (
-    <Link
+    <Link prefetch={false}
       href="/account/orders"
       className="header-action hidden xl:inline-flex"
     >

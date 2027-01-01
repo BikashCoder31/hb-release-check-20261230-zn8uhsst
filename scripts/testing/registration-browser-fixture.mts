@@ -204,7 +204,10 @@ export async function checkLockedRegistration(page: Page) {
   assert.equal(await legal.getAttribute('readonly'), '');
   await openSavedSection(form, 'Documents');
   const document = form.locator('input[name="businessRegistration"]');
-  await document.waitFor();
+  await document.waitFor({ state: 'attached' });
+  const card = form.locator('div').filter({ has: page.locator('input[name="businessRegistration"]') }).last();
+  await card.getByText('Verified file. Use the change request below.', { exact: true }).waitFor();
+  assert.equal(await card.getByRole('button', { name: /Replace|Remove/ }).count(), 0);
   assert.equal(await document.isDisabled(), true);
   const currentFormVersion = form.locator('input[name="formVersion"]');
   await currentFormVersion.waitFor({ state: 'attached' });
@@ -215,7 +218,7 @@ export async function checkLockedRegistration(page: Page) {
 
 export async function openPrivateShopDraft(page: Page) {
   const editor = page.getByRole('region', { name: 'Reviewed public profile', exact: true });
-  await openSavedSection(editor, 'Edit shop name, photos and story');
+  await editor.getByRole('textbox', { name: 'About your craft', exact: true }).waitFor();
   await editor.getByRole('heading', { name: 'Your private draft', exact: true }).waitFor();
   await editor.getByText('Preview this private draft', { exact: true }).waitFor();
 }

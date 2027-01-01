@@ -45,7 +45,6 @@ export default async function SellerFinancePage() {
   await assertSellerWorkspaceViewer(database, seller.userId, sellerId, seller.authSubject);
   const showRegistered = earnings.participationRoute !== 'managed_maker' || earnings.hasRegisteredRecords;
   const open = openPayoutTracker(payouts, requests);
-  const bank = overview.bank;
   const { payoutFixes: fixes } = sellerChecklistView(checklist);
   return <div className="min-w-0 space-y-5 text-[#14213D]">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4DACA] pb-4">
@@ -55,10 +54,10 @@ export default async function SellerFinancePage() {
       </p>
     </header>
 
-    {checklist.bankStatus === 'missing' ? <p className="flex flex-wrap items-center gap-3 text-base">
-      Add your bank account first.
-      <Link className="section-link inline-flex min-h-12 items-center" href="#bank-details">Add bank account</Link>
-    </p> : null}
+    <div id="seller-bank-evidence" className="scroll-mt-28 space-y-4">
+      <SellerPayoutFixes fixes={fixes} place="earnings" canSell={checklist.canSell} />
+      <SellerBankDetailsForm accountId={seller.userId} overview correctionRequired={fixes.some(fix => fix.id === 'bank_verification' && fix.turn === 'seller')} />
+    </div>
     {earnings.managed ? <SellerEarningsSummary earnings={earnings} /> : null}
     {open ? <PayoutTracker item={open} overview={overview} /> : null}
     {showRegistered ? <WhereMoneyIs summary={earnings.registered} overview={overview} /> : null}
@@ -68,12 +67,7 @@ export default async function SellerFinancePage() {
         {showRegistered ? <PayoutRequestForm actorId={seller.userId} sellerId={sellerId}
           availablePaisa={earnings.registered.availablePaisa} readiness={readiness}
           hasOpenRequest={requests.some(request => request.status === 'submitted')} /> : null}
-        <SellerPayoutFixes fixes={fixes} place="earnings" canSell={checklist.canSell} />
-        <details id="seller-bank-evidence" className="scroll-mt-20 rounded-xl border bg-card px-4" open={fixes.some(fix=>fix.id==='bank_verification'&&fix.turn==='seller')||undefined}>
-          <summary className="min-h-12 cursor-pointer py-3 font-semibold">{bank?'Review bank account':'Add bank account'}</summary>
-          <SellerBankDetailsForm accountId={seller.userId} overview correctionRequired={fixes.some(fix => fix.id === 'bank_verification' && fix.turn === 'seller')}
-            maskedAccount={bank ? { bankName: bank.bankName, lastFour: bank.lastFour, beneficiary: bank.beneficiary } : null} />
-        </details>
+
       </div>
       <div className="min-w-0 space-y-5">
         {showRegistered || payouts.length || requests.length ? <PayoutHistory payouts={payouts} requests={requests} /> :

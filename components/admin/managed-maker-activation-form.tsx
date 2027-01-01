@@ -76,12 +76,12 @@ export function ManagedMakerActivationForm({ sellerId, companyAccount, acceptedT
       <FormGuide formId="staff.managed-maker-activation" />
 
     <a className="text-sm underline" href={`/admin/staff-form-history?kind=managed-maker-activation&id=${encodeURIComponent(sellerId)}`}>View activation form history</a>
-    {companyAccount ? <p>Company store: {companyAccount.storeName}. Company identity and selling terms come from the maker’s recorded acceptance.</p> : null}
+    {companyAccount ? <p>Company store: {companyAccount.storeName}. The company name and selling terms match the agreement the maker accepted.</p> : null}
     <p>Local simulation only. Payment and document records remain marked as simulated.</p>
     <label className="block">Implemented commercial model<select name="model" required value={model} onChange={event => setModel(event.target.value)} className="mt-1 w-full rounded border p-2"><option value="managed_sale_linked_percentage_v1">Sale-linked percentage settlement (accepted rate applies)</option><option value="managed_fixed_supplier_price_v1">Fixed supplier price: owed at documented supply acceptance; no automatic percentage deduction</option></select></label>
     {saleLinked ? <div className="space-y-2 rounded-lg border p-3">
       {acceptedTerms ? <><p>Maker accepted company retention of {acceptedTerms.retentionBps / 100}% and maker entitlement of {(10000 - acceptedTerms.retentionBps) / 100}%.</p>
-        <p>Agreement: {acceptedTerms.agreementVersion} · English. Staff activation cannot replace this agreement.</p>
+        <p>Agreement {acceptedTerms.agreementVersion}. Activating this shop keeps the agreement in place.</p>
         <input type="hidden" name="acceptedManagedDetailId" value={acceptedTerms.detailId} /></>
         : <p role="alert">The maker must accept the current company-store terms before activation.</p>}
     </div> : <>

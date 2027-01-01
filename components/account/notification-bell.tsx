@@ -39,7 +39,7 @@ function ScopedNotificationBell({ workspace, accountId }: NotificationBellProps)
   const count = current?.unreadCount;
   const close = () => { setOpen(false); button.current?.focus(); };
   return <div ref={container} className="relative">
-    <button ref={button} type="button" className="header-action" aria-expanded={open} aria-controls={panelId}
+    <button ref={button} type="button" className="header-action" aria-expanded={open} aria-controls={open ? panelId : undefined}
       aria-label={count === undefined ? 'Notifications: loading or unavailable' : `Notifications: ${count} unread`}
       onClick={() => { if (!open) {setLoading(true);setError('');void refresh();} setOpen(value => !value); }}>
       <Bell aria-hidden="true" className="size-5" />{count ? <span>{count > 99 ? '99+' : count}</span> : null}

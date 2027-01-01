@@ -43,6 +43,8 @@ export async function readRegistrationPageEvidence(
     answers: record.answers,
     documents: Object.fromEntries(Object.entries(record.documents).map(([key, value]) => [key, { name: value.originalName }])),
     missing: progress?.missing ?? [],
+    removableFields: progress?.removableFields ?? [],
+    removalPaused: progress?.removalPaused,
     editable: profile.editable && !retained,
     approvedCompletion: profile.approved || profile.approvedManaged,
   } : undefined;

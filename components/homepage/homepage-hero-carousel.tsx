@@ -1,5 +1,6 @@
 'use client';
 
+import { displaySources } from '@/lib/performance/images';
 import { ParallaxImage } from './parallax-image';
 
 import Link from 'next/link';
@@ -251,6 +252,9 @@ export function HomepageHeroCarousel({
                               <img
                                 data-media-mode="cover"
                                 src={mediaUrl}
+                                srcSet={displaySources(mediaUrl,'banner')}
+                                sizes="(min-width: 1600px) 1600px, 100vw"
+                                decoding="async"
                                 alt={slide.imageAlt ?? ''}
                                 className={heroMediaClass}
                                 loading={index === 0 ? 'eager' : 'lazy'}
@@ -290,7 +294,7 @@ export function HomepageHeroCarousel({
                           )}
                         </OpenedHeroMedia>
                         {slide.campaign && slide.mediaType === 'image' ? (
-                          <Link href={slide.primaryActionHref} tabIndex={-1} aria-hidden="true" className="absolute inset-0 z-[3]" />
+                          <Link prefetch={false} href={slide.primaryActionHref} tabIndex={-1} aria-hidden="true" className="absolute inset-0 z-[3]" />
                         ) : null}
                       </div>
                       {slide.imageNote ? (
@@ -345,7 +349,7 @@ export function HomepageHeroCarousel({
             {benefits.map(({ Icon, label, href }) => (
               <li key={label}>
                 <Icon size={16} aria-hidden="true" />
-                {href ? <Link href={href}>{label}</Link> : label}
+                {href ? <Link prefetch={false} href={href}>{label}</Link> : label}
               </li>
             ))}
           </ul>

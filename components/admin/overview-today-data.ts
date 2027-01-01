@@ -1,3 +1,4 @@
+import { reviewName } from '@/lib/staff/review-name';
 import { addOperationsJobs } from './today-extra-jobs';
 import { sellerDeskTaskKey } from '@/lib/admin/seller-desk';
 import { deskHref } from './seller-desk-navigation';
@@ -52,7 +53,10 @@ async function displayNames(db: D1Database, ids: readonly string[]) {
     const chunk = ids.slice(index, index + 60);
     const rows = await db.prepare(`SELECT id,display_name AS name FROM users WHERE id IN (${chunk.map(() => '?').join(',')})`)
       .bind(...chunk).all<{ id: string; name: string }>();
-    for (const row of rows.results) names.set(row.id, row.name);
+    for (const row of rows.results) {
+      const name = reviewName(row.name);
+      if (name) names.set(row.id, name);
+    }
   }
   return names;
 }
@@ -85,6 +89,8 @@ async function readTodayReminders(
     const source = milestone.family + ':' + milestone.sourceId;
     const task = milestone.family === 'review_task' ? ids.get(milestone.sourceId)
       : sources.get(source) ?? (milestone.family === 'recovery' ? sources.get('recovery_review:' + milestone.sourceId) : undefined);
+    // The current queue row already shows whether someone has taken this job.
+    if (task && milestone.milestone === 'unclaimed_midpoint') continue;
     const key = task?.id ?? source;
     const { label, deadline } = reminderTiming(milestone);
     if (reminders.has(key) && (reminders.get(key)?.dueAt ?? Infinity) <= (deadline ?? Infinity)) continue;
@@ -257,7 +263,7 @@ export async function readTodaySources({
     rows[index] = {
       ...task, state: reminder.dueAt === null ? task.state : 'action',
       dueAt: reminder.dueAt === null ? task.dueAt : Math.min(task.dueAt ?? Infinity, reminder.dueAt),
-      context: task.state === 'waiting' || reminder.dueAt === null ? reminder.context + ' · ' + task.context : task.context,
+      context: task.state === 'waiting' || reminder.dueAt === null ? [reminder.context, task.context].filter(Boolean).join(' · ') : task.context,
     };
   }
   for (const decision of completed ?? []) {
@@ -283,7 +289,7 @@ export async function readTodaySources({
     });
   }
   return {
-    rows, partial, orders, bankTransfers,
+    rows, partial, orders, bankTransfers, reviewerNames: Object.fromEntries(names),
     courierCash: cash ? {
       paisa: cash.reduce((sum, row) => sum + row.amountPaisa, 0),
       parcels: cash.length,

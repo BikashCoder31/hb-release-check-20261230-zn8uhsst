@@ -388,10 +388,19 @@ void test('actual optional editor and staff case recover interrupted saves/uploa
   assert.equal(await prices.getByLabel('Items ready to sell',{exact:true}).inputValue(),'');
   const sellingPrice=prices.getByLabel('Selling price (NPR)',{exact:true});
   const beforeDiscount=prices.getByLabel('Price before discount (NPR)',{exact:true});
+  async function checkAmountPair(first: typeof sellingPrice, second: typeof sellingPrice, width: number) {
+   const [a,b]=await Promise.all([first.boundingBox(),second.boundingBox()]);
+   assert.ok(a && b && a.height>=44 && b.height>=44);
+   const stacked=Math.abs(a.x-b.x)<2;
+   if(width===1440 || width===390) assert.equal(stacked,width===390);
+   if(stacked) assert.ok(b.y>=a.y+a.height, `Amount fields overlap at ${width}px`);
+   else assert.ok(b.x>=a.x+a.width && Math.abs(a.y-b.y)<2, `Amount fields misaligned at ${width}px: ${a.y} and ${b.y}`);
+  }
   const retainedPrice=await sellingPrice.inputValue();
   await sellingPrice.fill('600');
   await beforeDiscount.fill('400');
   assert.equal(await prices.getByText('Price before discount must be higher than your selling price.',{exact:true}).count(),1);
+  await checkAmountPair(sellingPrice,beforeDiscount,1440);
   await beforeDiscount.fill('620');
   await prices.getByText(/No discount at the customer price of/).waitFor();
   await beforeDiscount.fill('750');
@@ -524,6 +533,15 @@ void test('actual optional editor and staff case recover interrupted saves/uploa
     assert.equal(await input.getAttribute('id'),expected);
     assert.equal(await input.getAttribute('aria-invalid'),'true');
     assert.ok(await input.evaluate((node:HTMLInputElement)=>document.getElementById(node.getAttribute('aria-describedby')??'')?.textContent));
+    if(width===1440){
+     for(const size of [768,1024,1440]){
+      await owner.setViewportSize({width:size,height:844});
+      await checkAmountPair(creamSellingPrice,creamPreviousPrice,size);
+     }
+    } else await checkAmountPair(creamSellingPrice,creamPreviousPrice,width);
+    if (process.env.HB_PRODUCT_SCREENSHOTS && field==='price') {
+     await input.locator('../..').screenshot({path:screenshots+'/cup-prices-'+width+'.png'});
+    }
     assert.equal(await firstSellingPrice.inputValue(),existingPrice);
     assert.equal(await firstSellingPrice.getAttribute('aria-invalid'),null);
     await input.fill(field==='price'?'500':'700');
@@ -557,15 +575,16 @@ void test('actual optional editor and staff case recover interrupted saves/uploa
   assert.equal(await firstChoice.getByLabel('Price before discount (NPR)',{exact:true}).inputValue(),'');
   await secondChoice.getByLabel('Items ready to sell',{exact:true}).fill('0');
   await secondChoice.getByText('Enter at least 1 before sending for review.',{exact:true}).waitFor();
+  for(const width of [1440,390]){
+   await owner.setViewportSize({width,height:844});
+   await checkAmountPair(secondChoice.getByLabel('Pieces per purchase',{exact:true}),secondChoice.getByLabel('Items ready to sell',{exact:true}),width);
+  }
   await secondChoice.getByLabel('Items ready to sell',{exact:true}).fill('5');
   assert.equal(await prices.getByRole('region',{name:'Buyer preview',exact:true}).count(),0);
   for(const width of [1440,1024,768,390]){
    await owner.setViewportSize({width,height:844});
    assert.equal(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`Choice cards at ${width}px`);
-   const [sellingBox,previousBox]=await Promise.all([creamSellingPrice.boundingBox(),creamPreviousPrice.boundingBox()]);
-   assert.ok(sellingBox&&previousBox&&sellingBox.height>=44&&previousBox.height>=44);
-   if(width===1440) assert.ok(previousBox.x>sellingBox.x&&Math.abs(previousBox.y-sellingBox.y)<2);
-   if(width===390) assert.ok(previousBox.y>sellingBox.y&&Math.abs(previousBox.x-sellingBox.x)<2);
+   await checkAmountPair(creamSellingPrice,creamPreviousPrice,width);
   }
   await owner.getByText('Step 3 of 5 · Price & stock',{exact:true}).waitFor();
   assert.equal(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

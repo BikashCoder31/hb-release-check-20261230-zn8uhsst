@@ -27,7 +27,7 @@ export async function POST(request: Request): Promise<Response> {
     if (body.accepted !== true)
       return json({ error: 'Confirm the current seller agreement.' }, 400);
     if (body.language !== 'en')
-      return json({ error: 'Review and accept the current English seller agreement.' }, 400);
+      return json({ error: 'Read and accept the latest seller agreement to continue.' }, 400);
     const seller = await requireSellerApi();
     const database = requireDatabase(env as unknown as { DB?: D1Database });
     const now = Date.now();

@@ -40,7 +40,7 @@ void test('protected product review renders actual stored origin, evidence statu
     const renderedModule={exports:{} as {default:(props:{params:Promise<{id:string}>})=>Promise<ReactNode>}};
     runInNewContext(compiled.outputFiles[0].text,{require:createRequire(import.meta.url),module:renderedModule,exports:renderedModule.exports,process,URL,crypto,originFixture:bridge});
     for(const [country,status,reference,wantOrigin,wantStatus] of [
-      ['India','seller_declared','Private supplier REF-42','India','Seller declared; unverified'],
+      ['India','seller_declared','Private supplier REF-42','India','Provided by the seller. Not verified.'],
       ['','unverified',null,'Unknown','Unverified stored value'],
       ['NP','unverified',null,'NP','Unverified stored value'],
     ] as const){

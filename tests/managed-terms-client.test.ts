@@ -147,7 +147,9 @@ void test('upcoming terms retain original private answers and form through reloa
   async function mount(path:string){await page.goto('https://terms.test'+path);await page.addScriptTag({content:bundle.outputFiles[0].text});}
   await mount('/initial');
   await page.getByText('You earn 88%. The company keeps 12%.',{exact:true}).waitFor();
+  await page.getByText('Read the terms below. If you agree, tick the box and select “Accept these terms”.',{exact:true}).waitFor();
   const consent=page.getByLabel(/I have read and accept/);
+  assert.match(await consent.locator('..').innerText(), /I have read and accept the selling terms with .+, including my 88% share of each eligible sale\./);
   assert.equal(await consent.isChecked(),false);
   await page.getByText('Read the full selling terms',{exact:true}).click();
   assert.equal(await consent.isChecked(),false);

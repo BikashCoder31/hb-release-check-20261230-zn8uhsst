@@ -151,7 +151,7 @@ void test('same-title seller explicit origin declaration retains its own country
     f.sqlite.prepare("UPDATE products SET name_en='Handmade Test Rose Earrings',country_of_origin='NP',origin_evidence_status='seller_declared' WHERE id='product'").run();
     const product = await getPublishedProductBySlug(f.db,'fixture-product');
     assert.ok(product);
-    assert.equal(product.originDisclosure,'Nepal (seller declared)');
+    assert.equal(product.originDisclosure,'Nepal');
     assert.equal(product.countryOfOrigin,'NP');
     assert.equal(product.originEvidenceStatus,'seller_declared');
   } finally { f.dispose(); }

@@ -482,8 +482,8 @@ void test('one confirmed individual shop sells two fixed keyrings in one checkou
       /FICTIONAL-ON-FILE|company-confirmation-|originalOnFileConfirmed|Fictional external adviser/,
     );
     assert.deepEqual(displayedOrigins, [
-      'Nepal (seller declared)',
-      'Nepal (seller declared)',
+      'Nepal',
+      'Nepal',
     ]);
   } finally {
     f.dispose();

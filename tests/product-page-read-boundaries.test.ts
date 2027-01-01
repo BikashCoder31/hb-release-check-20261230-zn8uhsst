@@ -14,7 +14,7 @@ declare global{var productReadPageDb:D1Database;}
 registerHooks({resolve(specifier,context,next){
  if(specifier.endsWith('.css'))return{url:'data:text/javascript,export default {}',shortCircuit:true};
  if(specifier==='cloudflare:workers')return{url:'data:text/javascript,export const env={get DB(){return globalThis.productReadPageDb}}',shortCircuit:true};
- if(specifier==='@/app/auth')return{url:'data:text/javascript,export async function getAuthenticatedUser(){return{userId:"reviewer"}};export async function requireAuthenticatedUser(){return{userId:"reviewer"}};export function signInPath(path){return "/sign-in?returnTo="+encodeURIComponent(path)}',shortCircuit:true};
+ if(specifier==='@/app/auth')return{url:'data:text/javascript,export async function getAuthenticatedUser(){return{userId:"reviewer"}};export async function requireAuthenticatedUser(){return{userId:"reviewer"}};export function signInPath(path){return "/sign-in?returnTo="+encodeURIComponent(path)};export function signOutPath(path="/"){return "/api/auth/logout?return_to="+encodeURIComponent(path)}',shortCircuit:true};
  if(specifier==='next/link')return{url:'data:text/javascript,export default function Link(){return null}',shortCircuit:true};
  if(specifier==='next/image')return{url:'data:text/javascript,export default function Image(){return null}',shortCircuit:true};
  if(specifier==='next/navigation')return{url:'data:text/javascript,export function redirect(path){throw new Error("Fixture redirect: "+path)};export function notFound(){throw new Error("Fixture record not found")};export function useRouter(){return{refresh(){}}};export function usePathname(){return "/admin/products/intakes"};export function useSearchParams(){return new URLSearchParams()}',shortCircuit:true};

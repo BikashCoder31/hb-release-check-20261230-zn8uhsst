@@ -68,12 +68,12 @@ export async function SiteFooter({ compact = false }: { compact?: boolean } = {}
             </p>
           </div>
           <div className="site-footer-cta-actions">
-            <Link href="/shop" className="site-footer-cta-primary">
+            <Link prefetch={false} href="/shop" className="site-footer-cta-primary">
               <ShoppingBag className="size-4" aria-hidden="true" />
               Shop the collection
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
-            <Link href="/sell" className="site-footer-cta-secondary">
+            <Link prefetch={false} href="/sell" className="site-footer-cta-secondary">
               <Store className="size-4" aria-hidden="true" />
               Share your craft
               <ArrowUpRight className="size-4" aria-hidden="true" />
@@ -86,7 +86,7 @@ export async function SiteFooter({ compact = false }: { compact?: boolean } = {}
       <div className="shell site-footer-main">
         <div className="site-footer-grid">
           <div className="site-footer-brand">
-            <Link
+            <Link prefetch={false}
               href="/"
               aria-label="Hastabazaar home"
               className="site-footer-wordmark"
@@ -231,7 +231,7 @@ function FooterLink({
   children: React.ReactNode;
 }) {
   return (
-    <Link href={href} className="site-footer-link">
+    <Link prefetch={false} href={href} className="site-footer-link">
       {children}
     </Link>
   );

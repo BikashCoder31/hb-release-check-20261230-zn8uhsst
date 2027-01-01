@@ -336,6 +336,7 @@ void test(
         const sheet = page.getByRole('dialog');
         await sheet.getByLabel('Clay (1)').check();
         await sheet.getByLabel('Wood (1)').check();
+        await sheet.locator('input[name="maxPrice"]').fill('100000');
         assert.equal(
           await sheet.getByLabel('Verified origin (1)').isChecked(),
           true,
@@ -353,6 +354,30 @@ void test(
         await page.getByText('Fictional new cup', { exact: true }).waitFor();
         await fits();
         await page.getByText('Verified origin · Nepal').waitFor();
+        const quickFilters = page.locator('[aria-label="Quick filters"]');
+        await quickFilters.getByText('Category', { exact: true }).click();
+        const addCategory = quickFilters.getByRole('button', { name: /Fictional Cups/ });
+        await fits();
+        await addCategory.click();
+        await page.waitForURL(/category=fictional-cups/);
+        const withCategory = new URL(page.url()).searchParams;
+        assert.deepEqual(withCategory.getAll('category'), ['fictional-cups']);
+        withCategory.delete('category');
+        const initial = new URL(shared).searchParams;
+        assert.equal(initial.get('maxPrice'), '100000');
+        initial.sort();
+        withCategory.sort();
+        assert.deepEqual([...withCategory], [...initial]);
+        await quickFilters.locator('summary').filter({ hasText: 'Fictional Cups' }).click();
+        const removeCategory = quickFilters.getByRole('link', { name: /Fictional Cups.*remove filter/ });
+        assert.equal(await removeCategory.getAttribute('rel'), 'nofollow');
+        await fits();
+        await removeCategory.click();
+        await page.waitForURL(url => !url.searchParams.has('category'));
+        const restored = new URL(page.url()).searchParams;
+        restored.sort();
+        assert.deepEqual([...restored], [...initial]);
+        await page.getByText('Fictional new cup', { exact: true }).waitFor();
         const suggest = page.waitForResponse((res) =>
           res.url().includes('/api/search/suggestions?'),
         );

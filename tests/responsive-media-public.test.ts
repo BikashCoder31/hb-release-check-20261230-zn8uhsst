@@ -96,7 +96,7 @@ void test('catalogue media keeps authenticated sources and uses purpose-specific
   assert.match(productCard, /sizes = mediaSizes\.productGrid/);
   assert.match(productCard, /data-media-frame="cover"/);
   assert.match(productCard, /data-media-mode="cover"/);
-  assert.match(productCard, /src=\{product\.image\}/);
+  assert.match(productCard, /storefrontPhoto\(product\.image, 'card'\)/);
   assert.match(productCard, /alt=\{product\.imageAlt\}/);
   assert.match(
     productSlider,
@@ -109,7 +109,7 @@ void test('catalogue media keeps authenticated sources and uses purpose-specific
   assert.match(shop, /data-media-mode="cover"/);
   assert.match(
     shop,
-    /src=\{`\/api\/product-media\/\$\{product\.primaryMediaId\}`\}/,
+    /storefrontPhoto\(`\/api\/product-media\/\$\{product\.primaryMediaId\}`, 'card'\)/,
   );
   assert.match(shop, /alt=\{product\.nameEn\}/);
 
@@ -118,7 +118,7 @@ void test('catalogue media keeps authenticated sources and uses purpose-specific
   assert.match(maker, /data-media-mode="cover"/);
   assert.match(
     maker,
-    /src=\{`\/api\/product-media\/\$\{product\.primaryMediaId\}`\}/,
+    /storefrontPhoto\(`\/api\/product-media\/\$\{product\.primaryMediaId\}`, 'card'\)/,
   );
   assert.match(maker, /alt=\{product\.nameEn\}/);
 
@@ -126,8 +126,8 @@ void test('catalogue media keeps authenticated sources and uses purpose-specific
   assert.match(gallery, /sizes=\{mediaSizes\.galleryThumbnail\}/);
   assert.match(gallery, /data-media-frame="contain"/);
   assert.match(gallery, /data-media-frame="cover"/);
-  assert.match(gallery, /src=\{active\.src \?\? '\/api\/product-media\/' \+ active\.id\}/);
-  assert.match(gallery, /src=\{photo\.src \?\? '\/api\/product-media\/' \+ photo\.id\}/);
+  assert.match(gallery, /storefrontPhoto\(active\.src \?\? '\/api\/product-media\/' \+ active\.id, 'gallery'\)/);
+  assert.match(gallery, /storefrontPhoto\(photo\.src \?\? '\/api\/product-media\/' \+ photo\.id, 'thumbnail'\)/);
   assert.match(gallery, /src=\{video\.src \?\? '\/api\/product-media\/' \+ video\.id\}/);
   assert.match(gallery, /alt=\{active\.altEn \|\| productName\}/);
 });

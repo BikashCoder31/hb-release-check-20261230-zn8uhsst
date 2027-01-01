@@ -1,9 +1,12 @@
+import {requestedWidth} from '../performance/images';
 // Middleware can defer cache policy to these routes. Only the route can decide
 // if the current product or category still publishes this particular image.
 export function isStorefrontImageRequest(request: Request): boolean {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false;
   const { pathname } = new URL(request.url);
-  if (!/^\/api\/(?:product-media|categories\/image)\/[a-zA-Z0-9_-]+$/.test(pathname)) return false;
+  if ((pathname.startsWith('/api/occasions/') || pathname.startsWith('/api/homepage/')) &&
+    !requestedWidth(request))return false;
+  if (!/^\/api\/(?:product-media|categories\/image|occasions\/image|homepage\/hero-media)\/[a-zA-Z0-9_-]+$/.test(pathname)) return false;
   const destination = request.headers.get('Sec-Fetch-Dest');
   // Some image clients omit fetch metadata. Keep navigations and generic API
   // requests on the site's normal no-store policy.

@@ -30,11 +30,11 @@
 .main :global(.site-header-actions) :global(.header-action):hover {
   background: #f0f3f8;
 }
-.main :global(.site-header-actions) > :last-child {
+.main :global(.site-header-actions) > :global(.header-account) {
   background: #142d56;
   color: #fff;
 }
-.main :global(.site-header-actions) > :last-child:hover { background: #244572; }
+.main :global(.site-header-actions) > :global(.header-account):hover { background: #244572; }
 .searchForm {
   border-color: #dce2ec;
   border-radius: 12px;
@@ -99,7 +99,7 @@
     width: 56px; height: 56px;
   }
   .main :global(.site-header-brand) [aria-label='Hastabazaar'] { font-size: 31px; }
-  .main :global(.site-header-actions) > :last-child { padding-inline: 16px; }
+  .main :global(.site-header-actions) > :global(.header-account) { padding-inline: 16px; }
   .searchForm { min-height: 48px; }
   .searchForm button { min-height: 38px; padding-inline: 20px; }
   .searchForm input { font-size: 14px; }

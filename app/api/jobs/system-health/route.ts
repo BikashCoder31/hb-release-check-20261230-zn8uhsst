@@ -1,3 +1,4 @@
+import {prepareOlderPhotos} from '@/lib/performance/background';
 import {env} from 'cloudflare:workers';
 import {authorizedEmailJob} from '@/lib/email/job-auth';
 import {requireDatabase} from '@/lib/db/d1';
@@ -10,6 +11,13 @@ export async function POST(request:Request){
  try{
   const now=Date.now(),raw=bindings.SYSTEM_HEALTH_EXPECTED_SINCE,parsed=raw&&/^\d+$/.test(raw)?Number(raw):NaN,expectedSince=Number.isSafeInteger(parsed)&&parsed>0&&parsed<=now?parsed:null;
   const result=await runSystemHealthMonitor(requireDatabase(bindings),bindings,{now,expectedSince},incidentHealthTransitionStatements);
+  // Do no background work if the host is unhealthy or the monitor used its time budget.
+  if(result.services.length===2 && result.services.every(service=>service.state==='healthy') && Date.now()-now<1500){
+   try {
+    const bucket=(env as unknown as {MEDIA?:R2Bucket}).MEDIA;
+    if(bucket)await prepareOlderPhotos(requireDatabase(bindings),bucket);
+   } catch { /* Photo work cannot change a health result or send another notice. */ }
+  }
   return Response.json(result,{headers,status:result.services.length===2?200:503});
  }catch{return Response.json({error:'System health evidence is unavailable.'},{status:503,headers});}
 }

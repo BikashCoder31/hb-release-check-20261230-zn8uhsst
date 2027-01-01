@@ -46,9 +46,11 @@ void test('bell preserves input and unread count through an outage, shares confi
     await page.goto('https://workspace.test/'); await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const bell = page.getByRole('button', { name: 'Notifications: 101 unread', exact: true });
     await bell.waitFor(); assert.equal(await bell.textContent(), '99+');
+    assert.equal(await bell.getAttribute('aria-controls'),null);
     await page.getByLabel('Unfinished work').fill('Still editing'); fail = true; await bell.click();
     const panel = page.getByRole('region', { name: 'Recent notifications' });
     await panel.getByRole('alert').waitFor(); assert.equal(await bell.count(), 1); assert.equal(writes, 0);
+    assert.equal(await bell.getAttribute('aria-controls'),await panel.getAttribute('id'));
     fail = false; await panel.getByRole('button', { name: 'Retry', exact: true }).click();
     await panel.getByRole('button', { name: 'Mark as read', exact: true }).click();
     await page.getByRole('button', { name: 'Notifications: 100 unread', exact: true }).waitFor();

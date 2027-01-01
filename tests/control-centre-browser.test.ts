@@ -12,7 +12,9 @@ import { features, featureKeys } from '../lib/control-centre/features';
 import { controlPanel, saveControl } from '../lib/control-centre/management';
 import { parcelScope } from '../lib/control-centre/parcel-scope';
 import { listActiveCategories } from '../lib/db/repositories/products';
-import { readControl } from '../lib/control-centre/access';
+import { readControl, showControl } from '../lib/control-centre/access';
+import { readBankReminder } from '../lib/sellers/bank-options';
+import { sellerAccountMenu } from '../lib/sellers/account-menu';
 import {
   fixture,
   state,
@@ -34,9 +36,18 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
       import {createRoot} from 'react-dom/client';
       import {GiftFinder} from './components/catalog/gift-finder';
       import {ControlCentre} from './components/admin/control-centre';
+      import {AccountDashboardLink,AccountDropdown} from './components/layout/account-dropdown';
+      import {SellerNavigationView} from './components/seller/seller-navigation';
+      import {BankReminder} from './components/seller/bank-reminder';
       import {SellerOrderFulfillmentActions} from './components/seller/order-fulfillment-actions';
       const data=window.fixtureData;
-      createRoot(document.querySelector('main')).render(location.pathname==='/shop'?
+      createRoot(document.querySelector('main')).render(location.pathname==='/seller/menu'?
+        <div className="seller-shell"><SellerNavigationView {...data} mode="toolbar" pathname="/seller"
+          tradingName="Fixture Shop" canReplyToReviews={true} signOut="/logout" /></div> :
+        location.pathname==='/account'?
+        (data.dropdown ? <AccountDropdown sellerLink={null} staffLabel={null} signOutPath="/logout"/> : <AccountDashboardLink/>) :
+        location.pathname==='/seller/bank-reminder'?
+        <><h1>Seller Studio</h1>{data.reminder && <BankReminder stage={data.reminder}/>}</> : location.pathname==='/shop'?
         <GiftFinder guide={data.initial.settings.gifts.rule.gift} today="2026-12-29" categories={[{slug:'cups',nameEn:'Cups',nameNe:'कप'}]} occasions={[{slug:'birthday',nameEn:'Birthday'}]} />:<>
         <h1 className="section-title mb-3">{location.pathname==='/seller'?'Prepare for pickup':'Control Centre'}</h1>
         {location.pathname==='/seller'?
@@ -59,7 +70,7 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
           }));
           b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
             contents:
-              'export function useRouter(){return {refresh(){location.reload()}}}',
+              'export function useRouter(){return {refresh(){location.reload()}}} export function usePathname(){return location.pathname}',
           }));
         },
       },
@@ -125,6 +136,10 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             );
             assert.equal(start.status, 200, await start.text());
             const origin = 'http://localhost:3018';
+            const menuShop = String(f.rows[0].sellerId);
+            const menuOwner = f.sqlite.prepare(`SELECT u.id AS userId,u.auth_subject AS authSubject,s.status
+              FROM seller_profiles s JOIN users u ON u.id=s.user_id WHERE s.id=?`).get(menuShop) as
+              {userId:string;authSubject:string;status:string};
             const page = await browser.newPage({
               viewport: { width, height: 900 },
               serviceWorkers: 'block',
@@ -144,9 +159,19 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
                 const request = route.request(),
                   url = new URL(request.url());
                 if (url.origin !== origin) return route.abort();
+                if (url.pathname === '/api/seller/account-menu') return route.fulfill({json:{
+                  menu: await sellerAccountMenu(f.db,{...menuOwner,sellerId:menuShop,approvedSeller:true}),
+                }});
                 if (request.isNavigationRequest()) {
                   const data =
-                    url.pathname === '/seller'
+                    url.pathname === '/seller/menu'
+                      ? {sellerId:menuShop,menuOwner:await showControl(f.db,'sellerAccountMenu',menuShop)?menuOwner.userId:null}
+                      : url.pathname === '/account'
+                      ? {dropdown: await showControl(f.db, 'accountDropdown')}
+                      : url.pathname === '/seller/bank-reminder'
+                      ? {reminder: await readBankReminder(f.db,String(f.rows[0].sellerId),Date.now(),
+                          url.searchParams.has('sold') ? 'sale' : 'registration')}
+                      : url.pathname === '/seller'
                       ? {
                           orderId: f.orderId,
                           actorId: x.actorId,
@@ -266,6 +291,10 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               );
             const button = (name: string) =>
               page.getByRole('button', { name, exact: true });
+            await page.goto(origin + '/account');
+            await button('Account').click();
+            assert.equal(await page.getByRole('menuitem', {name: 'My orders'}).getAttribute('href'), '/account/orders');
+            await page.keyboard.press('Escape');
             await page.goto(origin + '/admin/control-centre', {
               waitUntil: 'commit',
             });
@@ -677,6 +706,68 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               await fit();
               await page.keyboard.press('Escape');
               await dialog.waitFor({ state: 'hidden' });
+            }
+            await updates.selectOption('14');
+            await page.getByRole('region',{name:'Website speed'}).waitFor();
+            await button('Manage Website performance').click();
+            const speedDialog=page.getByRole('dialog',{name:'Website performance',exact:true});
+            await speedDialog.getByLabel('Photo quality').fill('78');
+            await speedDialog.getByLabel('Prepare older product photos').check();
+            await speedDialog.getByLabel('Photos per check').fill('3');
+            await fit();
+            if(process.env.HB_TODAY_SCREENSHOTS)await page.screenshot({path:process.env.HB_TODAY_SCREENSHOTS+'/speed-'+width+'.png'});
+            await speedDialog.getByLabel('Reason for change').fill('Prepare smaller photos in the test shop.');
+            await button('Preview change').click();
+            await speedDialog.getByText(/WebP quality 78/).first().waitFor();
+            await button('Confirm change').click();
+            await speedDialog.waitFor({state:'hidden'});
+            const speed=(await readControl(f.db,'websitePerformance')).setting.rule.speed;
+            assert.equal(speed?.quality,78);
+            assert.equal(speed?.batch,3);
+            await button('Manage Seller Studio account menu').click();
+            const menuEditor = page.getByRole('dialog',{name:'Seller Studio account menu',exact:true});
+            await menuEditor.getByRole('checkbox',{name:'Browse products',exact:true}).uncheck();
+            await menuEditor.getByRole('checkbox',{name:'Help & support',exact:true}).uncheck();
+            await menuEditor.getByLabel('Reason for change').fill('Keep the shop menu short.');
+            await fit();
+            await button('Preview change').click();
+            await button('Confirm change').click();
+            await menuEditor.waitFor({state:'hidden'});
+            assert.equal((await readControl(f.db,'sellerAccountMenu')).setting.rule.sellerMenu?.includes('help'),false);
+            for (const [label,key] of [
+              ['Account dropdown','accountDropdown'],
+              ['Bank details at registration','earlyBankDetails'],
+              ['Bank reminders','bankReminders'],
+              ['Remove a bank document','bankProofRemoval'],
+            ] as const) {
+              await button('Manage '+label).click();
+              const dialog=page.getByRole('dialog',{name:label,exact:true});
+              if(key==='bankReminders')await dialog.getByLabel('Start bank reminders').selectOption('sale');
+              else await dialog.getByLabel('Availability').selectOption('paused');
+              await dialog.getByLabel('Reason for change').fill('Check Update 14 settings on this screen.');
+              await fit();
+              await button('Preview change').click();
+              if(key==='bankReminders')await dialog.getByText(/After the first sale/).first().waitFor();
+              await button('Confirm change').click();
+              await dialog.waitFor({state:'hidden'});
+              const control=await readControl(f.db,key);
+              if(key==='bankReminders')assert.equal(control.setting.rule.bankReminderTime,'sale');
+              else assert.equal(control.enabled,false);
+            }
+            await updates.selectOption('');
+            for (const mode of ['paused', 'on'] as const) {
+              const label = 'Remove submitted registration files';
+              await button('Manage ' + label).click();
+              const dialog = page.getByRole('dialog', { name: label, exact: true });
+              await dialog.getByLabel('Availability').selectOption(mode);
+              await dialog.getByLabel('Reason for change').fill('Test applicant access to pending documents.');
+              await button('Preview change').click();
+              await dialog.getByText(/Verified files and bank records stay locked/).waitFor();
+              await fit();
+              await button('Confirm change').click();
+              await page.getByText(label + ' saved.', { exact: false }).waitFor();
+              await dialog.waitFor({ state: 'hidden' });
+              assert.equal((await readControl(f.db, 'registrationWithdrawal')).enabled, mode === 'on');
             }
             await button('Check a shop').click();
             await page.getByLabel('Choose a shop').selectOption({ index: 1 });
@@ -1097,6 +1188,27 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
               },
             );
             assert.deepEqual(errors, []);
+            // Keep the exact rule saved through the Super Admin dialog above.
+            await page.goto(origin + '/account');
+            const direct = page.getByRole('link', {name: width < 1024 ? 'My account' : 'Account', exact: true});
+            assert.equal(await direct.getAttribute('href'), '/account');
+            assert.equal(await button('Account').count(), 0);
+            await page.goto(origin+'/seller/bank-reminder');
+            await page.getByRole('heading',{name:'Seller Studio'}).waitFor();
+            const addBank=page.getByRole('link',{name:'Add bank details'});
+            assert.equal(await addBank.count(),0);
+            await page.goto(origin+'/seller/bank-reminder?sold');
+            await page.getByRole('heading',{name:'You’ve made a sale'}).waitFor();
+            assert.equal(await addBank.getAttribute('href'),'/seller/finance#bank-details');
+            await page.goto(origin+'/seller/menu');
+            await button('Seller account menu').click();
+            const sellerMenu = page.getByRole('dialog',{name:'Seller account menu'});
+            await sellerMenu.getByRole('link',{name:'Switch to shopping'}).waitFor();
+            assert.equal(await sellerMenu.getByRole('link',{name:/Browse products|Help & support/}).count(),0);
+            await sellerMenu.getByRole('link',{name:'Account security'}).waitFor();
+            await sellerMenu.getByRole('button',{name:'Sign out'}).waitFor();
+            await fit();
+            assert.deepEqual(errors,[]);
             await page.close();
           } finally {
             state.db = null;

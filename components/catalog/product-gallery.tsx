@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import { useState } from 'react';
 import {useProductOfferSelection} from './product-offer-selection';
 import { ZoomPhoto } from './zoom-photo';
@@ -104,19 +104,18 @@ function ScopedProductPhotos({ media, productName, selectedMedia, phonePreview, 
             'aspect-square w-full min-w-0 rounded-xl border border-[#e2d6c2] bg-[#fffdf9] md:flex-1',
           )}
         >
-          <Image
+          {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+          <img
             key={active.id}
-            src={active.src ?? '/api/product-media/' + active.id}
+            {...storefrontPhoto(active.src ?? '/api/product-media/' + active.id, 'gallery')}
             alt={active.altEn || productName}
             data-media-mode="contain"
-            fill
-            priority
-            unoptimized
+            fetchPriority="high" loading="eager"
             sizes={mediaSizes.productGallery}
             style={{ objectFit: 'contain' }}
             className={mediaObjectClass('contain')}
           />
-          {zoom && !active.src && <ZoomPhoto key={active.id} src={'/api/product-media/' + encodeURIComponent(active.id)} alt={active.altEn || productName} caption={caption}/>}
+          {zoom && !active.src && <ZoomPhoto key={'zoom-' + active.id} src={'/api/product-media/' + encodeURIComponent(active.id)} alt={active.altEn || productName} caption={caption}/>}
           {caption && <output className="absolute inset-x-2 top-2 rounded-lg bg-[#fff5db] px-3 py-2 text-sm font-medium wrap-anywhere text-[#624014]">{caption}</output>}
           <span
             className="absolute bottom-4 right-4 rounded-full border bg-background/95 px-3 py-1.5 text-xs font-semibold"
@@ -152,13 +151,13 @@ function ScopedProductPhotos({ media, productName, selectedMedia, phonePreview, 
                     : 'border-transparent hover:border-primary/40'),
               )}
             >
-              <Image
-                src={photo.src ?? '/api/product-media/' + photo.id}
+              {/* eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks. */}
+              <img
+                {...storefrontPhoto(photo.src ?? '/api/product-media/' + photo.id, 'thumbnail')}
                 alt=""
                 data-media-mode="cover"
-                fill
                 loading="lazy"
-                unoptimized
+                style={{ objectFit: 'cover' }}
                 sizes={mediaSizes.galleryThumbnail}
                 className={mediaObjectClass('cover')}
               />

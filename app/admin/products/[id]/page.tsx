@@ -232,7 +232,7 @@ export default async function ProductReviewPage({
                   {product.originEvidenceStatus === 'verified'
                     ? 'Verified origin'
                     : product.originEvidenceStatus === 'seller_declared'
-                      ? 'Seller declared; unverified'
+                      ? 'Provided by the seller. Not verified.'
                       : 'Unverified stored value'}
                 </Detail>
                 {product.originEvidenceReference ? (

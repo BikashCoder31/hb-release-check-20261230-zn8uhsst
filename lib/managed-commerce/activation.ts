@@ -117,7 +117,7 @@ export async function activateManagedMakerForSimulation(
     options.agreementVersion !== accepted.agreementVersion || options.agreementLanguage !== accepted.language ||
     options.agreementAcceptedAt !== accepted.acceptedAt ||
     (options.acceptedManagedDetailId !== undefined && options.acceptedManagedDetailId !== accepted.detailId)))
-    throw new ManagedActivationError('Activation must use the maker’s current accepted company identity and agreement.');
+    throw new ManagedActivationError('The maker needs to accept the latest selling terms before you can activate this shop.');
   const [program, configuredModel, row] = await Promise.all([
     getEffectiveBusinessSetting(database, 'managed_maker_program_mode', options.now),
     getEffectiveBusinessSetting(database, 'managed_maker_active_model', options.now),

@@ -240,6 +240,12 @@ void test('seller registration requires email, a seller contact number and provi
     await returnAddress.fill('Sample Lane, Pokhara, Kaski, Gandaki');
     await next.click();
     await page.getByRole('heading', { name: 'Documents', exact: true }).waitFor();
+    const wrong = page.locator('input[name="representativeIdentity"]');
+    await wrong.setInputFiles({ name: 'wrong-file.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Fictional file') });
+    await page.getByRole('button', { name: /Remove file for Government ID/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove file', exact: true }).click();
+    await page.getByText(/File removed from your draft/).waitFor();
+    assert.equal(await wrong.inputValue(), '');
     const separate = saved as SellerDraft | null;
     assert.deepEqual(separate?.answers.registrationStep, ['3']);
     assert.deepEqual(separate?.answers.returnAddress, ['Sample Lane, Pokhara, Kaski, Gandaki']);

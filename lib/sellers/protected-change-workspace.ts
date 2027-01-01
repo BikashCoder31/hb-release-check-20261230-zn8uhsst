@@ -1,3 +1,4 @@
+import {firstBankReviewSql} from './bank-options';
 import {withNativeFormLoad} from '../operations/native-form-health';
 import {readLegacyProtectedTransition} from './legacy-protected-transition';
 import {staffMutationGuard} from '../db/repositories/staff-mutation-guard';
@@ -11,18 +12,18 @@ async function protectedChangeWorkspaceSource(db:D1Database,caseId:string,actorI
   const source=await db.prepare('SELECT seller_id AS sellerId FROM seller_protected_change_cases WHERE id=?').bind(caseId).first<{sellerId:string}>();
   if(!source)throw new ProtectedChangeError('Protected change not found.',404);
   if(audience==='staff')await staffMutationGuard(db,actorId,'seller.application.review',ProtectedChangeError,'super_admin');else await protectedOwner(db,source.sellerId,actorId);
-  const record=await db.prepare(`SELECT c.id,c.seller_id AS sellerId,c.kind,c.classification,c.status,c.version,c.reason,c.scope_json AS scopeJson,c.proposed_json AS proposedJson,
+  const record=await db.prepare(`SELECT c.id,c.seller_id AS sellerId,c.kind,CASE WHEN ${firstBankReviewSql} THEN 1 ELSE 0 END AS firstBankReview,c.classification,c.status,c.version,c.reason,c.scope_json AS scopeJson,c.proposed_json AS proposedJson,
     c.source_request_id AS sourceRequestId,c.source_document_id AS sourceDocumentId,c.replacement_document_id AS replacementDocumentId,c.original_bank_reference AS originalBankReference,
     c.requested_at AS requestedAt,c.updated_at AS updatedAt,c.reviewed_at AS reviewedAt,c.review_reason AS reviewReason,c.invalid_current AS invalidCurrent,c.active_permission_id AS permissionId,
     v.identity_revision AS identityRevision,v.bank_revision AS bankRevision,t.due_at AS dueAt,
     CASE WHEN owner.status='active' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=owner.id AND role='super_admin') THEN owner.display_name ELSE NULL END AS owner
     FROM seller_protected_change_cases c JOIN seller_profiles s ON s.id=c.seller_id JOIN seller_protected_revisions v ON v.seller_id=s.id
     LEFT JOIN complete_version_legacy_transitions legacy ON legacy.case_id=c.id LEFT JOIN review_tasks t ON t.source_id=c.id AND t.source_type IN ('document_change','protected_change') AND (legacy.review_task_id IS NULL OR t.id=legacy.review_task_id) LEFT JOIN users owner ON owner.id=t.owner_id WHERE c.id=?`)
-    .bind(caseId).first<{id:string;sellerId:string;kind:'bank'|'identity';classification:string;status:string;version:number;reason:string;scopeJson:string;proposedJson:string|null;
+    .bind(caseId).first<{id:string;sellerId:string;kind:'bank'|'identity';firstBankReview:number;classification:string;status:string;version:number;reason:string;scopeJson:string;proposedJson:string|null;
       sourceRequestId:string|null;sourceDocumentId:string|null;replacementDocumentId:string|null;originalBankReference:string|null;requestedAt:number;updatedAt:number;reviewedAt:number|null;reviewReason:string|null;
       invalidCurrent:number;permissionId:string|null;identityRevision:number;bankRevision:number;dueAt:number|null;owner:string|null}>();
   if(!record)throw new ProtectedChangeError('Protected change not found.',404);
-  for(const key of ['version','identityRevision','bankRevision','requestedAt','updatedAt','invalidCurrent','reviewedAt','dueAt']as const){if(record[key]===null)continue;const value=Number(record[key]);if(!Number.isSafeInteger(value)||value<0)throw new ProtectedChangeError('A recorded case clock/revision requires reconciliation.');record[key]=value;}
+  for(const key of ['firstBankReview','version','identityRevision','bankRevision','requestedAt','updatedAt','invalidCurrent','reviewedAt','dueAt']as const){if(record[key]===null)continue;const value=Number(record[key]);if(!Number.isSafeInteger(value)||value<0)throw new ProtectedChangeError('A recorded case clock/revision requires reconciliation.');record[key]=value;}
   const evidence=await sellerDocumentWorkspace(db,record.sellerId,actorId,audience==='staff'?'staff':'seller');
   let permission:Awaited<ReturnType<typeof currentProtectedPermission>>|null=null;
   if(record.permissionId&&audience==='owner')try{permission=await currentProtectedPermission(db,record.sellerId,record.id,record.permissionId,actorId);}catch(error){if(!(error instanceof ProtectedChangeError))throw error;}

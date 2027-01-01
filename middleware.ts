@@ -1,3 +1,4 @@
+import {isSiteArtwork,artworkHeaders} from './lib/performance/artwork';
 import {NextResponse, type NextRequest} from 'next/server';
 import {env} from 'cloudflare:workers';
 import {maintenanceResponse} from './lib/operations/maintenance-response';
@@ -53,7 +54,11 @@ export async function middleware(request: NextRequest) {
  // Public HTML also contains the signed-in navigation. Do not share-cache it.
  // Vinext overwrites route Cache-Control when middleware supplies it. These
  // image routes set their own policy after checking current visibility.
- if (!isStorefrontImageRequest(request)) response.headers.set('Cache-Control','private, no-store');
+ if (DB && isSiteArtwork(request)) {
+   const {speedOptions}=await import('./lib/performance/runtime');
+   const settings=await speedOptions(DB);
+   for(const [key,value] of Object.entries(artworkHeaders(settings.edge)))response.headers.set(key,value);
+ } else if (!isStorefrontImageRequest(request)) response.headers.set('Cache-Control','private, no-store');
  if(process.env.NODE_ENV!=='production') return response;
  for(const [key,value] of Object.entries(marketplaceSecurityHeaders)) response.headers.set(key,value);
  // Host-only HSTS; do not assert readiness of unrelated subdomains or preload.

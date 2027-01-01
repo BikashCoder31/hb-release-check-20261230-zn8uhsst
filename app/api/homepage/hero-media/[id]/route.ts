@@ -1,3 +1,7 @@
+import { requestedWidth } from '@/lib/performance/images';
+import { siteArtwork } from '@/lib/performance/artwork';
+import { speedOptions } from '@/lib/performance/runtime';
+import { publicArtwork } from '@/lib/performance/photo-delivery';
 import { env } from 'cloudflare:workers';
 
 import { requireDatabase, requireMediaBucket } from '@/lib/db/d1';
@@ -31,7 +35,15 @@ export async function GET(
     if (!media) return notFound();
     const staticPath = homepageHeroStaticAssetPath(media);
     // A relative URL keeps the browser's HTTPS scheme after host TLS termination.
-    if (staticPath) return new Response(null, { status: 307, headers: { Location: staticPath } });
+    if (staticPath) {
+      const width=requestedWidth(_request);
+      const location=width && (await speedOptions(requireDatabase(bindings))).photos?siteArtwork(staticPath,width):staticPath;
+      return new Response(null,{status:307,headers:{Location:location,'Cache-Control':'private, no-store'}});
+    }
+    if(media.mimeType==='image/webp'){
+      const display=await publicArtwork(requireDatabase(bindings),requireMediaBucket(bindings),_request,'Banner',media.id,media.objectKey);
+      if(display?.ok || display?.status===304)return display;
+    }
     const object = await requireMediaBucket(bindings).get(media.objectKey);
     if (!object) return notFound();
     return new Response(object.body, {

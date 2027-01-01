@@ -39,7 +39,7 @@ void test('owned transition form retains current-terms acceptance and required a
     await mount();
     for(const [name,value] of [['legalName','Fictional registered company'],['registrationAuthority','Fictional company office'],['registrationNumber','SIM-REG-123'],['taxRegistrationNumber','SIM-PAN-123'],['payoutAccountReference','SIM-REGISTERED-RECEIVING']])await form.locator(`[name="${name}"]`).fill(value);
     await form.locator('[name="businessRegistrationId"]').selectOption('private-registration');await form.locator('[name="panCertificateId"]').selectOption('private-pan');await form.locator('[name="bankVerificationId"]').selectOption('private-bank');
-    await form.getByLabel('I accept the displayed English seller agreement and commission terms',{exact:true}).check();
+    await form.getByLabel('I have read and accept the seller agreement and the commission rate shown above.',{exact:true}).check();
     await form.getByLabel('Required review context',{exact:false}).fill('Original private review context');
     await form.getByRole('button',{name:'Submit transition for review'}).click();
     await page.getByText('Uncertain fictional transition response').waitFor();assert.equal(sent.length,1);
@@ -47,7 +47,7 @@ void test('owned transition form retains current-terms acceptance and required a
     await page.getByRole('button',{name:'Retry original transition request'}).waitFor();
     assert.equal(await form.locator('[name="legalName"]').inputValue(),'Fictional registered company');
     assert.equal(await form.locator('[name="custom.context_note"]').inputValue(),'Original private review context');
-    await page.getByText('Read the English Registered Seller agreement · 9% commission',{exact:true}).waitFor();
+    await page.getByText('Read the registered seller agreement · 9% commission',{exact:true}).waitFor();
     await form.getByRole('button',{name:'Retry original transition request'}).click();
     await page.getByText(/Request sent to Super Admin/).waitFor();
     assert.equal(sent.length,2);assert.deepEqual(sent[1],sent[0]);

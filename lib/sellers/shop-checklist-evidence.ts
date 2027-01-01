@@ -48,6 +48,10 @@ export type ChecklistDocument = {
   qualifiedExpiry: number;
 };
 
+export function needsDocumentCorrection(doc: ChecklistDocument | undefined) {
+  return doc?.reviewAction === 'seller.document.correction_requested' || doc?.status === 'rejected';
+}
+
 export async function readChecklistDocuments(db: D1Database, sellerId: string, now: number) {
   return (await db.prepare(`SELECT d.id,d.kind,d.status,d.valid_until AS validUntil,
     CASE WHEN ${verifiedDocument} THEN d.reviewed_at END AS reviewedAt,

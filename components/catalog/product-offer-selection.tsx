@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { orderPauseLabel } from '@/lib/catalog/order-availability';
 import { notifyPublicCartStorage, usePublicCartStorage } from '@/hooks/use-public-cart-storage';
@@ -13,23 +13,11 @@ import { colourSwatch, detailOption, sizeGuideEntry } from '@/lib/products/guide
 import type { PublicOfferSet } from '@/lib/products/public-offers';
 import { packedWeightLabel } from '@/lib/shipping/packed-weight';
 import { formatPaisaExact } from '@/lib/marketplace/money-display';
+import { OfferContext, type Selection } from './product-offer-context';
 import { ProductDiscount } from './product-discount';
 import { StorefrontPrice } from './storefront-price';
 import { ProductPromiseSummary } from './product-promises';
 import { matchingExchange } from '@/lib/products/product-promises';
-
-type Selection = BuyerSelection & ReturnType<typeof selectionSummary> & {
-  set: PublicOfferSet | null;
-  choose: (axisId: string, valueId: string) => void;
-  clear: () => void;
-  nextControl: (node: HTMLButtonElement | HTMLSelectElement | null) => void;
-  focusNext: () => void;
-  hydrated: boolean;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  quantity: number;
-  setQuantity: (quantity: number) => void;
-};
 
 function ProductOptionField({ set, axis, context, showStock }: {
   set: PublicOfferSet;
@@ -114,7 +102,6 @@ function ProductOptionField({ set, axis, context, showStock }: {
   );
 }
 
-const OfferContext = createContext<Selection | null>(null);
 export function useProductOfferSelection() { return useContext(OfferContext); }
 
 /** A different price or pack elsewhere on this listing must never promise a swap. */

@@ -15,7 +15,10 @@ function displayedArtwork(src: string) {
   const route = '/api/homepage/hero-media/' + encodeURIComponent(asset.id);
   for (const image of document.images) {
     if (image.getAttribute('src') === route && image.complete && image.naturalWidth > 0) {
-      return route;
+      const selected=new URL(image.currentSrc||image.src,location.href);
+      if(selected.origin===location.origin&&selected.pathname===route){
+        return selected.pathname+selected.search;
+      }
     }
   }
 }

@@ -1,3 +1,4 @@
+import { firstBankAccess, readBankReminder, waitForApproval } from './bank-options';
 import { readControl } from '../control-centre/access';
 import { readShopHolidays } from './holiday-mode';
 import { getSellerReadiness, type SellerReadiness, type SellerReadinessCheck } from './readiness';
@@ -6,6 +7,19 @@ import { getSellerReadiness, type SellerReadiness, type SellerReadinessCheck } f
 // an existing payment or a return must not be blocked by a break.
 export async function getStudioReadiness(db: D1Database, sellerId: string, now = Date.now()): Promise<SellerReadiness> {
   const readiness = await getSellerReadiness(db, sellerId, now);
+  if (readiness.bankStatus==='missing') {
+    const [access,reminder]=await Promise.all([
+      firstBankAccess(db,sellerId,now).catch(()=>null),
+      readBankReminder(db,sellerId,now,readiness.bankMilestone??'registration').catch(()=>null),
+    ]);
+    readiness.bankReminder=access?.enabled?reminder:null;
+    readiness.bankSetupPaused=!access?.enabled;
+    if(!access?.enabled) {
+      const detail=access?waitForApproval:'We couldn’t check bank setup. Open Earnings to try again.';
+      readiness.checks=readiness.checks.map(check=>check.id==='bank'?{...check,detail,nextActor:'Hastabazaar',status:'waiting_review'}:check);
+      readiness.blockers=readiness.blockers.map(blocker=>blocker.sourceId==='bank'?{...blocker,reason:detail,nextActor:'Hastabazaar'}:blocker);
+    }
+  }
   if (!readiness.newOrders) return readiness;
   const [orders, holiday] = await Promise.all([
     readControl(db, 'orders', sellerId, now), readShopHolidays(db, [sellerId]),

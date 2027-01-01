@@ -208,7 +208,7 @@ export const sellerDocuments = sqliteTable(
     mimeType: text('mime_type').notNull(),
     sizeBytes: integer('size_bytes').notNull(),
     status: text('status', {
-      enum: ['pending', 'verified', 'rejected', 'expired'],
+      enum: ['pending', 'verified', 'rejected', 'expired', 'withdrawn'],
     })
       .notNull()
       .default('pending'),

@@ -50,7 +50,7 @@ export async function readTeamDutyCoverage(db:D1Database,id:string,options:{now?
  guards.push(...teamGuard(db,handoff?'('+activeHandoff+')=? AND EXISTS(SELECT 1 FROM team_handoffs WHERE id=? AND revision=?)':'NOT EXISTS('+activeHandoff+')',handoff?[id,handoff.id,handoff.id,handoff.revision]:[id]));
  return {...definition,primaryId:row?.primaryId??null,revision:row?.revision??null,activeHandoff:handoff,backups:backups.map(value=>({...value,...assessed.find(candidate=>candidate.userId===value.userId)})),candidates:assessed,activeOwnerId,backupId:assessed.find(value=>value.userId!==activeOwnerId&&value.eligible&&value.available)?.userId??null,gaps:[...(!row?.primaryId?['No primary assigned']:[]),...(row?.primaryId&&!assessed.find(value=>value.userId===row.primaryId)?.eligible?['Primary no longer has this duty authority']:[]),...(!backups.length?['No backup assigned']:[]),...(pending?['Proposed handoff receipt is still pending']:[]),...(activeOwnerId&&activeOwnerId!==row?.primaryId&&handoff?.userId!==activeOwnerId?['Substitute receipt not confirmed']:[]),...(!activeOwnerId?['Unassigned — eligible coverage needed']:[])],predicate,values,guards};
 }
-export type TeamCommand={action:string;sourceId:string;reason:string;primaryId?:string|null;backupIds?:string[];startsAt?:number;endsAt?:number;available?:boolean;toUserId?:string;title?:string;body?:string;family?:string;userIds?:string[];nextAction?:string;permissions?:unknown};
+export type TeamCommand={action:string;sourceId:string;reviewTaskId?:string;reason:string;primaryId?:string|null;backupIds?:string[];startsAt?:number;endsAt?:number;available?:boolean;toUserId?:string;title?:string;body?:string;family?:string;userIds?:string[];nextAction?:string;permissions?:unknown};
 export async function executeTeamGovernance(db:D1Database,ctx:CommandContext&{authSubject?:string},input:TeamCommand){
  let attemptedCommit=false;
  try{
@@ -110,6 +110,17 @@ export async function executeTeamGovernance(db:D1Database,ctx:CommandContext&{au
   if(!existing){statements.push(db.prepare("UPDATE team_procedures SET retired_at=? WHERE family='native_operating_procedure' AND retired_at IS NULL").bind(ctx.now),db.prepare("INSERT INTO team_procedures(id,family,version,title,body,owner_id,published_at,native_source_type,native_source_id,native_source_sha256) VALUES(?,'native_operating_procedure',?,'Company operating procedure','',?,?,'internal_legal_procedure',?,?)").bind(id,revision,ctx.actorId,ctx.now,proof.active.id,proof.active.document.sha256));}
   for(const userId of new Set(input.userIds??[])){statements.push(...teamGuard(db,"EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=? AND u.status='active' AND r.role IN('admin','super_admin'))",[userId]),db.prepare('INSERT OR IGNORE INTO team_procedure_assignments(procedure_id,user_id,assigned_at) VALUES(?,?,?)').bind(id,userId,ctx.now));}
  }else if(input.action==='complete_access_review'){
+  // Linked reviews must still be the same open task when the transaction commits.
+  // A direct review from the staff list continues to use the grant version.
+  if(input.reviewTaskId!==undefined){
+   const taskId=input.reviewTaskId;
+   if(typeof taskId!=='string'||!taskId||taskId.length>191)throw new TeamGovernanceConflict('Open the current review from All jobs.');
+   const match="SELECT 1 FROM team_governance_tasks WHERE id=? AND kind='access_review' AND subject_user_id=? AND state='open'";
+   const matches=await db.prepare(match).bind(taskId,id).first();
+   if(!matches||!(await (await import('./team-governance-tasks')).teamReviewSource(db,taskId,ctx.now)).needsAction)
+    throw new TeamGovernanceConflict('This review is no longer open. Check All jobs before trying again.');
+   statements.push(...teamGuard(db,'EXISTS('+match+')',[taskId,id]));
+  }
   const target=await db.prepare("SELECT COALESCE(p.version,0) AS version FROM users u JOIN user_roles r ON r.user_id=u.id LEFT JOIN staff_permission_profiles p ON p.user_id=u.id WHERE u.id=? AND u.status='active' AND r.role IN('admin','super_admin') LIMIT 1").bind(id).first<{version:number}>();if(!target)throw new TeamGovernanceConflict('This account no longer has active staff work access.');
   if(ctx.expectedRevision!==String(target.version))throw new TeamGovernanceConflict('Review the current exact grant version before confirming its access review.');
   statements.push(...teamGuard(db,'COALESCE((SELECT version FROM staff_permission_profiles WHERE user_id=?),0)=?',[id,target.version]));

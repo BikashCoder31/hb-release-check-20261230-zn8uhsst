@@ -1,3 +1,4 @@
+import type { DisplaySize } from '../performance/images';
 import { createHash } from 'node:crypto';
 import { readBoundedBody } from '../http/bounded-body';
 import { browserImageHeaders, imageUnchanged, isStorefrontImageRequest } from '../media/browser-image';
@@ -52,6 +53,9 @@ export async function productPhotoResponse(options: {
   mimeType: string;
   policy: ProductWatermarkPolicy;
   policyVersion: string;
+  size?: DisplaySize;
+  stats?: {hits:number; made:number};
+  canStore?:()=>Promise<boolean>;
 }): Promise<Response> {
   try {
     const policy = validateProductWatermarkPolicy(options.policy);
@@ -66,6 +70,7 @@ export async function productPhotoResponse(options: {
       options.mimeType,
       policy,
       options.policyVersion,
+      ...(options.size ? [options.size] : []),
     ]);
     const request = options.publicRequest && isStorefrontImageRequest(options.publicRequest)
       ? options.publicRequest : undefined;
@@ -73,11 +78,23 @@ export async function productPhotoResponse(options: {
     // change invalidates browser copies even when the upload is unchanged.
     const photoTag = (source: string) =>
       'W/"' + createHash('sha256').update(JSON.stringify([source, requestKey, productWatermarkRendererVersion])).digest('hex') + '"';
-    if (request?.headers.has('If-None-Match') && typeof options.bucket.head === 'function') {
+    // Strong source metadata lets a warm hit skip decoding or reading the original.
+    // Never use a weak size/mtime validator to select a derivative.
+    const renditionKey=(source:string)=>'private/product-watermarks/'+encodeURIComponent(options.mediaId)+'/'+
+      createHash('sha256').update(photoTag(source)).digest('hex')+'.webp';
+    if ((options.size || request?.headers.has('If-None-Match')) && typeof options.bucket.head === 'function') {
       const current = await options.bucket.head(options.objectKey);
       if (current && current.size <= maximumProductWatermarkBytes && current.httpEtag?.startsWith('"')) {
-        const unchanged = imageUnchanged(request, photoTag(current.httpEtag));
+        const unchanged = request && imageUnchanged(request, photoTag(current.httpEtag));
         if (unchanged) return unchanged;
+        if(options.size){
+          const hit=await options.bucket.get(renditionKey(current.httpEtag));
+          if(hit && hit.size>0 && hit.size<=maximumProductWatermarkBytes){
+            if(options.stats)options.stats.hits++;
+            return new Response(hit.body,{headers:{...productPhotoHeaders,...(request?browserImageHeaders(photoTag(current.httpEtag)):{})}});
+          }
+          if(hit)await hit.body.cancel();
+        }
       }
     }
     let job = jobs.get(requestKey);
@@ -103,10 +120,11 @@ export async function productPhotoResponse(options: {
               options.mimeType,
               policy,
               options.policyVersion,
+              ...(options.size?[options.size]:[]),
             ]),
           )
           .digest('hex');
-        const key =
+        const key = options.size && original.httpEtag?.startsWith('"') ? renditionKey(original.httpEtag) :
           'private/product-watermarks/' +
           encodeURIComponent(options.mediaId) +
           '/' +
@@ -115,6 +133,7 @@ export async function productPhotoResponse(options: {
         const etag = photoTag(original.httpEtag?.startsWith('"') ? original.httpEtag : hash);
         const cached = await options.bucket.get(key);
         if (cached) {
+          if(options.stats)options.stats.hits++;
           const derivative = await readBoundedBody(
             new Request('http://internal.invalid/derivative', {
               method: 'POST',
@@ -129,7 +148,9 @@ export async function productPhotoResponse(options: {
           bytes,
           options.mimeType,
           policy,
+          options.size,
         );
+        if(options.canStore && !await options.canStore())return null;
         await options.bucket.put(key, rendered.bytes, {
           httpMetadata: { contentType: rendered.mimeType },
           customMetadata: {
@@ -138,6 +159,7 @@ export async function productPhotoResponse(options: {
             renderer: productWatermarkRendererVersion,
           },
         });
+        if(options.stats)options.stats.made++;
         return { bytes: rendered.bytes, etag };
       });
       jobs.set(requestKey, job);

@@ -19,6 +19,8 @@ export type ManagedFinanceContext = {
 };
 export interface ManagedPayoutReceipt { payoutId: string; requestId: string; status: string; simulation: true }
 export interface ManagedFinanceSummary {
+  /** Display only. Never use to authorise a payment. */
+  hasMatureEarnings?: boolean;
   nextHoldUntil?: number;
   calculatedPaisa: number; earnedPaisa: number; heldPaisa: number; eligiblePaisa: number; paidPaisa: number; balancePaisa: number;
   reservedPaisa: number; payablePaisa: number; blockedPaisa: number; refundOffsetPaisa: number; needsReconciliation: boolean;

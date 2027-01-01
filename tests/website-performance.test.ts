@@ -1,0 +1,260 @@
+import test from 'node:test';
+import { storefrontPhoto } from '../components/catalog/storefront-image';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { initialRule, parseRule } from '../lib/control-centre/features';
+import {
+  artworkHeaders,
+  isSiteArtwork,
+  siteArtwork,
+} from '../lib/performance/artwork';
+import artwork from '../lib/performance/artwork.json';
+import { quietHour } from '../lib/performance/background';
+import {
+  requestedWidth,
+  displaySources,
+  validSize,
+} from '../lib/performance/images';
+import { measure, metrics, speedReport } from '../lib/performance/metrics';
+import {
+  disabledSpeed,
+  speedDefaults,
+  parseSpeed,
+} from '../lib/performance/options';
+import {
+  publicList,
+  storefrontPage,
+  speedOptions,
+} from '../lib/performance/runtime';
+
+function fixture() {
+  const stored = { value: null as string | null };
+  const db = {
+    prepare: () => ({
+      bind: () => ({
+        first: async () => (stored.value === null ? null : stored),
+      }),
+    }),
+  } as unknown as D1Database;
+  return {
+    db,
+    save: (speed = speedDefaults, mode = 'on') => {
+      stored.value = JSON.stringify({
+        revision: 'new',
+        planned: null,
+        rule: { ...initialRule('websitePerformance'), speed, mode },
+      });
+    },
+  };
+}
+
+void test('only supported responsive sizes and public paths get additional sources', () => {
+  for (const purpose of ['card', 'gallery', 'thumbnail', 'banner'] as const) {
+    const path = '/api/product-media/m';
+    const img = storefrontPhoto(path, purpose);
+    assert.equal(img.src, path);
+    assert.equal(img.srcSet, displaySources(path, purpose));
+    assert.equal(storefrontPhoto(path + '?zoom=1', purpose).srcSet, undefined);
+  }
+  const width = (q: string) =>
+    requestedWidth(
+      new Request('https://test.invalid/api/product-media/m?' + q),
+    );
+  for (const w of [160, 400, 800, 1200, 1800]) assert.equal(width('w=' + w), w);
+  for (const q of [
+    'w=400&w=160',
+    'w=-10',
+    'w=0400',
+    'w=2000',
+    'w=400&zoom=1',
+    'w=1e4',
+    '',
+  ])
+    assert.equal(width(q), undefined);
+  for (const src of [
+    '/api/seller/documents/1',
+    'https://example.test/a',
+    '/api/product-media/m?zoom=1',
+    '/api/product-media/m/foo',
+  ])
+    assert.equal(displaySources(src, 'card'), undefined);
+  assert.equal(
+    displaySources('/api/product-media/m', 'card'),
+    '/api/product-media/m?w=400 400w, /api/product-media/m?w=800 800w',
+  );
+  assert.equal(validSize({ width: 400, quality: 99, refresh: 0 }), false);
+  assert.equal(validSize({ width: 400, quality: 80, refresh: -1 }), false);
+});
+
+void test('only the named, versioned site artwork can be shared and every copy is smaller than its source', () => {
+  for (const [source, variants] of Object.entries(artwork))
+    for (const [width, path] of Object.entries(variants)) {
+      assert.equal(siteArtwork(source, Number(width)), path);
+      const bytes = readFileSync('public' + path);
+      assert.ok(bytes.length < readFileSync('public' + source).length);
+      assert.equal(
+        path,
+        '/homepage/fast/' +
+          createHash('sha256').update(bytes).digest('hex').slice(0, 24) +
+          '.webp',
+      );
+      assert.equal(
+        isSiteArtwork(new Request('https://test.invalid' + path)),
+        true,
+      );
+    }
+  assert.equal(
+    siteArtwork('/homepage/nepal-craft-hero.webp', 1800),
+    '/homepage/nepal-craft-hero.webp',
+  );
+  for (const path of [
+    '/api/product-media/m?w=400',
+    '/homepage/fast/unknown.webp',
+    '/admin',
+    '/account',
+    '/checkout',
+    '/api/seller/document/1',
+  ])
+    assert.equal(
+      isSiteArtwork(new Request('https://test.invalid' + path)),
+      false,
+    );
+  assert.match(artworkHeaders(false)['Cache-Control'], /^private/);
+  assert.equal(artworkHeaders(false)['CDN-Cache-Control'], 'no-store');
+  assert.match(artworkHeaders(true)['CDN-Cache-Control'], /s-maxage/);
+});
+
+void test('website settings are global, validate before save, and idle work follows Nepal time', async () => {
+  const { db, save } = fixture();
+  assert.deepEqual(await speedOptions(db), speedDefaults);
+  for (const bad of [
+    { slots: 5 },
+    { batch: 0 },
+    { quality: 89.1 },
+    { hour: 24 },
+    { memoryMb: 0 },
+    { cdnUrl: 'not allowed' },
+    { edge: 1 },
+    { refresh: -1 },
+  ]) {
+    assert.throws(() => parseSpeed({ ...speedDefaults, ...bad }));
+  }
+  assert.throws(() =>
+    parseRule('websitePerformance', {
+      ...initialRule('websitePerformance'),
+      mode: 'selected',
+      shops: ['s'],
+    }),
+  );
+  const config = { ...speedDefaults, background: true };
+  assert.equal(quietHour(config, Date.UTC(2026, 0, 1, 20, 14)), false);
+  assert.equal(quietHour(config, Date.UTC(2026, 0, 1, 20, 15)), true);
+  assert.equal(quietHour(config, Date.UTC(2026, 0, 1, 21, 15)), false);
+  assert.equal(quietHour(speedDefaults, Date.UTC(2026, 0, 1, 20, 15)), false);
+  save(config, 'paused');
+  assert.equal(await speedOptions(db), disabledSpeed);
+});
+
+void test('1, 5, 10, 20 and 40 concurrent fictional visitors keep independent results and share live list reads only', async () => {
+  for (const count of [1, 5, 10, 20, 40]) {
+    const { db } = fixture();
+    let active = 0,
+      peak = 0,
+      reads = 0;
+    const load = async () => {
+      reads++;
+      await wait(4);
+      return [{ name: 'Public' }];
+    };
+    const group = await Promise.all(
+      Array.from({ length: count }, (_, id) =>
+        storefrontPage(db, id % 2 ? 'Home' : 'Shop', async (options) => {
+          active++;
+          peak = Math.max(peak, active);
+          const list = await publicList(db, options, 'categories', load);
+          list[0].name = String(id);
+          active--;
+          return list;
+        }),
+      ),
+    );
+    assert.equal(peak, Math.min(2, count));
+    assert.equal(reads, Math.ceil(count / 2));
+    assert.deepEqual(
+      group.map((row) => row[0].name),
+      Array.from({ length: count }, (_, id) => String(id)),
+    );
+    assert.equal(metrics(db).busy, 0);
+    assert.equal(
+      speedReport(db, speedDefaults).sections.reduce(
+        (n, row) => n + row.count,
+        0,
+      ),
+      count,
+    );
+    await publicList(db, speedDefaults, 'categories', load);
+    assert.equal(reads, Math.ceil(count / 2) + 1);
+  }
+});
+
+void test('a queued request sees a pause, failures free their slot, and an edit is visible on the next read', async () => {
+  const { db, save } = fixture();
+  save({ ...speedDefaults, slots: 1 });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const a = storefrontPage(db, 'Home', async () => {
+    await hold;
+    throw Error('fixture');
+  });
+  const b = storefrontPage(db, 'Shop', async (s) => s);
+  await wait(3);
+  save(speedDefaults, 'paused');
+  release();
+  await assert.rejects(a, /fixture/);
+  assert.equal(await b, disabledSpeed);
+  assert.equal(metrics(db).busy, 0);
+  await assert.rejects(
+    publicList(db, speedDefaults, 'occasions', async () => {
+      throw Error('offline');
+    }),
+  );
+  assert.deepEqual(
+    await publicList(db, speedDefaults, 'occasions', async () => ['new']),
+    ['new'],
+  );
+  let reads = 0;
+  await Promise.all(
+    [1, 2].map(() =>
+      publicList(db, disabledSpeed, 'categories', async () => ++reads),
+    ),
+  );
+  assert.equal(reads, 2);
+});
+
+void test('only bounded anonymous timing summaries remain and disabled monitoring stores nothing', async () => {
+  const { db } = fixture();
+  await measure(db, disabledSpeed, 'Shop', async () => 1);
+  assert.equal(metrics(db).samples.length, 0);
+  for (let i = 0; i < 303; i++)
+    await measure(
+      db,
+      speedDefaults,
+      'Shop',
+      async () => new Response('PRIVATE', { status: i === 302 ? 503 : 200 }),
+      825,
+    );
+  const report = speedReport(db, speedDefaults);
+  assert.equal(report.sections[0].count, 300);
+  assert.equal(report.sections[0].errors, 1);
+  assert.equal(report.sections[0].slow, true);
+  assert.equal(report.history.length, 8);
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/);
+  assert.equal(
+    speedReport(db, speedDefaults, Date.now() + 3601000).sections.length,
+    0,
+  );
+});

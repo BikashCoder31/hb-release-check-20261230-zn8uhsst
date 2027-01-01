@@ -42,6 +42,17 @@ import { getManagedMakerAuthority, makerMutationGuards } from '../../managed-com
 import { registrationEmailCheck } from '../../sellers/registration-email';
 import { prepareFirstOpeningConsent } from '../../managed-commerce/first-opening';
 
+// Withdrawing the latest upload must never bring an older version of the
+// same proof back into the application or make it count towards approval.
+function shownInApplication(alias: 'seller_documents' | 'd' | 'document') {
+  return `${alias}.status<>'withdrawn' AND NOT EXISTS (
+    SELECT 1 FROM seller_documents removed
+    WHERE removed.seller_id=${alias}.seller_id AND removed.kind=${alias}.kind AND removed.status='withdrawn'
+      AND (removed.uploaded_at>${alias}.uploaded_at OR
+        (removed.uploaded_at=${alias}.uploaded_at AND removed.id>${alias}.id))
+  )`;
+}
+
 type SellerFormLink = { requestId: string; versionId: string; answers: FormAnswerSnapshot; digest?: string };
 
 interface CreateSellerApplicationOptions {
@@ -395,7 +406,7 @@ export async function listSellerApplicationsForReview(
         seller_profiles.created_at AS createdAt,
         COUNT(seller_documents.id) AS documentCount
       ${sellerApplicationFromSql}
-      LEFT JOIN seller_documents ON seller_documents.seller_id = seller_profiles.id
+      LEFT JOIN seller_documents ON seller_documents.seller_id = seller_profiles.id AND ${shownInApplication('seller_documents')}
       WHERE ${sellerApplicationStageSql} IN ('submitted', 'under_review', 'changes_requested', 'needs_changes', 'approved_for_activation') ${where}
       GROUP BY seller_profiles.id
       ) applications
@@ -754,7 +765,7 @@ export async function listSellerRegistry(
         owner.email AS ownerEmail,
         owner.status AS accountStatus,
         (SELECT COUNT(*) FROM seller_documents
-          WHERE seller_documents.seller_id = seller_profiles.id) AS documentCount,
+          WHERE seller_documents.seller_id = seller_profiles.id AND ${shownInApplication('seller_documents')}) AS documentCount,
         (SELECT COUNT(*) FROM products
           WHERE products.seller_id = seller_profiles.id) AS productCount,
         (SELECT COUNT(DISTINCT order_items.order_id) FROM order_items
@@ -904,7 +915,7 @@ export async function getSellerApplicationForReview(
         seller_profiles.updated_at AS updatedAt,
         COUNT(seller_documents.id) AS documentCount
       FROM seller_profiles
-      LEFT JOIN seller_documents ON seller_documents.seller_id = seller_profiles.id
+      LEFT JOIN seller_documents ON seller_documents.seller_id = seller_profiles.id AND ${shownInApplication('seller_documents')}
       LEFT JOIN seller_participation_profiles participation ON participation.seller_id = seller_profiles.id
       LEFT JOIN users AS reviewer ON reviewer.id = seller_profiles.reviewed_by
       WHERE seller_profiles.id = ?
@@ -922,7 +933,7 @@ export async function getSellerApplicationForReview(
         `SELECT id, kind, original_name AS originalName, mime_type AS mimeType,
           size_bytes AS sizeBytes, status, uploaded_at AS uploadedAt,valid_until AS validUntil,review_request_id AS reviewId
          FROM seller_documents
-         WHERE seller_id = ?
+         WHERE seller_id = ? AND ${shownInApplication('seller_documents')}
          ORDER BY uploaded_at ASC`,
       )
       .bind(sellerId)
@@ -1236,7 +1247,7 @@ export async function reviewSellerApplication(
       JOIN seller_profiles profile ON profile.id=d.seller_id
       WHERE d.seller_id=? AND d.agreement_version IN (?,?) AND d.agreement_accepted_at>0
         AND d.agreement_accepted_by=profile.user_id AND d.id=(SELECT latest.id FROM managed_maker_application_details latest WHERE latest.seller_id=d.seller_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1) AND document.kind='representative_identity'
-        AND document.status<>'rejected' ORDER BY d.created_at DESC,d.id DESC LIMIT 1`)
+        AND document.status IN ('pending','verified') AND ${shownInApplication('document')} ORDER BY d.created_at DESC,d.id DESC LIMIT 1`)
       .bind(options.sellerId, MANAGED_MAKER_AGREEMENT_VERSION, MANAGED_SUPPLIER_AGREEMENT_VERSION).first<{ id: string; agreementVersion:string;personalPan:string|null }>();
     if (!registrationIntake && !evidence && !reviewedNumber) throw new SellerReviewConflictError('Government identity evidence and current accepted Managed Maker agreement are required before approval.');
     const needsBankEvidence = !registrationIntake && (evidence?.agreementVersion === MANAGED_SUPPLIER_AGREEMENT_VERSION || Boolean(number)) && !bankDeferred;
@@ -1257,7 +1268,7 @@ export async function reviewSellerApplication(
          WHERE seller_id = ? AND participation_route = 'managed_maker' AND application_stage = 'under_review'
            ${evidence ? `AND EXISTS(SELECT 1 FROM managed_maker_application_details d JOIN seller_documents document
              ON document.id=d.identity_document_id AND document.seller_id=d.seller_id
-             WHERE d.id=? AND document.kind='representative_identity' AND document.status<>'rejected')` : ''}`,
+             WHERE d.id=? AND document.kind='representative_identity' AND document.status IN ('pending','verified') AND ${shownInApplication('document')})` : ''}`,
       ).bind(options.now, options.sellerId, ...(evidence ? [evidence.id] : [])),
       database.prepare(
         `UPDATE seller_profiles SET review_note = ?, review_request_id = ?, reviewed_by = ?, updated_at = ?
@@ -1361,9 +1372,9 @@ export async function reviewSellerApplication(
     if (prospective) {
       if (!opensShops) throw new SellerReviewConflictError('Shop approval is required for new business seller activation.');
       const evidence = await database.prepare(`SELECT s.registration_authority AS authority,s.registration_number AS number,s.tax_mode AS taxMode,
-        (SELECT COUNT(DISTINCT kind) FROM seller_documents d WHERE d.seller_id=s.id AND d.status<>'rejected'
+        (SELECT COUNT(DISTINCT kind) FROM seller_documents d WHERE d.seller_id=s.id AND d.status IN ('pending','verified') AND ${shownInApplication('d')}
           AND kind IN ('business_registration','pan_certificate','representative_identity'${bankDeferred ? '' : ",'bank_verification'"})) AS requiredCount,
-        EXISTS(SELECT 1 FROM seller_documents d WHERE d.seller_id=s.id AND d.kind='vat_certificate' AND d.status<>'rejected') AS vat
+        EXISTS(SELECT 1 FROM seller_documents d WHERE d.seller_id=s.id AND d.kind='vat_certificate' AND d.status IN ('pending','verified') AND ${shownInApplication('d')}) AS vat
         FROM seller_profiles s WHERE s.id=?`).bind(options.sellerId).first<{authority:string;number:string;taxMode:string;requiredCount:number;vat:number}>();
       if (!evidence?.authority || !evidence.number || evidence.requiredCount!==(bankDeferred ? 3 : 4) || (evidence.taxMode!=='PAN'&&!evidence.vat))
         throw new SellerReviewConflictError('Review the business registration, business PAN, representative ID and applicable application evidence first.');
@@ -1372,11 +1383,11 @@ export async function reviewSellerApplication(
       prospectiveApprovalGuards.push(...superAuthority.statements,
         database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(
           SELECT 1 FROM seller_profiles s WHERE s.id=? AND s.registration_authority<>'' AND s.registration_number<>''
-          AND (SELECT COUNT(DISTINCT kind) FROM seller_documents d WHERE d.seller_id=s.id AND d.status<>'rejected'
+          AND (SELECT COUNT(DISTINCT kind) FROM seller_documents d WHERE d.seller_id=s.id AND d.status IN ('pending','verified') AND ${shownInApplication('d')}
             AND instr(d.object_key,'private/seller-documents/'||d.seller_id||'/')=1
             AND kind IN ('business_registration','pan_certificate','representative_identity'${bankDeferred ? '' : ",'bank_verification'"}))=${bankDeferred ? 3 : 4}
           AND (s.tax_mode='PAN' OR EXISTS(SELECT 1 FROM seller_documents d WHERE d.seller_id=s.id AND d.kind='vat_certificate'
-            AND d.status<>'rejected' AND instr(d.object_key,'private/seller-documents/'||d.seller_id||'/')=1))) THEN 1 ELSE 0 END`).bind(guardId,options.sellerId),
+            AND d.status IN ('pending','verified') AND ${shownInApplication('d')} AND instr(d.object_key,'private/seller-documents/'||d.seller_id||'/')=1))) THEN 1 ELSE 0 END`).bind(guardId,options.sellerId),
         database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(guardId));
     }
     if (
@@ -1593,7 +1604,7 @@ export async function recordStaffDocumentAccess(database: D1Database, actorId: s
     ...authority.statements,
     database.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN EXISTS(
       SELECT 1 FROM seller_documents d LEFT JOIN seller_participation_profiles p ON p.seller_id=d.seller_id
-      WHERE d.id=? AND HEX(d.id)=HEX(?) AND HEX(d.object_key)=HEX(?) AND HEX(d.original_name)=HEX(?) AND HEX(d.mime_type)=HEX(?)
+      WHERE d.id=? AND d.status<>'withdrawn' AND HEX(d.id)=HEX(?) AND HEX(d.object_key)=HEX(?) AND HEX(d.original_name)=HEX(?) AND HEX(d.mime_type)=HEX(?)
       AND (?='super_admin' OR (${staffOnlyEvidence})=0)
     ) THEN 1 ELSE 0 END`).bind(id, documentId, documentId, document.objectKey, document.originalName, document.mimeType, authority.role),
     database.prepare('DELETE FROM operation_transaction_guards WHERE id=?').bind(id),
@@ -1609,7 +1620,7 @@ export async function getSellerDocumentForStaff(database: D1Database, documentId
   const authority = await staffMutationGuard(database, actorId, 'seller.application.review', ManagedMakerAuthorityError);
   const document = await database.prepare(`SELECT d.object_key AS objectKey,d.original_name AS originalName,d.mime_type AS mimeType,
     ${staffOnlyEvidence} AS managedPrivateEvidence
-    FROM seller_documents d LEFT JOIN seller_participation_profiles p ON p.seller_id=d.seller_id WHERE d.id=? LIMIT 1`)
+    FROM seller_documents d LEFT JOIN seller_participation_profiles p ON p.seller_id=d.seller_id WHERE d.id=? AND d.status<>'withdrawn' LIMIT 1`)
     .bind(documentId).first<{ objectKey: string; originalName: string; mimeType: string; managedPrivateEvidence: number }>();
   if (!document) return null;
   if (document.managedPrivateEvidence && authority.role !== 'super_admin') throw new ManagedMakerAuthorityError('Current Super Admin authority is required for Managed Maker private documents, including historical identity evidence.');

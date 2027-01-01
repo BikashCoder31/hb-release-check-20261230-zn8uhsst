@@ -5,6 +5,36 @@ export const examples: Record<
   Feature,
   [titleNe: string, english: string, nepali: string]
 > = {
+  sellerAccountMenu: [
+    'विक्रेताको खाता मेनु',
+    'A seller can open Bank details from the shop menu. Verified bank details are still needed before a payout.',
+    'विक्रेताले पसलको मेनुबाट बैंक विवरण खोल्न सक्छन्। भुक्तानीअघि बैंक विवरण जाँच गर्नुपर्छ।',
+  ],
+  accountDropdown: [
+    'खाता मेनु',
+    'Choose Account, then My orders to find a delivery without leaving the shop first.',
+    'डेलिभरी हेर्न खाता मेनुबाट मेरा अर्डरहरू छान्नुहोस्।',
+  ],
+  earlyBankDetails: [
+    'दर्ता गर्दा बैंक विवरण',
+    'Send the application today and add a bank account whenever ready.',
+    'आज आवेदन पठाउनुहोस् र तयार भएपछि बैंक खाता थप्नुहोस्।',
+  ],
+  bankReminders: [
+    'बैंक विवरण थप्ने सम्झना',
+    'Remind a seller after the first sale so there is time to check their account.',
+    'खाता जाँच्न समय होस् भनेर पहिलो बिक्रीपछि विक्रेतालाई सम्झाउनुहोस्।',
+  ],
+  bankProofRemoval: [
+    'बैंकको कागजात हटाउने',
+    'A seller who sent the wrong bank statement can take it back before verification.',
+    'गलत बैंक विवरण पठाएका विक्रेताले प्रमाणीकरणअघि त्यसलाई हटाउन सक्छन्।',
+  ],
+  websitePerformance: [
+    'वेबसाइटको गति',
+    'A phone loads a small photo in the Shop. Buyers can still open the larger photo for a closer look.',
+    'पसलमा फोनले सानो फोटो देखाउँछ। ग्राहकले चाहिँदा ठूलो फोटो खोल्न सक्छन्।',
+  ],
   discoveryFilters: [
     'फिल्टर र सामान सङ्ख्या',
     'Check how many bowls match before choosing a category.',
@@ -294,6 +324,11 @@ export const examples: Record<
     'दुई चरणमा खाता खोल्ने सुरक्षा',
     'A seller can add a sign-in code. Pausing setup keeps existing codes in use.',
     'विक्रेताले खातामा पस्न थप कोड राख्न सक्छन्। नयाँ सुविधा रोक्दा पुराना कोड चलिरहन्छन्।',
+  ],
+  registrationWithdrawal: [
+    'आवेदनमा पठाएको फाइल हटाउने सुविधा',
+    'A seller can remove a wrong ID photo before verification without uploading another photo.',
+    'विक्रेताले जाँच पूरा हुनुअघि गलत परिचयपत्रको फोटो हटाउन सक्छन्। अर्को फोटो तुरुन्तै राख्नुपर्दैन।',
   ],
   accountProtection: [
     'खाताको सुरक्षा',

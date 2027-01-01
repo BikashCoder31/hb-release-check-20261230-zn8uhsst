@@ -157,12 +157,18 @@ void test('the checklist follows review, separate publication and available stoc
     assert.equal(published.status('orders'), 'Pending', 'Publication alone does not clear seller checks');
 
     await readyCheckoutSeller({ database: f.db, sqlite: f.sqlite }, 'registered', 'registered-owner', 'reviewer', now + 2);
+    const { sellerAccountMenu } = await import('../lib/sellers/account-menu');
+    const shopStatus = async (at: number) => (await sellerAccountMenu(f.db, {
+      sellerId: 'registered', userId: 'registered-owner', authSubject: 'registered-owner', status: 'approved', approvedSeller: true,
+    }, at))?.status;
     const noStock = await read(now + 2);
+    assert.equal(await shopStatus(now + 2), 'No items available');
     assert.equal(noStock.status('orders'), 'Pending', 'A ready seller without available stock cannot take an order yet');
     const stock = await confirmOfferStock(f.db, { ...f.ctx, requestId: 'checklist-count', now: now + 3 }, {
       offerId: 'cup', available: 3, independentStockConfirmed: true, reason: 'Counted three fictional products.'
     });
     const available = await read(now + 3);
+    assert.equal(await shopStatus(now + 3), 'Shop open');
     assert.equal(available.status('orders'), 'Done');
     assert.notEqual(available.status('stock'), 'Pending');
     assert.equal(available.next, undefined);
@@ -171,6 +177,7 @@ void test('the checklist follows review, separate publication and available stoc
       offerId: 'cup', paused: true, reason: 'Temporarily pause sales of the fictional product.',
     });
     const paused = await read(now + 4);
+    assert.equal(await shopStatus(now + 4), 'No items available');
     assert.equal(paused.status('publish'), 'Done');
     assert.equal(paused.status('orders'), 'Pending');
     assert.equal(paused.next?.action?.actor, 'seller');

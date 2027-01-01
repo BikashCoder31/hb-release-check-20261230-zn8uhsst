@@ -1,3 +1,4 @@
+import { BankReminder } from './bank-reminder';
 import { WorkProgress } from '@/components/ui/work-progress';
 import Link from 'next/link';
 import { Check, Clock3, FileText, Landmark, Package } from 'lucide-react';
@@ -134,9 +135,10 @@ function FirstSetupTask({ first, waiting }: { first?: SetupStep; waiting: boolea
   </section>;
 }
 
-export function SellerGettingStarted({ model, bankStatus, missingProfile = [], tradingName, date, agreement, agreementId = 'selling-fee-terms', payoutFixes = [], canSell = null }: {
+export function SellerGettingStarted({ model, bankStatus, bankReminder, missingProfile = [], tradingName, date, agreement, agreementId = 'selling-fee-terms', payoutFixes = [], canSell = null }: {
   model: SellerOnboardingChecklistModel;
   bankStatus: BankStatus;
+  bankReminder?: SellerReadiness['bankReminder'];
   missingProfile?: readonly string[];
   tradingName: string;
   date: string;
@@ -210,12 +212,14 @@ export function SellerGettingStarted({ model, bankStatus, missingProfile = [], t
       </section>
 
       <aside className="min-w-0 space-y-6">
-        <section className={surface} aria-label="Get paid">
+        {bankStatus==='missing' && bankReminder!==undefined && !openFix ?
+          (bankReminder && <BankReminder stage={bankReminder}/>) :
+          <section className={surface} aria-label="Get paid">
           <h2 className="px-5 pt-4 font-bold">Get paid</h2>
           <p className="p-5 text-sm">Your bank account is for receiving money. You can take orders before you add it.</p>
           {openFix ? <SellerPayoutFixFirst fix={openFix} canSell={canSell} /> : null}
           <ol>{payoutSteps.map((step, index) => <SetupRow key={step.id} number={index + 1} step={step} />)}</ol>
-        </section>
+        </section>}
         <section className={`${surface} p-5 sm:p-6`}>
           <h2 className="font-bold">After you send a product</h2>
           <ol className="mt-6 space-y-4">

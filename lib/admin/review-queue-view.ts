@@ -31,7 +31,10 @@ export function reviewOverdue(task:ReviewQueueTask,now:number){
  const due=reviewDueAt(task);
  return task.status==='awaiting_review'&&due!==null&&due<=now;
 }
-export function reviewTitle(task:ReviewQueueTask){return 'finance'in task?task.finance.title:task.recordTitle?[task.recordTitle,task.sellerName].filter(Boolean).join(' · '):task.sellerName??task.sellerId??task.sourceId;}
+export function reviewTitle(task:ReviewQueueTask){
+ if('finance' in task)return task.finance.title;
+ if(task.sourceType==='team_governance')return task.teamTask?.title??'Review team task';
+ return task.recordTitle?[task.recordTitle,task.sellerName].filter(Boolean).join(' · '):task.sellerName??task.sellerId??task.sourceId;}
 export function reviewHasAssignment(task:ReviewQueueTask){return !('finance'in task)||task.finance.family==='refund_obligation';}
 export function reviewHasNextUpdate(task:ReviewQueueTask){return 'finance'in task?task.nextUpdateAt!==null:task.triagedAt!==null;}
 export const reviewTaskLabels:Record<ReviewQueueTask['sourceType'],string>={payout_request:'Payout request',payout_candidate:'Payout preparation',payout_packet:'Payout transfer',refund_obligation:'Refund obligation',refund_source:'Authorized refund source',system_incident:'System incident',team_governance:'Team responsibility',recovery_claim:'Seller repayment claim',recovery_review:'Recovery liability or dispute',recovery_contact:'Recovery contact or response',return_request:'Return or replacement',complaint:'Customer complaint',cancellation_review:'Cancellation or delivery concern',ncm_action:'Nepal Can Move follow-up',order_response:'Order preparation follow-up',payment_claim:'Payment claim',payment_exception:'Payment exception',product_priority:'Priority product concern',product_intake_help:'Product assistance',product_intake_review:'Product candidate review',commission_terms:'Selling fee terms',company_account:'Company account ownership',seller_application:'Application',seller_document:'Identity or PAN evidence',document_change:'Document change',protected_change:'Protected identity or bank change',product_review:'Product review',public_profile:'Public profile',public_profile_correction:'Profile correction'};

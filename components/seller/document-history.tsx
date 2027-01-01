@@ -32,7 +32,7 @@ export function SellerDocumentHistory({workspace}:{workspace:SellerDocumentWorks
       {document.currentEvidence&&!active&&!newerPending&&(registrationEvidenceKinds as readonly string[]).includes(document.kind)?<DocumentChangeRequestForm accountId={workspace.seller.userId} documentId={document.id}/>:null}
       {document.currentSubmission&&['pending','rejected'].includes(document.status)&&(registrationEvidenceKinds as readonly string[]).includes(document.kind)
         &&!workspace.documents.some(other=>other.kind===document.kind&&other.status==='verified')?<DocumentChangeRequestForm accountId={workspace.seller.userId} documentId={document.id} unverified/>:null}
-      {document.kind==='bank_verification'?<p><Link className="section-link" href="/seller/finance">Bank evidence uses its separate beneficiary review →</Link></p>:null}
+      {document.kind==='bank_verification'?<p><Link className="section-link" href="/seller/finance#bank-details">Manage bank details in Earnings →</Link></p>:null}
     </article>;})}</div>
     <details><summary className="cursor-pointer font-semibold">Document decision history</summary><ol className="mt-4 space-y-3">{workspace.history.map(event=><li key={event.id}><p>{event.action.replace('seller.document.','').replaceAll('_',' ')} · {date(event.createdAt)}</p><p>{event.reason}</p>{event.actor?<p className="text-sm">Recorded by {event.actor}</p>:null}</li>)}</ol></details>
   </section>;

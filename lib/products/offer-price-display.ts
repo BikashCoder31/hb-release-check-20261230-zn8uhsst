@@ -1,5 +1,17 @@
 import type { PublicOffer, PublicOfferSet } from './public-offers';
 
+/** Seller shop and saved cards show the full product. A published offer set
+ * supersedes the older product price, even when it carries no discount. */
+export function fullProductOriginal(product: {
+  pricePaisa: number | null;
+  compareAtPricePaisa?: number | null;
+  offerSet?: Pick<PublicOfferSet, 'display'> | null;
+}) {
+  const display = product.offerSet?.display;
+  if (!display) return product.compareAtPricePaisa ?? null;
+  return !display.from && display.pricePaisa === product.pricePaisa ? display.compareAtPricePaisa : null;
+}
+
 /** The represented set is shared by cards, metadata, filters and selected-offer views. */
 export function summarizePublicOffers(offers: readonly PublicOffer[]): PublicOfferSet['display'] {
   const available = offers.filter(offer=>offer.orderable);

@@ -8,7 +8,7 @@ import type { SellerReadiness } from './readiness';
 import { getStudioReadiness } from './studio-readiness';
 import {
   checklistDate, checklistDocumentLabels, checklistRequestTemplate, documentExpiryTemplate,
-  readChecklistDocuments, type ChecklistDocument, type ChecklistNotice,
+  needsDocumentCorrection, readChecklistDocuments, type ChecklistDocument, type ChecklistNotice,
 } from './shop-checklist-evidence';
 import type { SellerDocumentKind } from './application';
 import { accountedDeliveryAttemptsSql } from '../email/delivery-attempts';
@@ -280,7 +280,7 @@ function assembleChecklist({ registrationAccepted=false,sellerId, now, readiness
     if (!fix && !required && !latest) return [];
     const expiry = verified?.qualifiedExpiry ? verified.validUntil : null;
     const hasValid = verified && (verified.validUntil === null || verified.validUntil > now);
-    const wrong = latest?.reviewAction === 'seller.document.correction_requested' || latest?.status === 'rejected';
+    const wrong = needsDocumentCorrection(latest);
     const pending = Boolean(latest?.status === 'pending' && !wrong);
     const status: Status = fix ? fix.waitingFor === 'seller' ? 'wrong' : 'waiting' :
       pending ? 'waiting' : wrong ? 'wrong' : expiry ? 'expiring' : hasValid ? 'ok' : 'missing';
@@ -308,15 +308,17 @@ function assembleChecklist({ registrationAccepted=false,sellerId, now, readiness
   const bankDocuments = docsByKind.get('bank_verification');
   const bankExpiry = bankStatus === 'verified' ? bankDocuments?.find(doc => doc.qualifiedExpiry)?.validUntil ?? null : null;
   const bankMissing = bankStatus === 'missing' || !profile;
+  const bankPaused=bankMissing && readiness?.bankSetupPaused;
   payouts.push(box({
     id: 'bank', label: 'Payout bank account',
-    status: bankExpiry ? 'expiring' : bankStatus === 'verified' ? 'ok' : bankMissing ? 'missing' : 'waiting',
-    turn: !profile ? null : bankExpiry || bankMissing ? 'seller' : bankStatus === 'verified' ? null : 'staff',
+    status: bankExpiry ? 'expiring' : bankStatus === 'verified' ? 'ok' : bankMissing && !bankPaused ? 'missing' : 'waiting',
+    turn: !profile ? null : bankPaused ? 'staff' : bankExpiry || bankMissing ? 'seller' : bankStatus === 'verified' ? null : 'staff',
     detail: !profile ? 'You can add a bank account after you submit your application. We’ll verify it before your first payout.' :
       bankExpiry ? 'Your bank document expires on ' + checklistDate(bankExpiry) + '.' :
+      bankPaused ? checks.get('bank')?.detail ?? 'Wait for shop approval.' :
       bankMissing ? 'Add the bank account where you want to receive payouts.' : 'Hastabazaar checks the bank details.',
     expiry: bankExpiry,
-    sellerAction: profile && (bankExpiry || bankMissing) ? { label: bankExpiry ? 'Renew bank document' : 'Add bank account', href: bankLink } : null,
+    sellerAction: profile && !bankPaused && (bankExpiry || bankMissing) ? { label: bankExpiry ? 'Renew bank document' : 'Add bank account', href: bankLink } : null,
     staffAction: { label: 'Recheck', href: '#seller-bank' },
     ask: bankExpiry ? 'Please send a renewed bank document before ' + checklistDate(bankExpiry) + '.' :
       'Please add the bank account where you would like to receive payouts.',

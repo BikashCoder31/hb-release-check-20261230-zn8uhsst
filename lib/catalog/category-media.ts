@@ -100,7 +100,7 @@ export async function taxonomyImageResponse(media: TaxonomyMedia | null, bucket:
     return taxonomyImageNotFound(kind);
   const object = await bucket.get(media.objectKey);
   if (!object) return taxonomyImageNotFound(kind);
-  if (kind === 'category' && publicRequest && isStorefrontImageRequest(publicRequest) && object.httpEtag) {
+  if (publicRequest && isStorefrontImageRequest(publicRequest) && object.httpEtag) {
     const unchanged = imageUnchanged(publicRequest, object.httpEtag);
     if (unchanged) {
       await object.body.cancel();

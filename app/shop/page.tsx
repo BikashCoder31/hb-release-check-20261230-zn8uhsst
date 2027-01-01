@@ -2,6 +2,8 @@ import { Fragment } from 'react';
 import { filterLabel, filterLabelDefaults, quickFilterOrder } from '@/lib/catalog/display-options';
 import { catalogueLabel, countLabel, withCounts } from '@/lib/catalog/filter-labels';
 import { filterEntries, resolveShopSearch, values, type ShopSearchParams } from '@/lib/catalog/shop-search';
+import { storefrontPage } from '@/lib/performance/runtime';
+import { readStorefrontSections } from '@/lib/catalog/storefront-reads';
 import { readControl, readGiftGuide, showControl } from '@/lib/control-centre/access';
 import { ComparePicker, ComparisonSummary } from '@/components/catalog/compare-picker';
 import { arrangeOccasions } from '@/lib/catalog/gift-seasons';
@@ -10,12 +12,13 @@ import { GiftFinder } from '@/components/catalog/gift-finder';
 import { nepalDayIso } from '@/lib/dates/nepal-calendar';
 import { env } from 'cloudflare:workers';
 import type { Metadata } from 'next';
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import Link from 'next/link';
 import { MessageCircle, PackageOpen, Search } from 'lucide-react';
 
 import { CatalogueFilters } from '@/components/catalog/catalog-filters';
 import { MobileCatalogFilters } from '@/components/catalog/mobile-catalog-filters';
+import { ProductCardOrigin } from '@/components/catalog/product-card-origin';
 import { StorefrontPrice } from '@/components/catalog/storefront-price';
 import { SearchSuggestionField } from '@/components/catalog/search-suggestion-field';
 import { ShopSort } from '@/components/catalog/shop-sort';
@@ -81,36 +84,50 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
 }) {
   if (!options.length) return null;
   const active = options.filter(option => selected.includes(option.slug));
+  const choiceClass = 'flex min-h-11 w-full cursor-pointer items-center wrap-anywhere rounded-lg px-2.5 text-left text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary';
   return (
     <details className="relative min-w-0">
       <summary className={`${chipClass} ${chipColour(active.length > 0)} max-w-full list-none wrap-anywhere [&::-webkit-details-marker]:hidden`}>
         {active[0]?.nameEn ?? label}{active.length > 1 ? ` +${active.length - 1}` : ''}
       </summary>
-      <ul className="z-30 mt-2 max-h-56 w-52 max-w-[calc(100vw-3rem)] overflow-auto rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-1.5 shadow-lg sm:absolute">
-        {options.map(option => {
-          const on = selected.includes(option.slug);
-          return (
+      {/* Submit additions on demand. Links for every possible next choice
+          let crawlers recursively request combinations of the same filters. */}
+      <form data-form-id="catalog.filters" action="/shop" method="get">
+        <HiddenFilters entries={filterEntries(params, [name])} />
+        {selected.map(value => <input key={value} type="hidden" name={name} value={value} />)}
+        <ul className="z-30 mt-2 max-h-56 w-52 max-w-[calc(100vw-3rem)] overflow-auto rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-1.5 shadow-lg sm:absolute">
+          {options.map(option => (
             <li key={option.slug}>
-              <Link href={shopHref(params, name, on ? selected.filter(slug => slug !== option.slug) : [...selected, option.slug])}
-                className="flex min-h-11 items-center wrap-anywhere rounded-lg px-2.5 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary">
-                {catalogueLabel(option)}{on ? <span className="ml-1 text-muted-foreground"> · Selected</span> : null}
-              </Link>
+              {selected.includes(option.slug) ? (
+                <Link href={shopHref(params, name, selected.filter(slug => slug !== option.slug))}
+                  prefetch={false} rel="nofollow" className={choiceClass}>
+                  {catalogueLabel(option)}<span className="ml-1 text-muted-foreground"> · Selected</span>
+                  <span className="sr-only">, remove filter</span>
+                </Link>
+              ) : (
+                <button type="submit" name={name} value={option.slug} className={choiceClass}>
+                  {catalogueLabel(option)}
+                </button>
+              )}
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      </form>
     </details>
   );
 }
 
 export default async function ShopPage({ searchParams }: { searchParams: Promise<ShopSearchParams> }) {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
-  const [search, giftGuide, compare, ordersOpen, ideas] = await Promise.all([
-    Promise.resolve(searchParams).then(params => resolveShopSearch(database, params)),
-    readGiftGuide(database),
-    showControl(database,'productCompare'),
-    showControl(database,'orders'),
-    readControl(database,'recipientIdeas').then(result => result.enabled ? result.setting.rule.recipientIdeas ?? [] : [], () => []),
+  return storefrontPage(database,'Shop',async speed=>{
+  // Keep concurrent work local to this render. Each section can issue its
+  // own reads, including fresh Control Centre checks for shared links.
+  const [search, giftGuide, compare, ordersOpen, ideas] = await readStorefrontSections([
+    async () => resolveShopSearch(database, await searchParams, speed),
+    () => readGiftGuide(database),
+    () => showControl(database,'productCompare'),
+    () => showControl(database,'orders'),
+    () => readControl(database,'recipientIdeas').then(result => result.enabled ? result.setting.rule.recipientIdeas ?? [] : [], () => []),
   ]);
   const { categories, occasions, formState, formConfig, sizeFilters, brandFilters, discovery, filterDisplay, params,
     selectedMaterials, selectedSizes, selectedCategories, selectedOccasions, verifiedOrigin,
@@ -125,11 +142,11 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const pageSize = 20;
   const activeCount = selectedMaterials.length + Number(verifiedOrigin) + selectedBrands.length + selectedSizes.length + selectedCategories.length + selectedOccasions.length + Number(readyToDispatch)
     + Number(maximumPricePaisa !== undefined) + Number(priceCriteria.minimumPricePaisa !== undefined);
-  const [{total,products}, sizeCounts, brandCounts, counts] = await Promise.all([
-    queryError ? {total:0,products:[]} : readPublishedPage(database, { ...filterValues, sort, page, limit: pageSize }, catalogue),
-    !sizeFilters||queryError ? [] : listPublishedSizes(database,filterValues,catalogue),
-    !brandFilters||queryError ? [] : listPublishedBrands(database,filterValues,catalogue),
-    !discovery || queryError ? undefined : listDiscoveryCounts(database, filterValues, catalogue),
+  const [{total,products}, sizeCounts, brandCounts, counts] = await readStorefrontSections([
+    async () => queryError ? {total:0,products:[]} : readPublishedPage(database, { ...filterValues, sort, page, limit: pageSize }, catalogue),
+    async () => !sizeFilters || queryError ? [] : listPublishedSizes(database,filterValues,catalogue),
+    async () => !brandFilters || queryError ? [] : listPublishedBrands(database,filterValues,catalogue),
+    async () => !discovery || queryError ? undefined : listDiscoveryCounts(database, filterValues, catalogue),
   ]);
   selectedBrands=[...new Set(selectedBrands.map(value=>brandCounts.find(row=>brandKey(row.label)===brandKey(value))?.label??value))];
   params.brand=selectedBrands;
@@ -144,7 +161,10 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages);
   const alternatives = !verifiedOrigin && !selectedMaterials.length && !collection && !queryError && !products.length && (query || activeCount)
-    ? await listPublishedProducts(database, { categorySlugs: selectedCategories, limit: 4 }, catalogue) : [];
+    ? await listPublishedProducts(database, {
+        categorySlugs: selectedCategories, limit: 4,
+        minimumPricePaisa: priceCriteria.minimumPricePaisa, maximumPricePaisa,
+      }, catalogue) : [];
   const suggestedCategory = categories.find(category => category.slug === selectedCategories[0])
     ?? categories.find(category => category.nameEn === alternatives[0]?.categoryName);
   const words = query.split(/\s+/);
@@ -159,13 +179,13 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const searchLabel = filterLabel(labels, 'q', false, searchField.label);
   const quickFilters = {
     ready: (
-      ordersOpen && <Link href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
+      ordersOpen && <Link prefetch={false} rel="nofollow" href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
         className={`${chipClass} ${chipColour(readyToDispatch)}`}>
         {countLabel(labels.ready.en, counts?.ready)}{readyToDispatch ? <span className="sr-only"> · Selected, remove filter</span> : null}
       </Link>
     ),
     verifiedOrigin: (
-      counts && <Link href={shopHref(params, 'verifiedOrigin', verifiedOrigin ? [] : ['1'])}
+      counts && <Link prefetch={false} rel="nofollow" href={shopHref(params, 'verifiedOrigin', verifiedOrigin ? [] : ['1'])}
         className={`${chipClass} ${chipColour(verifiedOrigin)}`}>
         {countLabel(labels.verifiedOrigin.en, counts.verifiedOrigin)}
         {verifiedOrigin && <span className="sr-only"> · Selected, remove filter</span>}
@@ -302,6 +322,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
       <SiteFooter />
     </div>
   );
+  });
 }
 
 function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, showOrigin, showMaterials }: {
@@ -319,9 +340,9 @@ function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, sho
           <Link href={productSearchHref(product.slug, product.matchedColour?.id, product.matchedSizeOffer)} prefetch={false} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
             <div data-media-frame="cover" className={mediaFrameClass('cover', 'aspect-square rounded-[14px] border border-[#e2d6c2] bg-[#fffdf9]')}>
               {product.primaryMediaId ? (
-                <Image src={`/api/product-media/${product.primaryMediaId}`} alt={product.nameEn} data-media-mode="cover" width={720} height={720}
-                  loading={index === firstPhoto ? 'eager' : 'lazy'} fetchPriority={index === firstPhoto ? 'high' : 'auto'}
-                  unoptimized sizes={mediaSizes.shopGrid} className={mediaObjectClass('cover', 'transition-transform duration-300 group-hover:scale-[1.035] motion-reduce:transition-none')} />
+                // eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks.
+                <img {...storefrontPhoto(`/api/product-media/${product.primaryMediaId}`, 'card')} alt={product.nameEn} data-media-mode="cover" width={720} height={720}
+                  loading={index === firstPhoto ? 'eager' : 'lazy'} fetchPriority={index === firstPhoto ? 'high' : 'auto'} sizes={mediaSizes.shopGrid} className={mediaObjectClass('cover', 'transition-transform duration-300 group-hover:scale-[1.035] motion-reduce:transition-none')} />
               ) : <div className="flex h-full flex-col items-center justify-center gap-2 p-2 text-center text-muted-foreground">
                 <PackageOpen className="size-7" aria-hidden="true" /><span className="text-xs">{product.matchedColour ? 'No photo for this colour' : 'Photo coming soon'}</span>
               </div>}
@@ -335,9 +356,9 @@ function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, sho
                 <span className="block">{product.legalSellerName ? `Sold and invoiced by ${product.legalSellerName}` : 'Seller and invoice identity require review'}</span>
               </> : <><span className="sr-only">Sold by </span>{product.tradingName}<span className="sr-only"> · Through Hastabazaar</span></>}
             </p>
+            <ProductCardOrigin value={product.originDisclosure} verified={showOrigin && product.originEvidenceStatus === 'verified'} />
             <p className="mt-2 font-semibold">{product.pricePaisa === null ? 'Price unavailable'
               : <StorefrontPrice pricePaisa={product.pricePaisa} originalPaisa={product.compareAtPricePaisa} from={product.priceFrom} />}</p>
-            {showOrigin && product.originEvidenceStatus === 'verified' && <p className="mt-1 text-sm wrap-anywhere">Verified origin · {product.originDisclosure}</p>}
             {showMaterials && product.materials && <p className="mt-1 text-sm wrap-anywhere">Checked materials · {product.materials}</p>}
             {blocked && <p className="mt-1 text-xs text-[#675b4e]">{blocked}</p>}
           </Link>

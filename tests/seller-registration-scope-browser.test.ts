@@ -3,9 +3,15 @@ import './helpers/seller-registration-runtime';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {build} from 'esbuild';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import postcss from 'postcss';
+import tailwind from '@tailwindcss/postcss';
 import {PDFDocument} from 'pdf-lib';
 import {sellerRegistrationScopeFixture,registrationScopeOrigin as origin,type RegistrationScopeResponse} from './helpers/seller-registration-scope-fixture';
+import {saveControl} from '../lib/control-centre/management';
+import {readControl} from '../lib/control-centre/access';
+import {initialRule} from '../lib/control-centre/features';
 import {readSellerDraft} from '../lib/sellers/draft-store';
 import {draftFieldNames} from '../lib/sellers/draft-contract';
 import {getManagedMakerApplicationTerms} from '../lib/db/repositories/managed-maker-details';
@@ -26,31 +32,53 @@ void test('seller document upload explains a rejected PDF and lets the seller re
  await checkRegistrationInBrowser('documents');
 });
 
-async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'documents') {
+void test('wrong registration files can be cleared before autosave, after reload and after a later replacement',{timeout:60000},async()=>{
+ await checkRegistrationInBrowser('remove');
+});
+
+void test('an applicant can undo, restore, then submit a removal without attaching a replacement',{timeout:60000},async()=>{
+ await checkRegistrationInBrowser('withdraw');
+});
+
+for(const scenario of ['bankMaker','bankBusiness'] as const) void test(scenario+' can choose bank timing without saving bank data in registration',{timeout:60000},async()=>{
+ await checkRegistrationInBrowser(scenario);
+});
+
+async function checkRegistrationInBrowser(check: 'bankMaker'|'bankBusiness'|'account' | 'terms' | 'documents' | 'remove' | 'withdraw') {
  const f=await sellerRegistrationScopeFixture();let release=()=>{};try{
   const {requireExistingCustomerApi}=await import('../lib/auth/customer');
   const forms=await import('../app/api/forms/[formId]/route'),drafts=await import('../app/api/seller-applications/draft/route');
+  let rejectUpload=false, holdUpload=false, uploadAttempts=0;
   let mode:'details'|'new'='details',holdA=false,loseBUpdate=false,updates=0,held=()=>{};let gate=Promise.resolve();
   const managedTerms=await getManagedMakerApplicationTerms(f.db,Date.now(),MANAGED_SUPPLIER_AGREEMENT_VERSION);
   const {context:termsContext,percent}=await getRegisteredSellerTerms(f.db);
-  const props=async()=>{const owner=await requireExistingCustomerApi();return{accountId:owner.userId,accountEmail:owner.email,mode,...(mode==='new'?{managedTerms,registeredTerms:{context:termsContext,percent}}:{})};};
-  const code=(await build({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`import React from'react';import{createRoot}from'react-dom/client';import{SellerRegistrationDetails,SellerRegistrationIntakeForm}from'./components/seller/seller-registration-intake-form';const root=createRoot(document.getElementById('root'));function render(p){root.render(<main><output data-testid='owner'>{p.accountId}</output>{p.mode==='new'?<SellerRegistrationIntakeForm {...p}/>:<SellerRegistrationDetails {...p}/>}</main>)}window.refreshOwner=async()=>render(await(await fetch('/fixture-props')).json());render(window.__BOOT__);`},bundle:true,write:false,platform:'browser',format:'iife',define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'framework-only',setup(b){stubFixtureLink(b);b.onResolve({filter:/^next\/navigation$/},()=>({path:'navigation',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({loader:'js',contents:'export function useRouter(){return{refresh(){window.__refreshes=(window.__refreshes||0)+1},push(){window.__pushes=(window.__pushes||0)+1}}}'}));}}]})).outputFiles[0].text;
+  const props=async()=>{const owner=await requireExistingCustomerApi();return{accountId:owner.userId,accountEmail:owner.email,mode,...(mode==='new'?{earlyBankDetails:(await readControl(f.db,'earlyBankDetails')).enabled,managedTerms,registeredTerms:{context:termsContext,percent}}:{})};};
+  const code=(await build({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`import React from'react';import{createRoot}from'react-dom/client';import{SellerRegistrationDetails,SellerRegistrationIntakeForm}from'./components/seller/seller-registration-intake-form';const root=createRoot(document.getElementById('root'));function render(p){root.render(<main><output data-testid='owner'>{p.accountId}</output>{p.mode==='new'?<SellerRegistrationIntakeForm {...p}/>:<SellerRegistrationDetails {...p}/>}</main>)}window.refreshOwner=async()=>render(await(await fetch('/fixture-props')).json());render(window.__BOOT__);`},bundle:true,write:false,platform:'browser',format:'iife',define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'framework-only',setup(b){stubFixtureLink(b);b.onResolve({filter:/^next\/navigation$/},()=>({path:'navigation',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({loader:'js',contents:'export function useRouter(){return{refresh(){window.__refreshes=(window.__refreshes||0)+1},push(url){window.__next=url;window.__pushes=(window.__pushes||0)+1}}}'}));}}]})).outputFiles[0].text;
   const{chromium}=await import(process.env.PLAYWRIGHT_MODULE??'playwright'),browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH??'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   try{
    const context=await browser.newContext(),errors:string[]=[],failures:string[]=[];
+   const shots=process.env.HB_TODAY_SCREENSHOTS;
+   const css=check.startsWith('bank') || check==='remove' || check==='withdraw' ? (await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace("@import 'tailwindcss';","@import 'tailwindcss' source(none);\n@source '../components/seller/seller-registration-intake-form.tsx';\n@source '../components/ui/button.tsx';\n@source '../components/ui/input.tsx';\n@source '../components/ui/ask-before-change.ts';"),{from:resolve('app/globals.css')})).css:'';
    await context.route('**/*',async(route:BrowserRoute)=>{
     const incoming=route.request(),url=new URL(incoming.url());if(url.origin!==origin)return route.abort();
     if(url.pathname==='/fixture.js')return route.fulfill({status:200,contentType:'text/javascript',body:code});
     if(url.pathname==='/fixture-props')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(await props())});
-    if(url.pathname==='/registration-fixture')return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><style>[data-slot="checkbox"] { display: inline-flex; inline-size: 16px; block-size: 16px; }</style><link rel="icon" href="data:,"></head><body><div id="root"></div><script>window.__BOOT__='+JSON.stringify(await props()).replaceAll('<','\\u003c')+'</script><script src="/fixture.js"></script></body></html>'});
+    if(url.pathname==='/registration-fixture')return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><style>[data-slot="checkbox"] { display: inline-flex; inline-size: 16px; block-size: 16px; }</style><link rel="icon" href="data:,"></head><body><div id="root"></div><script>window.__BOOT__='+JSON.stringify(await props()).replaceAll('<','\\u003c')+'</script><script src="/fixture.js"></script></body></html>'});
     const request=new Request(url,{method:incoming.method(),headers:{...incoming.headers(),origin},...(incoming.postDataBuffer()?{body:Uint8Array.from(incoming.postDataBuffer()??[]).buffer}: {})});let response:Response;
     if(url.pathname.startsWith('/api/forms/'))response=await forms.GET(request,{params:Promise.resolve({formId:decodeURIComponent(url.pathname.slice('/api/forms/'.length))})});
     else if(url.pathname==='/api/seller-registrations'){
      if(request.method==='GET'){const own=globalThis.registrationScopeIdentity?.userId;response=await f.api.GET(request);if(holdA&&own==='subject-registration-a'){holdA=false;held();await gate;}}
      else { response=await f.api[request.method==='PUT'?'PUT':'POST'](request); if(request.method==='PUT'&&response.ok){updates++;if(loseBUpdate){loseBUpdate=false;return route.abort('failed');}} }
-    }else if(url.pathname==='/api/seller-applications/draft')response=await drafts[request.method==='PUT'?'PUT':request.method==='DELETE'?'DELETE':'GET'](request);
+    }else if(url.pathname==='/api/seller-applications/draft'){
+     if(check==='remove' && request.method==='PUT' && (await request.clone().formData()).has('representativeIdentity')){
+      uploadAttempts++;
+      if(rejectUpload){rejectUpload=false;return route.fulfill({status:503,json:{error:'Test unavailable'}});}
+     }
+     response=await drafts[request.method==='PUT'?'PUT':request.method==='DELETE'?'DELETE':'GET'](request);
+     if(holdUpload&&request.method==='PUT'){holdUpload=false;held();await gate;}
+    }
     else return route.abort();
-    return route.fulfill({status:response.status,contentType:response.headers.get('content-type')??'application/json',body:await response.text()});
+    return route.fulfill({status:response.status,contentType:response.headers.get('content-type')??'application/json',body:Buffer.from(await response.arrayBuffer())});
    });
    const page=await context.newPage();page.setDefaultTimeout(12000);page.on('pageerror',(error:Error)=>errors.push(error.message));
    const reference=()=>page.locator('input[name="governmentIdDescription"]');
@@ -60,6 +88,153 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
     if (!(await reference().isVisible())) await group.locator('summary').first().click();
     await reference().waitFor();
    };
+   const setRemoval=async(mode:'paused'|'on')=>{
+    const key='registrationWithdrawal';
+    const {setting}=await readControl(f.db,key);
+    await saveControl(f.db,'reviewer',{key,revision:setting.revision,currentStart:null,starts:null,
+     reason:'Test removal on pending applications.',rule:{...initialRule(key),mode}});
+   };
+   if(check==='withdraw'){
+    f.select('registration-b');
+    const original=new Map(f.objects);
+    await page.goto(origin+'/registration-fixture');
+    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+    const picker=page.locator('input[name="representativeIdentity"]');
+    const section=page.locator('#registration-documents');
+    const showDocuments=async()=>{
+     const details=page.locator('details').filter({has:picker});
+     if(!await section.isVisible() && await details.count())await details.locator('summary').first().click();
+    };
+    const remove=page.getByRole('button',{name:/Remove submitted Government ID/});
+    const confirm=page.getByRole('dialog').getByRole('button',{name:'Remove file',exact:true});
+    await setRemoval('paused');
+    await page.reload();
+    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+    await showDocuments();
+    for(const width of [390,1440]){
+     await page.setViewportSize({width,height:900});
+     await section.getByText(/Removal is paused/).waitFor();
+     assert.equal(await remove.count(),0);
+     assert.equal(await section.getByRole('button',{name:/Replace submitted Government ID/}).isEnabled(),true);
+    }
+    await setRemoval('on');
+    await page.reload();
+    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+    for(const width of [390,1440]){
+     await page.setViewportSize({width,height:900});
+     await showDocuments();
+     assert.equal(await remove.count(),1,await section.innerText());
+     await remove.click();await confirm.click();
+     await page.getByText(/Submit your updated details to remove/).waitFor();
+     assert.equal(await picker.isDisabled(),true);
+     if(shots)await section.screenshot({path:resolve(shots,'withdraw-'+width+'.png')});
+     await page.getByRole('button',{name:'Undo removal',exact:true}).click();
+     assert.equal(await picker.isEnabled(),true);
+    }
+    await remove.click();await confirm.click();
+    await page.getByText('Progress saved to your account.',{exact:true}).waitFor();
+    assert.deepEqual((await readSellerDraft(f.db,'registration-b'))?.answers.withdrawDocument,['1:representativeIdentity']);
+    await page.reload();await page.getByText(/Saved progress restored/).first().waitFor();
+    await showDocuments();
+    await page.getByRole('button',{name:'Undo removal'}).waitFor();
+    await page.getByRole('button',{name:'Submit updated details for review',exact:true}).click();
+    await page.getByRole('heading',{name:'Registration details saved',exact:true}).waitFor({timeout:6000})
+     .catch(async()=>assert.fail(await page.getByRole('alert').allTextContents().then((a:string[])=>a.join(' '))));
+    await page.reload();
+    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+    await showDocuments();
+    assert.ok(await picker.isVisible());
+    assert.equal(await remove.count(),0);
+    assert.equal(await picker.inputValue(),'');
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM seller_documents WHERE status='withdrawn'").get()!.n,1);
+    assert.deepEqual(f.objects,original);
+    assert.deepEqual(errors,[]);
+    return;
+   }
+   if(check==='remove'){
+    await setRemoval('paused'); // Draft uploads must always be removable.
+    f.select('registration-c');
+    mode='new';
+    const pdf=await PDFDocument.create();
+    pdf.addPage().drawText('FICTIONAL REGISTRATION PROOF');
+    const originalFiles=new Map(f.objects);
+    const sample={name:'wrong.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save({useObjectStreams:false}))};
+    const identity=page.locator('input[name="representativeIdentity"]');
+    const remove=page.getByRole('button',{name:/Remove file for Government ID/});
+    const confirm=page.getByRole('dialog').getByRole('button',{name:'Remove file',exact:true});
+    const saved=()=>readSellerDraft(f.db,'registration-c');
+    const save=page.getByRole('button',{name:'Save progress now',exact:true});
+    const waitSaved=()=>page.getByText('Progress saved to your account.',{exact:true}).waitFor();
+    await page.goto(origin+'/registration-fixture');
+    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+    await identity.setInputFiles({...sample,name:'incorrect.txt',mimeType:'text/plain'});
+    await remove.click();
+    await confirm.press('Enter');
+    await waitSaved();
+    await page.locator('input[name="representativeIdentity"]:focus').waitFor();
+    assert.equal(await identity.inputValue(),'');
+    assert.deepEqual((await saved())?.files,{});
+    await identity.setInputFiles(sample);
+    await save.click();await waitSaved();
+    assert.equal((await saved())?.files.representativeIdentity.name,'wrong.pdf');
+    await page.reload();
+    await remove.waitFor();
+    for(const width of [390,1440]){
+     await page.setViewportSize({width,height:860});
+     const section=page.locator('#registration-documents');
+     assert.ok(await section.evaluate((el:Element)=>el.scrollWidth<=el.clientWidth+1));
+     if(shots)await section.screenshot({path:resolve(shots,'remove-'+width+'.png')});
+     await remove.click();
+     if(shots)await page.getByRole('dialog').screenshot({path:resolve(shots,'confirm-'+width+'.png')});
+     await page.getByRole('button',{name:'Go back',exact:true}).click();
+     assert.equal((await saved())?.files.representativeIdentity.name,'wrong.pdf');
+    }
+    await remove.click();await confirm.click();await waitSaved();
+    assert.deepEqual((await saved())?.files,{});
+    assert.deepEqual(f.objects,originalFiles);
+    await page.reload();
+    await page.getByText(/Saved progress restored/).first().waitFor();
+    assert.equal(await remove.count(),0);
+    await identity.setInputFiles(sample);
+    await save.click();await waitSaved();
+    await remove.click();await confirm.click();await waitSaved();
+    await identity.setInputFiles({...sample,name:'correct.pdf'});
+    await save.click();await waitSaved();
+    await reference().fill('FICTIONAL CORRECT ID');
+    await save.click();await waitSaved();
+    assert.equal((await saved())?.files.representativeIdentity.name,'correct.pdf');
+    await page.reload();await remove.waitFor();
+    await remove.click();await confirm.click();await waitSaved();
+    assert.equal((await saved())?.answers.governmentIdDescription[0],'FICTIONAL CORRECT ID');
+    assert.deepEqual(f.objects,originalFiles);
+
+    // A retry must never upload a document the applicant just cleared.
+    rejectUpload=true;
+    const before=uploadAttempts;
+    await identity.setInputFiles(sample);
+    await save.click();
+    await page.getByText(/Saving could not be confirmed/).first().waitFor();
+    await remove.click();await confirm.click();await waitSaved();
+    assert.equal(uploadAttempts,before+1);
+    assert.deepEqual((await saved())?.files,{});
+
+    // The server may save the first file while the seller is removing it.
+    const reached=new Promise<void>(resolve=>{held=resolve;});
+    gate=new Promise<void>(resolve=>{release=resolve;});
+    holdUpload=true;
+    await identity.setInputFiles(sample);
+    await save.click();
+    await reached;
+    try{
+     await remove.click();await confirm.click();
+     assert.equal(await identity.inputValue(),'');
+    }finally{release();}
+    await waitSaved();
+    assert.deepEqual((await saved())?.files,{});
+    assert.deepEqual(f.objects,originalFiles);
+    assert.deepEqual(errors,[]);
+    return;
+   }
    if(check==='documents'){
     f.select('registration-a');
     const sellerId = String(f.sqlite.prepare("SELECT id FROM seller_profiles WHERE user_id='registration-a'").get()!.id);
@@ -101,6 +276,56 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
     assert.deepEqual(errors,[]);
     return;
    }
+   if(check==='bankMaker'||check==='bankBusiness'){
+    f.select('registration-c');
+    mode='new';
+    const registered=check==='bankBusiness';
+    const key='earlyBankDetails';
+    const change=async(mode:'paused'|'on')=>{
+     const {setting}=await readControl(f.db,key);
+     await saveControl(f.db,'reviewer',{key,revision:setting.revision,currentStart:null,starts:null,reason:'Check the bank choice.',rule:{...initialRule(key),mode}});
+    };
+    await change('paused');
+    await page.goto(origin+'/registration-fixture');
+    await page.getByText(/After your shop is approved, go to Earnings/).waitFor();
+    assert.equal(await page.locator('[name=nextAfterRegistration]').count(),0);
+    await change('on');
+    await page.reload();
+    await page.getByText('Progress saves automatically to your account.',{exact:true}).waitFor();
+    if(registered) await page.getByLabel('How you want to sell').selectOption('yes');
+    else {
+      await page.locator('select[name=governmentIdType]').selectOption('national_id');
+      await reference().fill('ID-TEST-123');
+    }
+    const later=page.getByRole('radio',{name:'I’ll add them later'});
+    const now=page.getByRole('radio',{name:'Add bank details now'});
+    assert.ok(await later.isChecked());
+    for(const width of [375,1440]) {
+      await page.setViewportSize({width,height:880});
+      await now.check();
+      await page.getByText(/We’ll save your application first/).waitFor();
+      assert.equal(await now.evaluate((el:Element)=>el.closest('fieldset')!.scrollWidth<=el.closest('fieldset')!.clientWidth+1),true);
+      await later.check();
+    }
+    if(!registered)await now.check();
+    await page.locator('[name=phone]').fill('9866666663');
+    await page.locator('select[name=province]').selectOption('Bagmati');
+    await page.locator('select[name=district]').selectOption('Kathmandu');
+    await page.locator('[name=municipality]').fill('Kathmandu');
+    await page.locator('[name=pickupAddress]').fill('Sample Street, Kathmandu');
+    if(await page.locator('[name=returnAddress]').isVisible())await page.locator('[name=returnAddress]').fill('Sample Street, Kathmandu');
+    if(registered)await page.locator('input[name=acceptedTerms]').check();
+    else await page.getByRole('checkbox',{name:/I have read and accept the selling terms with/}).click();
+    await page.locator('[name=applicationAcknowledgement]').check();
+    await page.getByRole('button',{name:'Submit application',exact:true}).click();
+    await page.getByRole('heading',{name:'Application submitted',exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>(window as unknown as {__next?:string}).__next),registered?undefined:'/seller/finance#bank-details');
+    const row=f.sqlite.prepare("SELECT answers_json FROM seller_registration_intakes WHERE user_id='registration-c'").get();
+    assert.ok(row);
+    assert.doesNotMatch(String(row.answers_json),/nextAfterRegistration|bankAccountNumber|bankVerification/);
+    assert.deepEqual(errors,[]);
+    return;
+   }
    if(check==='terms'){
     f.select('registration-c');
     mode='new';
@@ -119,7 +344,7 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
     assert.equal(savedDraft?.answers.governmentIdDescription?.[0],'FICTIONAL-UNSUBMITTED-CITIZENSHIP');
     assert.equal(savedDraft?.answers.applicationAcknowledgement,undefined);
     assert.equal(await submit.isDisabled(),true);
-    await page.getByRole('checkbox',{name:/I have read and explicitly accept/}).click();
+    await page.getByRole('checkbox',{name:/I have read and accept the selling terms with/}).click();
     assert.equal(await submit.isDisabled(),true);
     await acknowledgment.check();
     assert.equal(await submit.isEnabled(),true);
@@ -173,7 +398,10 @@ async function checkRegistrationInBrowser(check: 'account' | 'terms' | 'document
    assert.equal(await types.inputValue(),'driving_licence');
    // Even before new props arrive, the native first-write guard rejects the old account.
    await reference().fill('PRIVATE-UNSAVED-C');f.select('registration-b');await page.getByRole('button',{name:'Save progress now',exact:true}).click();await page.getByRole('alert').filter({hasText:/account access changed/i}).waitFor();assert.equal(await reference().count(),0);assert.equal(await readSellerDraft(f.db,'registration-c'),null);assert.equal((await readSellerDraft(f.db,'registration-b'))?.revision,unknownReceipt.revision,'denied C write cannot alter B retained draft');
-   await mkdir('.test-artifacts/t31',{recursive:true});await page.screenshot({path:'.test-artifacts/t31/seller-registration-current-scope.png',fullPage:true});assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+   const accountShots=shots ?? '.test-artifacts/t31';
+   await mkdir(accountShots,{recursive:true});
+   await page.screenshot({path:resolve(accountShots,'seller-registration-current-scope.png'),fullPage:true});
+   assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
   }finally{release();await browser.close();}
  }finally{globalThis.registrationScopeIdentity=null;f.dispose();}
 }

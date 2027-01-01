@@ -1,3 +1,5 @@
+import { publicList } from '../performance/runtime';
+import type { SpeedOptions } from '../performance/options';
 import { readControl, showControl } from '../control-centre/access';
 import {
   listActiveOccasions,
@@ -13,6 +15,7 @@ import {
 } from '../homepage/banner-storefront';
 import { sizeChoices } from './size-filter';
 import { loadShopQueryConfig, parseShopQueryCriteria } from './shop-query';
+import { readStorefrontSections } from './storefront-reads';
 
 export type ShopSearchParams = Record<string, string | string[] | undefined>;
 
@@ -74,6 +77,7 @@ function readMaximumPrice(raw: string | string[] | undefined) {
 export async function resolveShopSearch(
   database: D1Database,
   rawParams: ShopSearchParams,
+  speed?:SpeedOptions,
 ) {
   const [
     categories,
@@ -82,10 +86,10 @@ export async function resolveShopSearch(
     sizeFilters,
     brandFilters,
     filterDisplay,
-  ] = await Promise.all([
-    listPublicDiscoveryCategories(database),
-    listActiveOccasions(database),
-    loadShopQueryConfig(database).then(
+  ] = await readStorefrontSections([
+    () => publicList(database,speed,'categories',()=>listPublicDiscoveryCategories(database)),
+    () => publicList(database,speed,'occasions',()=>listActiveOccasions(database)),
+    () => loadShopQueryConfig(database).then(
       (config) => ({ config, unavailable: false }),
       () => ({
         config: {
@@ -97,9 +101,9 @@ export async function resolveShopSearch(
         unavailable: true,
       }),
     ),
-    showControl(database, 'sizeFilters'),
-    showControl(database, 'brandFilters'),
-    readControl(database, 'discoveryFilters').then(
+    () => showControl(database, 'sizeFilters'),
+    () => showControl(database, 'brandFilters'),
+    () => readControl(database, 'discoveryFilters').then(
       (control) =>
         control.enabled ? control.setting.rule.filterDisplay : undefined,
       () => undefined,

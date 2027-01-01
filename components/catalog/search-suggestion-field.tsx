@@ -2,7 +2,7 @@
 
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- An editable combobox with linked results needs the ARIA listbox pattern. */
 
-import Image from 'next/image';
+import { storefrontPhoto } from '@/components/catalog/storefront-image';
 import { Clock3, Package, Store, Tag } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Input } from '@/components/ui/input';
@@ -36,8 +36,9 @@ function remember(value: string) {
 
 function choiceIcon(choice: Choice) {
   if (choice.kind === 'product' && choice.imageId) return (
-    <Image src={`/api/product-media/${encodeURIComponent(choice.imageId)}`} alt="" width={36} height={36} data-media-mode="cover"
-      className="size-9 rounded-md border bg-white object-cover" unoptimized />
+    // eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks.
+    <img {...storefrontPhoto(`/api/product-media/${encodeURIComponent(choice.imageId)}`,'thumbnail')} sizes="36px" alt="" width={36} height={36} data-media-mode="cover"
+      className="size-9 rounded-md border bg-white object-cover" />
   );
   const Icon = choice.kind === 'product' ? Package : choice.kind === 'category' ? Tag : choice.kind === 'maker' ? Store : Clock3;
   return <span className="inline-flex size-9 items-center justify-center rounded-md bg-secondary text-primary"><Icon className="size-4" aria-hidden="true" /></span>;

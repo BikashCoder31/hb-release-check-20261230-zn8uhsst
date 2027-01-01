@@ -1,4 +1,5 @@
 'use client';
+import { registeredConsent } from '@/lib/sellers/selling-consent';
 import { UpgradeActions } from './upgrade-actions';
 import { RegisteredConversion } from './registered-conversion';
 import type { ConversionPanel } from '@/lib/managed-commerce/conversion';
@@ -133,10 +134,10 @@ export function RegisteredTransitionForm({sellerId,ownerId}:{sellerId:string;own
         <label className="block text-sm">Use a saved private certificate<select name={`${field}Id`} defaultValue={original(`${field}Id`)} className="mt-1 w-full rounded-md border bg-background p-2" onChange={event=>{if(pending)event.target.value=original(`${field}Id`);}}><option value="">Upload a file below</option>{workspace.documents.filter(document=>document.kind===kind&&document.status!=='rejected').map(document=><option value={document.id} key={document.id}>{document.name} · {document.status}</option>)}</select></label>
         <label className="block text-sm">Or upload a private certificate<input name={field} type="file" accept="application/pdf,image/jpeg,image/png" className="mt-1 w-full min-w-0 text-sm"/></label><p className="text-xs text-muted-foreground">PDF, JPG or PNG, up to 5 MB. Choose one saved file or one upload.</p>
       </fieldset>)}</div>
-      <details className="rounded-lg border p-4"><summary className="cursor-pointer font-semibold">Read the English Registered Seller agreement · {presentedTerms?.percent}% commission</summary><div className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap text-sm">{presentedTerms?.document}</div></details>
+      <details className="rounded-lg border p-4"><summary className="cursor-pointer font-semibold">Read the registered seller agreement · {presentedTerms?.percent}% commission</summary><div className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap text-sm">{presentedTerms?.document}</div></details>
       <input type="hidden" name="registeredTermsContext" value={original('registeredTermsContext',workspace.terms.context)}/><input type="hidden" name="agreementVersion" value={original('agreementVersion',workspace.terms.agreementVersion)}/><input type="hidden" name="agreementLanguage" value="en"/>
       {quote&&<p className="rounded-lg border p-3">Practice fee · <strong>{upgradeFeeText(quote)}</strong>. {correction?'Your original fee stays the same.':'Sending locks this price, even if you need to make corrections.'} {quote.due?'Practise paying only after approval. No money moves.':''}</p>}
-      <label className="flex items-start gap-2 text-sm"><input key={workspace.options?.quoteKey} name="acceptedTerms"  type="checkbox" value="yes" required defaultChecked={Boolean(pending)} aria-label="I accept the displayed English seller agreement and commission terms"/>I accept the displayed English seller agreement and commission terms.</label>
+      <label className="flex items-start gap-2 text-sm"><input key={workspace.options?.quoteKey} name="acceptedTerms"  type="checkbox" value="yes" required defaultChecked={Boolean(pending)}/><span>{registeredConsent}</span></label>
       <ConfiguredFields config={config} baseKeys={registeredTransitionKeys}/>
       {pending?<p className="text-sm">A recorded request is pending. Its original fields and form version are retained. Reselect the original uploads if needed. Current seller terms may have changed; check history before starting again.</p>:null}
       <button type="submit" disabled={busy||Boolean(error)||!loaded||!pending&&!catalog.canSubmit} className="rounded-md border px-4 py-2 disabled:opacity-50">{busy?'Checking request…':pending?'Retry original transition request':correction?'Send corrected transition for review':'Submit transition for review'}</button>

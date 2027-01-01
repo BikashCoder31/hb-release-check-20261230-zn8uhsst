@@ -94,7 +94,7 @@ async function validatedSnapshot(db:D1Database,input:RegisteredTransitionInput):
   if(!['PAN','VAT','BOTH'].includes(input.taxMode))throw new RangeError('Select PAN, VAT, or both.');
   const terms=await getRegisteredSellerTerms(db,input.now);
   if(input.registeredTermsContext!==terms.context||input.agreementVersion!==terms.agreementVersion||input.agreementLanguage!=='en'||input.agreementAcceptedAt!==input.now)
-    throw new RouteTransitionError('Review and explicitly accept the current English Registered Seller agreement and commission terms.');
+    throw new RouteTransitionError('Read and accept the latest seller agreement and commission rate to continue.');
   return {schema:1,context:terms.context,agreementVersion:terms.agreementVersion,commissionSettingVersionId:terms.versionId,commissionBps:terms.basisPoints,
     document:terms.document,language:'en',acceptedAt:input.now,acceptedBy:input.actorId,payoutAccountReference:required('Receiving-account reference',input.payoutAccountReference??'',4,200),
     settlementTermsReference:`registered-seller-agreement:${terms.context}`,evidence:await evidence(db,input.sellerId,input.evidenceReferences,input.taxMode,input.now,input.documents)};

@@ -10,7 +10,7 @@ const empty:PublicProfileValues={publicName:'',publicCity:'',about:'',specialtie
 function scoped(current:PublicProfileValues,scope:readonly string[],desired:unknown){
  if(!scope.length||scope.length>fields.length||new Set(scope).size!==scope.length||scope.some(field=>!fields.includes(field as typeof fields[number]))
   ||!desired||typeof desired!=='object'||Array.isArray(desired)||Object.keys(desired).length!==scope.length||Object.keys(desired).some(field=>!scope.includes(field)))
-  throw new PublicProfileError('Provide only the exact requested public correction fields.',400);
+  throw new PublicProfileError('Select the shop details that need fixing and enter the changes for those details only.',400);
  const supplied=desired as Record<string,unknown>,result={...current};
  for(const field of scope as Array<keyof PublicProfileValues>){const checked=workflow.values({...empty,[field]:supplied[field]},true,true);Object.assign(result,{[field]:checked[field]});}
  return result;
@@ -28,7 +28,7 @@ function removal(current:PublicProfileValues,next:PublicProfileValues,scope:read
 export async function requestPublicProfileCorrection(db:D1Database,input:ProfileCommand&{baseVersion:number;fields:readonly string[];desired:Partial<PublicProfileValues>;category:string;reason:string}):Promise<string>{
  await workflow.owner(db,input.sellerId,input.actorId);
  if(!['wrong_detail','location_correction','privacy','compromised_link','staff_requested'].includes(input.category)||input.reason.trim().length<10||input.reason.length>1000)
-  throw new PublicProfileError('Explain the factual, privacy, compromise or requested correction. A branding preference does not authorize a cooldown exception.',400);
+  throw new PublicProfileError('Choose a reason and explain what needs fixing in 10 to 1,000 characters. For a new look or name, use Shop details.',400);
  const scope=[...input.fields].sort(),current=await workflow.state(db,input.sellerId,input.now),content=scoped(current.current,scope,input.desired);
  const desired=Object.fromEntries(scope.map(field=>[field,content[field as keyof PublicProfileValues]])),intent=await workflow.command(db,input,'correction_requested',input.sellerId,String(input.baseVersion),{fields:scope,desired,category:input.category,reason:input.reason.trim()});
  if(intent.receipt.replayed)return intent.receipt.result as string;
@@ -61,7 +61,7 @@ export async function requestStaffPublicProfileCorrection(db:D1Database,input:Pr
 }
 export async function respondPublicProfileCorrection(db:D1Database,input:ProfileCommand&{correctionId:string;expectedVersion:number;baseVersion:number;desired:Partial<PublicProfileValues>;reason:string}):Promise<void>{
  await workflow.owner(db,input.sellerId,input.actorId);
- if(input.reason.trim().length<10||input.reason.length>1000)throw new PublicProfileError('Explain the exact correction supplied for review.',400);
+ if(input.reason.trim().length<10||input.reason.length>1000)throw new PublicProfileError('Explain what needs fixing in 10 to 1,000 characters.',400);
  const record=await db.prepare('SELECT fields_json AS fields FROM seller_public_profile_corrections WHERE id=? AND seller_id=? AND owner_id=?').bind(input.correctionId,input.sellerId,input.actorId).first<{fields:string}>();
  if(!record)throw new PublicProfileError('Correction request not found.',404);
  const scope=JSON.parse(record.fields) as string[],current=await workflow.state(db,input.sellerId,input.now),content=scoped(current.current,scope,input.desired),desired=Object.fromEntries(scope.map(field=>[field,content[field as keyof PublicProfileValues]]));

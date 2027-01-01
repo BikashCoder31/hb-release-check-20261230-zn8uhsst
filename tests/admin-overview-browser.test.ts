@@ -19,6 +19,8 @@ import {staffMutationGuard} from '../lib/db/repositories/staff-mutation-guard';
 declare global{var overviewBrowserDb:D1Database;var overviewBrowserActor:string;var overviewBrowserStaff:(permission:string)=>Promise<unknown>;var overviewBrowserElement:typeof React.createElement;}
 globalThis.overviewBrowserElement=React.createElement;
 registerHooks({resolve(specifier,context,next){const modules:Record<string,string>={
+ '@/app/auth':'export async function getAuthenticatedUser(){return{userId:globalThis.overviewBrowserActor}}',
+ '@/lib/auth/seller-commercial-access':'export async function getSellerTermsViewer(){return null}',
  'next/headers':'export async function headers(){return new Headers()}', 'cloudflare:workers':'export const env={get DB(){return globalThis.overviewBrowserDb},HASTABAZAAR_RUNTIME_ENV:"test",APP_ORIGIN:"https://overview.fixture.test"};',
  'next/navigation':'export function redirect(path){throw Error("Unexpected redirect: "+path)};export function notFound(){throw Error("Native record unavailable")};export function usePathname(){return "/admin"};export function useSearchParams(){return new URLSearchParams()};export function useRouter(){return{refresh(){}}}',
  'next/link':'export default function Link({children,scroll,prefetch,...props}){return globalThis.overviewBrowserElement("a",props,children)}',
@@ -36,7 +38,7 @@ void test('Today shows its tasks and owners across widths, and preserves authori
  const f=await productPublicationFixture('',Date.now());try{
   assert.ok(f.sqlite.prepare('PRAGMA database_list').all().every(row=>row.file===''));
   globalThis.overviewBrowserDb=f.db;globalThis.overviewBrowserActor='reviewer';
-  globalThis.overviewBrowserStaff=async permission=>{const actor=globalThis.overviewBrowserActor,reader=await staffMutationGuard(f.db,actor,permission as Parameters<typeof staffMutationGuard>[2],Error);await f.db.batch(reader.statements);return{id:actor,displayName:'Fictional '+actor,role:reader.role,permissions:reader.permissions};};
+  globalThis.overviewBrowserStaff=async permission=>{const actor=globalThis.overviewBrowserActor,reader=await staffMutationGuard(f.db,actor,permission as Parameters<typeof staffMutationGuard>[2],Error);await f.db.batch(reader.statements);return{id:actor,authSubject:actor,displayName:'Fictional '+actor,role:reader.role,permissions:reader.permissions};};
   f.sqlite.exec("UPDATE seller_participation_profiles SET application_stage='submitted' WHERE seller_id='maker'");await ensureReviewTask(f.db,{sourceType:'seller_application',sourceId:'maker',now:f.now});
   // Fictional source records create enough actual permitted native tasks for pagination.
   for(let index=0;index<22;index++){
@@ -51,6 +53,22 @@ void test('Today shows its tasks and owners across widths, and preserves authori
   const noticeRead=await import('../app/api/admin/notifications/[id]/read/route');
   async function view(href:string){
    const url=new URL(href,origin),params=Promise.resolve(Object.fromEntries(url.searchParams));
+   if(url.pathname.startsWith('/admin/team/tasks/')){
+    const task=await import('../app/admin/team/tasks/[id]/page');
+    try{await task.default({params:Promise.resolve({id:url.pathname.split('/').at(-1)!}),searchParams:params});}
+    catch(error){
+     if(!(error instanceof Error)||!error.message.startsWith('Unexpected redirect: /admin/team?'))throw error;
+     return {kind:'redirect',href:error.message.slice('Unexpected redirect: '.length)};
+    }
+    throw Error('Expected staff review redirect');
+   }
+   if(url.pathname==='/admin/team'){
+    const team=await import('../app/admin/team/page');
+    const props=propsOf(await team.default({searchParams:params}),'TeamWorkspace');
+    assert.ok(props);
+    const {finder:_finder,renderPeople:_renderPeople,...workspace}=props;
+    return {kind:'team',actorId:globalThis.overviewBrowserActor,workspace};
+   }
    if(url.pathname==='/admin/notifications'){
     const page=await notifications.default({searchParams:params});
     const inbox=propsOf(page,'NotificationList');assert.ok(inbox);
@@ -75,13 +93,15 @@ void test('Today shows its tasks and owners across widths, and preserves authori
   }
   const origin='https://overview.fixture.test',entry=`
    import React,{useEffect,useState}from'react';import{createRoot}from'react-dom/client';
+   import {TeamWorkspace} from './components/admin/team-workspace';
+   import {ActivityArrival} from './components/admin/activity-controls';
    import {TodayJobSearch} from './components/admin/today-job-search';
    import AdminLayout from './app/admin/layout';
    import{NotificationList}from'./components/account/notification-list';
    import{SharedReviewQueue}from'./components/admin/shared-review-queue';import{OverviewOrdersByStage,TodayWorkSummaries}from'./components/admin/overview-work-summaries';import{OverviewHealth,OverviewHealthProvider}from'./components/admin/overview-health';import{OverviewRecentDecisions}from'./components/admin/overview-recent-decisions';import{ReviewBackLink}from'./components/admin/review-back-link';import{TodayOverview}from'./components/admin/overview-today';
-   function App(){const[model,setModel]=useState(null),[error,setError]=useState('');async function load(href=location.href){setModel(null);try{const response=await fetch('/fixture/view?href='+encodeURIComponent(href));const body=await response.json();if(!response.ok)throw Error(body.error);setModel(body)}catch(error){setError(String(error))}}
+   function App(){const[model,setModel]=useState(null),[error,setError]=useState('');async function load(href=location.href){setModel(null);try{const response=await fetch('/fixture/view?href='+encodeURIComponent(href));const body=await response.json();if(!response.ok)throw Error(body.error);if(body.kind==='redirect'){history.replaceState(null,'',body.href);return load(body.href)}setModel(body)}catch(error){setError(String(error))}}
     useEffect(()=>{window.fixtureRefresh=()=>load();window.fixtureNavigate=href=>{history.pushState(null,'',href);return load(href)};void load()},[]);
-    return <main className='mx-auto max-w-6xl space-y-5 p-4'><button onClick={async()=>{await fetch('/fixture/actor',{method:'POST'});await load()}}>Switch fixture actor</button>{error?<p role='alert'>{error}</p>:null}{model?<div key={model.actorId} className='space-y-5'><p>Current fixture actor: {model.actorId}</p>{model.kind==='inbox'?<div className='today-notifications'><NotificationList {...model.inbox}/></div>:model.kind==='today'?<OverviewHealthProvider actorId={model.actorId} initial={model.health?.checks}><TodayOverview {...model.board} jobSearch={<TodayJobSearch {...model.jobSearch}/>} metrics={<TodayWorkSummaries {...model.metrics}/>} sidebar={<aside><OverviewOrdersByStage {...model.orders}/><OverviewHealth {...model.health}/><OverviewRecentDecisions {...model.decisions}/></aside>}/></OverviewHealthProvider>:model.kind==='queue'?<><h1>Review tasks</h1><SharedReviewQueue {...model.queue}/></>:<><h1>Original authorized record</h1><p>{model.path}</p><ReviewBackLink {...model.back}/></>}</div>:<p>Loading original authorized source…</p>}</main>
+    return <main className='mx-auto max-w-6xl space-y-5 p-4'><button onClick={async()=>{await fetch('/fixture/actor',{method:'POST'});await load()}}>Switch fixture actor</button>{error?<p role='alert'>{error}</p>:null}{model?<div key={model.actorId} className='space-y-5'><p>Current fixture actor: {model.actorId}</p>{model.kind==='team'?<><ActivityArrival actorId={model.actorId}/><TeamWorkspace {...model.workspace} renderPeople={()=>null}/></>:model.kind==='inbox'?<div className='today-notifications'><NotificationList {...model.inbox}/></div>:model.kind==='today'?<OverviewHealthProvider actorId={model.actorId} initial={model.health?.checks}><TodayOverview {...model.board} jobSearch={<TodayJobSearch {...model.jobSearch}/>} metrics={<TodayWorkSummaries {...model.metrics}/>} sidebar={<aside><OverviewOrdersByStage {...model.orders}/><OverviewHealth {...model.health}/><OverviewRecentDecisions {...model.decisions}/></aside>}/></OverviewHealthProvider>:model.kind==='queue'?<><h1>Review tasks</h1><SharedReviewQueue {...model.queue}/></>:<><h1>Original authorized record</h1><p>{model.path}</p><ReviewBackLink {...model.back}/></>}</div>:<p>Loading original authorized source…</p>}</main>
    }
    const root = createRoot(document.getElementById('root'));
    async function mountShell(href) {
@@ -111,7 +131,7 @@ void test('Today shows its tasks and owners across widths, and preserves authori
    builder.onLoad({filter:/.*/,namespace:'shell'},args=>({loader:'js',contents:shellModules[args.path]}));
    builder.onResolve({filter:/^next\/(link|navigation)$/},args=>({path:args.path,namespace:'overview-framework'}));builder.onLoad({filter:/.*/,namespace:'overview-framework'},args=>({loader:'tsx',resolveDir:process.cwd(),contents:args.path==='next/navigation'?'export function usePathname(){return location.pathname};export function useSearchParams(){return new URLSearchParams(location.search)};export function useRouter(){return{refresh(){window.fixtureRefreshCount=(window.fixtureRefreshCount??0)+1;window.fixtureRefresh()},push(href){window.fixtureNavigate(href)}}}':"import React from'react';export default function Link({children,onClick,scroll,prefetch,...props}){return <a {...props} onClick={event=>{onClick?.(event);if(!event.defaultPrevented){event.preventDefault();window.fixtureNavigate(props.href)}}}>{children}</a>}"}));
   }}]});
-  const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace("@import 'tailwindcss';","@import 'tailwindcss' source(none);\n@source './admin/layout.tsx';\n@source '../components/admin/admin-*.tsx';\n@source '../components/admin/page-help.tsx';\n@source '../components/account/notification-bell.tsx';\n@source '../components/ui/workspace-refresh.tsx';\n@source '../components/admin/shared-review-queue.tsx';\n@source '../components/account/notification-list.tsx';\n@source '../components/admin/overview-today.tsx';\n@source '../components/ui/dialog.tsx';\n@source '../components/ui/popover.tsx';\n@source '../components/ui/field.tsx';\n@source '../components/admin/recorded-date-range-fields.tsx';\n@source '../components/admin/overview-work-summaries.tsx';\n@source '../components/admin/overview-health.tsx';\n@source '../components/admin/overview-recent-decisions.tsx';\n@source '../components/admin/next-review-task.tsx';\n@source inline('mx-auto max-w-6xl space-y-5 p-4');"),{from:resolve('app/globals.css')})).css;
+  const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace("@import 'tailwindcss';","@import 'tailwindcss' source(none);\n@source './admin/layout.tsx';\n@source '../components/admin/admin-*.tsx';\n@source '../components/admin/page-help.tsx';\n@source '../components/account/notification-bell.tsx';\n@source '../components/ui/workspace-refresh.tsx';\n@source '../components/admin/shared-review-queue.tsx';\n@source '../components/account/notification-list.tsx';\n@source '../components/admin/overview-today.tsx';\n@source '../components/admin/team-workspace.tsx';\n@source '../components/admin/team-action.tsx';\n@source '../components/admin/activity-controls.tsx';\n@source '../components/ui/dialog.tsx';\n@source '../components/ui/popover.tsx';\n@source '../components/ui/field.tsx';\n@source '../components/admin/recorded-date-range-fields.tsx';\n@source '../components/admin/overview-work-summaries.tsx';\n@source '../components/admin/overview-health.tsx';\n@source '../components/admin/overview-recent-decisions.tsx';\n@source '../components/admin/next-review-task.tsx';\n@source inline('mx-auto max-w-6xl space-y-5 p-4');"),{from:resolve('app/globals.css')})).css;
   const{chromium}=await import(process.env.PLAYWRIGHT_MODULE??'playwright');
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH??'C:/Program Files/Google/Chrome/Application/chrome.exe'});try{
    const context=await browser.newContext({viewport:{width:1200,height:900}}),page=await context.newPage(),bodies:Record<string,unknown>[]=[],errors:string[]=[];let mode:'lost'|'normal'|'held'|'conflict'|'malformed'='lost',release:(()=>void)|undefined,committed:(()=>void)|undefined,views=0;
@@ -121,6 +141,16 @@ void test('Today shows its tasks and owners across widths, and preserves authori
     if(url.pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text});if(url.pathname==='/fixture.css')return route.fulfill({contentType:'text/css',body:css+'\n'+await readFile('app/admin/workspace.css','utf8')+'\n'+await readFile('app/admin/redesign.css','utf8')+'\n'+await readFile('app/admin/today-redesign.css','utf8')});
     if(url.pathname==='/brand/hastabazaar-mark-96.png')return route.fulfill({path:'public'+url.pathname});
     if(['/components/admin/fonts/fraunces.woff2','/components/admin/fonts/instrument-sans.woff2'].includes(url.pathname))return route.fulfill({path:url.pathname.slice(1)});
+    if(url.pathname==='/api/forms/staff.team-governance'){
+     const forms=await import('../app/api/forms/[formId]/route');
+     const response=await forms.GET(new Request(url),{params:Promise.resolve({formId:'staff.team-governance'})});
+     return route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
+    }
+    if(url.pathname==='/api/admin/team/governance'){
+     const team=await import('../app/api/admin/team/governance/route');
+     const response=await team.POST(new Request(url,{method:'POST',headers:{...request.headers(),origin,'content-type':'application/json','sec-fetch-site':'same-origin'},body:request.postData()}));
+     return route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
+    }
     if(url.pathname==='/api/security/activity')return route.fulfill({status:204,body:''});
     if(url.pathname==='/api/notifications')return route.fulfill({json:{items:[],unreadCount:0}});
     if(url.pathname==='/fixture/actor'){globalThis.overviewBrowserActor='delegate';return route.fulfill({contentType:'application/json',body:'{}'});}
@@ -360,6 +390,77 @@ void test('Today shows its tasks and owners across widths, and preserves authori
    await page.goto(origin+'/admin/notifications?view=money-notices');
    await page.getByText('Current fixture actor: reviewer',{exact:true}).waitFor();
    assert.equal(await received.count(),0);
+   // Real, in-memory access reviews have opaque identifiers and month-long deadlines.
+   f.sqlite.prepare("UPDATE users SET display_name=? WHERE id='delegate'").run('Sita Rai');
+   f.sqlite.prepare("UPDATE user_roles SET assigned_at=? WHERE role IN ('admin','super_admin')").run(f.now-4*86400000);
+   const {processTeamGovernanceDue}=await import('../lib/operations/team-governance');
+   await processTeamGovernanceDue(f.db,{now:Date.now(),limit:60});
+   const access=f.sqlite.prepare("SELECT id FROM team_governance_tasks WHERE kind='access_review' AND subject_user_id='delegate' AND state='open'").get();
+   assert.ok(access);
+  f.sqlite.prepare("INSERT INTO form_config_versions(id,form_id,version,status,config_json,reason,created_by,created_at,updated_by,updated_at,published_by,published_at,last_request_id) VALUES('team-browser-form','staff.team-governance',1,'published',?,'Fictional compatible Team controls','reviewer',?,'reviewer',?,'reviewer',?,'team-browser-form-publish')").run(JSON.stringify({formId:'staff.team-governance',fields:[]}),f.now,f.now,f.now);
+   const teamUrl=origin+'/admin?todayView=open&todaySection=Settings&todayType=Team';
+   const teamReview=page.locator('.today-task').filter({hasText:'Review access for Sita Rai'});
+   for(const width of [320,390,1440]){
+    await page.setViewportSize({width,height:900});
+    await page.goto(teamUrl);
+    await page.locator('.today-task').first().waitFor({timeout:5000});
+    if(process.env.HB_TODAY_SCREENSHOTS){
+     await page.locator('#seller-review-queue').screenshot({path:resolve(process.env.HB_TODAY_SCREENSHOTS,'team-'+width+'.png'),timeout:5000});
+     await page.locator('#seller-review-queue .today-list').screenshot({path:resolve(process.env.HB_TODAY_SCREENSHOTS,'jobs-'+width+'.png'),timeout:5000});
+    }
+    const copy=await page.locator('.today-task').allInnerTexts();
+    assert.doesNotMatch(copy.join(' '),/[a-f0-9]{64}|Due soon|\bNew\b|\bopen ·/);
+    assert.equal(await teamReview.count(),1);
+    const link=await teamReview.getByRole('link',{name:'Review access'}).getAttribute('href');
+    assert.equal(new URL(link!,origin).pathname,'/admin/team/tasks/'+access.id);
+    assert.equal(await teamReview.getByRole('checkbox',{name:'Select Review access for Sita Rai'}).count(),1);
+    assert.ok(await teamReview.evaluate((row:Element)=>{
+     const box=row.querySelector('label')!.getBoundingClientRect();
+     return box.right<=row.querySelector('h3')!.getBoundingClientRect().left&&box.height>=44&&row.scrollWidth<=row.clientWidth+1;
+    }));
+   }
+   await page.goto(origin+'/admin?reviewView=all&reviewDepartment=team&reviewQ=Sita');
+   const shared=page.locator('#seller-review-queue li').filter({hasText:'Review access for Sita Rai'});
+   await shared.getByRole('link',{name:/Review access/}).waitFor({timeout:5000});
+   assert.doesNotMatch(await shared.innerText(),/[a-f0-9]{64}|· open ·/);
+   await page.goto(teamUrl);
+   await teamReview.getByRole('button',{name:'I’ll do it'}).click();
+   await dialog.getByLabel('Assignment reason').fill('I will check the current staff duties.');
+   await dialog.getByRole('button',{name:'I’ll do it',exact:true}).click();
+   await dialog.waitFor({state:'hidden',timeout:5000});
+   await teamReview.getByText('Assigned to you',{exact:true}).waitFor({timeout:5000});
+   assert.equal(f.sqlite.prepare('SELECT state FROM team_governance_tasks WHERE id=?').get(access.id)!.state,'open');
+   const permissions=()=>f.sqlite.prepare("SELECT version, permissions_json FROM staff_permission_profiles WHERE user_id='delegate'").get();
+   const beforeReview=permissions();
+   for(const width of [390,1440]){
+    await page.setViewportSize({width,height:900});
+    await teamReview.getByRole('link',{name:'Review access'}).click();
+    const panel=page.locator('#person-delegate');
+    await panel.getByRole('heading',{name:'Review access for Sita Rai'}).waitFor({timeout:5000});
+    assert.equal(await panel.count(),1);
+    assert.equal(await panel.locator('xpath=ancestor::details[not(@open)]').count(),0);
+    assert.equal(new URL(page.url()).searchParams.get('task'),access.id);
+    const confirm=panel.getByRole('button',{name:'Confirm access review'});
+    await page.waitForFunction(()=>document.querySelector('#person-delegate button[type=submit]:enabled'),null,{timeout:5000})
+     .catch(async()=>assert.fail('Review form unavailable: '+await panel.innerText()));
+    assert.ok(await panel.evaluate((row:Element)=>row.scrollWidth<=row.clientWidth+1));
+    if(process.env.HB_TODAY_SCREENSHOTS)await panel.screenshot({path:resolve(process.env.HB_TODAY_SCREENSHOTS,'access-'+width+'.png')});
+    if(width===390){
+     await page.getByRole('link',{name:'Back to results'}).first().click();
+     await teamReview.waitFor({timeout:5000});
+     assert.equal(await teamReview.getByText('Unread',{exact:true}).count(),0);
+    }else{
+     await panel.getByLabel('Reason *',{exact:true}).fill('These duties still need the listed access.');
+     await confirm.click();
+     await panel.getByText(/This task is complete/).waitFor({timeout:7000});
+     assert.equal(await confirm.count(),0);
+    }
+   }
+   assert.deepEqual(permissions(),beforeReview);
+   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM team_access_reviews WHERE user_id='delegate'").get()!.n,1);
+   await page.goto(teamUrl);
+   await page.locator('.today-task').first().waitFor({timeout:5000});
+   assert.equal(await teamReview.count(),0);
    assert.deepEqual(errors,[]);await context.close();
   }finally{await browser.close();}
  }finally{f.dispose();}

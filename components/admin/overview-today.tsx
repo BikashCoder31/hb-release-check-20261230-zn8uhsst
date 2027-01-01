@@ -18,7 +18,7 @@ import { nepalGreeting, taskTime, taskDuration } from '@/lib/admin/task-time';
 import type { MaintenanceWindow } from '@/lib/operations/runtime-controls';
 import { mediaFrameClass, mediaObjectClass } from '@/lib/media/responsive-media';
 import {
-  emptyTodayFilters, oldestAvailableTodayTask, readTodayFilters, todayQueue, todayTaskOverdue, todayViews,
+  emptyTodayFilters, oldestAvailableTodayTask, readTodayFilters, todayQueue, todayTaskDueToday, todayTaskOverdue, todayViews,
   type TaskAssignment, type TodayFilters, type TodayTask, type TodayView,
 } from './overview-today-model';
 import { postReviewTaskAssignment, type ReviewTaskAssignment } from './review-task-assignment';
@@ -309,7 +309,8 @@ export function TodayOverview({ tasks, partialSources, paymentChecks, actorId, f
           </div>
           {queue.waiting.length > 0 && <div className="border-b px-5">
             <button type="button" className="today-link" onClick={() => update(view === 'waiting' ? 'open' : 'waiting', filters)}>
-              {view === 'waiting' ? 'All jobs' : 'Waiting for others'} · {view === 'waiting' ? queue.open.length : queue.waiting.length}
+              {view === 'waiting' ? 'Show all jobs' : 'Show jobs waiting for others'} ({view === 'waiting' ? queue.open.length : queue.waiting.length})
+              <ArrowRight size={15} aria-hidden="true" />
             </button>
           </div>}
           {selectedRows.length ? <div className="today-selection">
@@ -339,12 +340,14 @@ export function TodayOverview({ tasks, partialSources, paymentChecks, actorId, f
                 const owner = ownedByMe ? 'Assigned to you' : task.ownerId ? task.ownerName ?? 'Assigned'
                   : task.ownerKnown === false ? 'See record' : 'Nobody has it yet';
                 return <li key={task.id} id={'today-task-' + task.id} className="today-task" data-late={late}>
-                  <span className="today-task-icon" title={sectionLabels[task.section] + ' · ' + task.type}>
-                    <Icon size={25} aria-hidden="true" />
-                    {task.photo ? <span key={task.photo} data-media-frame="cover" className={mediaFrameClass('cover', 'today-product-photo size-full aspect-square')}>
-                      <Image unoptimized src={task.photo} width={55} height={55} alt="" loading="lazy" data-media-mode="cover"
-                        className={mediaObjectClass('cover')} onError={event => { event.currentTarget.hidden = true; }} />
-                    </span> : null}
+                  <div className="today-task-lead" title={sectionLabels[task.section] + ' · ' + task.type}>
+                    {(!task.assignment || task.ownerId || task.photo) && <span className="today-task-icon">
+                      <Icon size={25} aria-hidden="true" />
+                      {task.photo ? <span key={task.photo} data-media-frame="cover" className={mediaFrameClass('cover', 'today-product-photo size-full aspect-square')}>
+                        <Image unoptimized src={task.photo} width={55} height={55} alt="" loading="lazy" data-media-mode="cover"
+                          className={mediaObjectClass('cover')} onError={event => { event.currentTarget.hidden = true; }} />
+                      </span> : null}
+                    </span>}
                     <span className="sr-only">{sectionLabels[task.section]} · {task.type}</span>
                     {task.assignment && !task.ownerId ? <label className="today-check">
                       <input type="checkbox" aria-label={'Select ' + task.title} disabled={!canAssign}
@@ -355,23 +358,21 @@ export function TodayOverview({ tasks, partialSources, paymentChecks, actorId, f
                           setSelected(previous => checked ? [...previous, task.id] : previous.filter(id => id !== task.id));
                         }} />
                     </label> : null}
-                  </span>
+                  </div>
                   <div className="today-task-copy">
                     <h3>{task.title}</h3>
                     {task.state === 'waiting' && <WorkStatus state="waiting">Waiting for others</WorkStatus>}
                     <p className="today-task-context">
-                      {task.context} · <span className="today-owner-pill">{owner}</span>
+                      {task.context && <>{task.context} · </>}<span className="today-owner-pill">{owner}</span>
                     </p>
                     {task.state === 'action' && task.dueAt !== null ? <p className="today-deadline" data-overdue={late}>
-                      <WorkStatus state={late ? 'late' : 'current'}>{late ? taskDuration(observedAt - task.dueAt) + ' late' : 'Due soon'}</WorkStatus>{' '}
-                      Due <time dateTime={new Date(task.dueAt).toISOString()} title="Nepal time">{taskTime(task.dueAt)}</time>
-
+                      {late ? <WorkStatus state="late">{taskDuration(observedAt - task.dueAt)} late</WorkStatus>
+                        : todayTaskDueToday(task, observedAt) ? <WorkStatus state="current">Due today</WorkStatus> : 'Due'}{' '}
+                      <time dateTime={new Date(task.dueAt).toISOString()} title="Nepal time">{taskTime(task.dueAt)}</time>
                     </p> : null}
                     <div className="today-task-activity">
-                      <ActivityLine actorId={task.codConfirmationOrderId ? undefined : actorId}
+                      <ActivityLine unreadLabel="Unread" actorId={task.codConfirmationOrderId ? undefined : actorId}
                         activity={task.activity ?? { key: task.id, at: task.startedAt, label: task.type }} linkSelector="[data-review-open]" />
-                      {!late && task.state !== 'done' && observedAt >= task.startedAt
-                        ? <span>Open for {taskDuration(observedAt - task.startedAt)}</span> : null}
                     </div>
                   </div>
                   <div className="today-task-action">
@@ -383,7 +384,7 @@ export function TodayOverview({ tasks, partialSources, paymentChecks, actorId, f
                     )}
                     {task.helpRequestId && <StaffHelp actorId={actorId} job={{finish:task.helpRequestId}} />}
                     {task.reminder && <SellerChecklistRequest actorId={actorId} {...task.reminder} label="Remind seller" />}
-                    {task.assignment && !task.ownerId ? <button type="button" disabled={!canAssign} onClick={() => startAssignment([task.id])}>I’ll do it</button> : null}
+                    {task.assignment && !task.ownerId ? <button type="button" className="today-claim" disabled={!canAssign} onClick={() => startAssignment([task.id])}>I’ll do it</button> : null}
                   </div>
                 </li>;
               })}
@@ -422,6 +423,7 @@ export function TodayOverview({ tasks, partialSources, paymentChecks, actorId, f
           <DialogDescription>{draft?.targets.length === 1
             ? draft.targets[0].title
             : `Assign ${draft?.targets.length ?? 0} selected tasks to yourself.`}</DialogDescription>
+          <p className="text-sm">This adds the work to My tasks. Open it there to finish it.</p>
           <label className="today-assignment-reason">Assignment reason
             <textarea value={reason} maxLength={1000} disabled={busy || pending.length > 0}
               onChange={event => setReason(event.target.value)} />

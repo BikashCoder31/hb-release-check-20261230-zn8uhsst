@@ -21,6 +21,93 @@ async function fixture(){const f=await categoryMediaDb();context.watermarkDb=f.d
  context.watermarkBucket={async get(key:string){reads.push(key);const bytes=objects.get(key);return bytes?{body:new Response(bytes).body,size:bytes.length,httpMetadata:{contentType:'image/webp'}}:null;},async put(key:string,bytes:Uint8Array){objects.set(key,new Uint8Array(bytes));}} as unknown as R2Bucket;
  return {...f,original,objects,reads};}
 async function get(id='m',query=''){const {GET}=await import('../app/api/product-media/[id]/route');return GET(new Request('https://watermark.test/api/product-media/'+id+query),{params:Promise.resolve({id})});}
+void test('display copies check publication, saved quality and version on each request, and leave originals alone',async()=>{
+  const f=await fixture();
+  try{
+    const { GET }=await import('../app/api/product-media/[id]/route');
+    const { initialRule }=await import('../lib/control-centre/features');
+    const { archiveSellerProduct }=await import('../lib/db/repositories/products');
+    const initial=initialRule('websitePerformance');
+    const source='private/product-media/s/p/m';
+    const bucket=context.watermarkBucket;
+    context.watermarkBucket={
+      head:async(key:string)=>key===source?{size:f.original.length,httpEtag:'"version1"'}:null,
+      get:async(key:string)=>{
+        const obj=await bucket.get(key);
+        return obj&&key===source?{...obj,httpEtag:'"version1"'}:obj;
+      },put:bucket.put.bind(bucket),
+    } as unknown as R2Bucket;
+    const read=(query:string,tag?:string)=>GET(new Request('https://watermark.test/api/product-media/m?'+query,{
+      headers:{'Sec-Fetch-Dest':'image',...(tag?{'If-None-Match':tag}:{})},
+    }),{params:Promise.resolve({id:'m'})});
+    const width=async(r:Response)=>(await sharp(new Uint8Array(await r.arrayBuffer())).metadata()).width;
+    const first=await read('w=400');
+    assert.equal(first.status,200);
+    assert.equal(await width(first),400);
+    const tag=first.headers.get('etag')!;
+    assert.ok(tag);
+    f.reads.length=0;
+    assert.equal((await read('w=400',tag)).status,304);
+    assert.equal(await width(await read('w=400')),400);
+    assert.ok(!f.reads.includes(source));
+    assert.equal(await width(await read('w=160',tag)),160);
+    assert.equal(await width(await read('w=1800')),600);
+    assert.equal(await width(await read('w=15')),600);
+    const save=(mode:string,quality:number)=>f.sqlite.prepare("INSERT OR REPLACE INTO marketplace_settings(key,value,updated_at,updated_by) VALUES ('control:websitePerformance',?,1,'reviewer')").run(
+      JSON.stringify({revision:'a',rule:{...initial,mode,speed:{...initial.speed!,quality}},planned:null}));
+    save('on',75);
+    const changed=await read('w=400',tag);
+    assert.equal(await width(changed),400);
+    assert.notEqual(changed.headers.get('etag'),tag);
+    save('paused',75);
+    assert.equal(await width(await read('w=400',tag)),600);
+    save('on',80);
+    await archiveSellerProduct(f.db,{productId:'p',sellerId:'s',actorId:'owner',now:Date.now()});
+    f.reads.length=0;
+    assert.equal((await read('w=400',tag)).status,404);
+    assert.equal(f.reads.length,0);
+    assert.deepEqual(f.objects.get(source),f.original);
+  } finally{f.dispose();}
+});
+
+void test('older photo work is opt in, runs during the Nepal hour and stops before saving on a pause',async()=>{
+  const f=await fixture();
+  try{
+    const { prepareOlderPhotos }=await import('../lib/performance/background');
+    const { initialRule }=await import('../lib/control-centre/features');
+    const { metrics }=await import('../lib/performance/metrics');
+    const initial=initialRule('websitePerformance');
+    const run=()=>prepareOlderPhotos(f.db,context.watermarkBucket);
+    await run();
+    assert.equal(f.objects.size,2);
+    const hour=new Date(Date.now()+345*60000).getUTCHours();
+    const save=(background:boolean,hr=hour)=>f.sqlite.prepare("INSERT OR REPLACE INTO marketplace_settings(key,value,updated_at,updated_by) VALUES ('control:websitePerformance',?,1,'reviewer')").run(
+      JSON.stringify({revision:'a',rule:{...initial,speed:{...initial.speed!,background,hour:hr,memoryMb:16384}},planned:null}));
+    save(true,(hour+1)%24);
+    await run();
+    assert.equal(f.objects.size,2);
+    save(true);
+    const getObject=context.watermarkBucket.get.bind(context.watermarkBucket);
+    context.watermarkBucket.get=(async(key:string)=>{
+      const result=await getObject(key);
+      save(false);
+      return result;
+    }) as R2Bucket['get'];
+    await run();
+    assert.equal(f.objects.size,2);
+    context.watermarkBucket.get=getObject;
+    save(true);
+    await run();
+    await Promise.all([run(),run()]);
+    assert.equal(metrics(f.db).ready,1);
+    const key=[...f.objects.keys()].find(k=>k.startsWith('private/product-watermarks/m/'));
+    assert.ok(key);
+    assert.equal((await sharp(f.objects.get(key)!).metadata()).width,400);
+    assert.deepEqual(f.objects.get('private/product-media/s/p/m'),f.original);
+    assert.equal(f.objects.size,3);
+  }finally{f.dispose();}
+});
+
 void test('a published photo can revalidate from metadata until the original or watermark changes', async () => {
   const f = await fixture();
   try {

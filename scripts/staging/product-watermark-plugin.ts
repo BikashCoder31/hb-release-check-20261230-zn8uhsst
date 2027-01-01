@@ -63,7 +63,9 @@ export function createLocalProductWatermarkPlugin(projectRoot: string, appOrigin
         chunks.push(bytes);
       }
       if (!total) { reject(response, 400); return; }
-      const rendered = await renderProductWatermark(Buffer.concat(chunks), type, policy);
+      const size = request.headers['x-photo-size'];
+      const rendered = await renderProductWatermark(Buffer.concat(chunks), type, policy,
+        typeof size==='string' ? JSON.parse(size) : undefined);
       response.statusCode = 200;
       response.setHeader('cache-control', 'no-store');
       response.setHeader('content-type', rendered.mimeType);
@@ -82,12 +84,12 @@ export function createLocalProductWatermarkPlugin(projectRoot: string, appOrigin
     [
       "export class ProductWatermarkError extends Error{constructor(message,status=400){super(message);this.status=status;}}",
       "export const renderProductWatermark=(input,type,policy)=>render(input,type,policy,false);",
-      "export const renderDeliveryWatermark=(input,type,policy)=>render(input,type,policy,true);",
-      "async function render(input,mimeType,candidate,delivery){",
+      "export const renderDeliveryWatermark=(input,type,policy,size)=>render(input,type,policy,true,size);",
+      "async function render(input,mimeType,candidate,delivery,size){",
       " const policy=validateProductWatermarkPolicy(candidate);",
       " if(!input.byteLength||input.byteLength>maximumProductWatermarkBytes||!['image/jpeg','image/png','image/webp'].includes(mimeType))throw new ProductWatermarkError('Use a JPG, PNG, or WebP photo up to 5 MB.');",
       " try{",
-      "  const response=await fetch(endpoint,{method:'POST',headers:{authorization:'Bearer '+capability,'content-type':mimeType,'x-watermark-policy':encodeURIComponent(JSON.stringify(policy)),...(delivery?{'x-image-operation':'delivery'}:{})},body:input,redirect:'manual',signal:AbortSignal.timeout(30000)});",
+      "  const response=await fetch(endpoint,{method:'POST',headers:{authorization:'Bearer '+capability,'content-type':mimeType,'x-watermark-policy':encodeURIComponent(JSON.stringify(policy)),...(delivery?{'x-image-operation':'delivery'}:{}),...(size?{'x-photo-size':JSON.stringify(size)}:{})},body:input,redirect:'manual',signal:AbortSignal.timeout(30000)});",
       "  if(!response.ok)throw new ProductWatermarkError(response.status===503?'Product image processing is unavailable. Try again shortly.':'The product photo could not be safely decoded.',response.status===503?503:400);",
       "  const width=Number(response.headers.get('x-image-width')),height=Number(response.headers.get('x-image-height'));",
       "  if(response.headers.get('content-type')!=='image/webp'||!response.body||!Number.isSafeInteger(width)||width<1||width>2400||!Number.isSafeInteger(height)||height<1||height>2400)throw new ProductWatermarkError('Product image processing is unavailable.',503);",

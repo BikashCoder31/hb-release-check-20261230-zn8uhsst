@@ -35,10 +35,10 @@ import type { DeliveryLocation } from '@/lib/delivery/validation';
 import type { RegistrationAddressFillMode, SuggestedPickupAddress } from '@/lib/sellers/pickup-address-suggestions';
 import { parseRegistrationMapPin, registrationMapPinFields, type RegistrationPinPurpose } from '@/lib/sellers/registration-map-pins';
 
-type SavedRegistration = { version: number; answers: DraftAnswers; documents: Record<string, { name: string }>; missing: string[]; editable?: boolean; approvedCompletion?: boolean; lockedFields?: string[]; lockedDocumentKinds?: string[] };
+type SavedRegistration = { version: number; answers: DraftAnswers; documents: Record<string, { name: string }>; missing: string[]; editable?: boolean; approvedCompletion?: boolean; lockedFields?: string[]; lockedDocumentKinds?: string[]; removableFields?: string[]; removalPaused?: boolean };
 type Props = { accountId: string; accountEmail: string; managedTerms?: ManagedMakerApplicationTerms;
   registeredTerms?: { percent: number; context: string }; initial?: SavedRegistration; onSaved?: () => void; lockedFields?: readonly string[]; lockedDocumentKinds?: readonly string[]; workspace?: boolean;
-  wizard?: boolean; verifiedEmails?: readonly string[] };
+  wizard?: boolean; verifiedEmails?: readonly string[]; earlyBankDetails?: boolean };
 const baseKeys = [...registrationFields.map(([key]) => key), ...registrationMapPinFields, 'hasBusinessTaxRegistration', 'applicantType', 'taxStatus', 'phoneCountry', 'province', 'governmentIdType', 'email',
   'businessDescription', 'productCategories', 'acceptedTerms', 'applicationAcknowledgement', 'managedAgreementAccepted', 'managedAgreementVersion', 'managedAgreementContext', 'sellerAgreementContext', 'registrationEmailChoice'];
 
@@ -58,7 +58,8 @@ function recordedIdentity(answers?: DraftAnswers): string {
   return governmentIdTypes.some(value => value === type) ? type : '';
 }
 
-function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTerms, registeredTerms, initial, onSaved, lockedFields=[],lockedDocumentKinds=[], workspace=false, wizard=false, verifiedEmails=[], isCurrent }: Props & {isCurrent: () => boolean}) {
+function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTerms, registeredTerms, initial, onSaved, lockedFields=[],lockedDocumentKinds=[], workspace=false, wizard=false, verifiedEmails=[], earlyBankDetails=false, isCurrent }: Props & {isCurrent: () => boolean}) {
+  const [bankNow,setBankNow]=useState(false);
   const router = useRouter(); const formRef = useRef<HTMLFormElement>(null);
   const controlId = useId();
   const [addressError,setAddressError]=useState<AddressIssue>();
@@ -126,7 +127,9 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
   const canSubmitNew = Boolean(routeChosen && (!wizard || contactReady) && currentContext && acceptedAgreement?.route === registration &&
     acceptedAgreement.context === currentContext && acknowledgedRoute === registration);
   const catalog = usePublishedFormConfig('seller.application');
+  const [withdrawals,setWithdrawals] = useState<string[]>([]);
   const restore = useCallback((values: RouteValues) => {
+    setWithdrawals(values.identityAnswers.withdrawDocument ?? []);
     setRegistration(initial ? initial.answers.hasBusinessTaxRegistration?.[0] === 'yes' ? 'yes' : 'no' : values.registration);
     setChosenStructure(values.applicant ?? recordedStructure ?? 'individual');
     setTax(lockedFields.includes('taxStatus')?(initial?.answers.taxStatus?.[0]==='vat_registered'?'vat_registered':'business_pan_only'):values.tax);
@@ -155,6 +158,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
     }
   }, [initial,lockedFields,recordedStructure,savedEmail,accountEmail,wizard,verifiedEmails,verifiedThisSession]);
   const draft = useSellerDraft(formRef, accountId, catalog.config, restore, true, initial ? `registration_v${initial.version}` : 'new', isCurrent, wizard ? bookmark : undefined);
+  const [removedFile, setRemovedFile] = useState('');
   useEffect(() => { if (draft.accessDenied && isCurrent()) router.refresh(); }, [draft.accessDenied, isCurrent, router]);
   useEffect(()=>{
     if(wizard||!draft.canEdit)return;
@@ -356,6 +360,8 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
       if (!await draft.flush()) throw new Error(draft.getSaveError() ?? 'Your current progress could not be confirmed. Review the save status and retry before submitting.');
       if (!isCurrent()) return;
       const data = new FormData(form);
+      // A navigation choice only. No bank information goes into registration or drafts.
+      data.delete('nextAfterRegistration');
       data.delete('registrationEmailChoice');
       await draft.attachSavedFiles(data);
       if (!isCurrent()) return;
@@ -373,6 +379,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
       if (!isCurrent()) return;
       clearSessionAttempt(attemptKey); setReference(body.applicationReference);
       setRemaining(body.missing ?? []);
+      if(!initial && earlyBankDetails && bankNow)router.push('/seller/finance#bank-details');
       setMessage(initial?.approvedCompletion ? 'Your registration details were saved. New documents are sent for review.' : initial ? 'Your changes were sent for Super Admin review.' : 'Your application has been submitted. You can add missing details and prepare product listings in your dashboard.');
     } catch (error) { if (!isCurrent()) return; setMessage(error instanceof Error ? error.message : 'Submission could not be confirmed. Keep this page open and retry.'); }
     finally { if (isCurrent()) setBusy(false); }
@@ -390,6 +397,8 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
         <h3 className="font-semibold">Still to add from your dashboard</h3>
         <ul className="list-disc space-y-1 pl-5 text-sm">{remaining.map((item, index) => <li key={index}>{labelDocumentMessage(item)}</li>)}</ul>
       </div> : null}
+      {!initial && <p className="text-sm">You can add your bank account in Seller Studio under Earnings{earlyBankDetails?'':' after your shop is approved'}. We’ll check it before your first payout.</p>}
+      {!initial && earlyBankDetails && bankNow && <Link className="section-link inline-flex min-h-11 items-center" href="/seller/finance#bank-details">Continue to bank details</Link>}
       {initial
         ? <Button type="button" className={primaryAction} onClick={() => { if (onSaved) onSaved(); else router.refresh(); }}>Continue editing details</Button>
         : <Link className={primaryAction + ' inline-flex items-center gap-2'} href="/seller">Open Seller Studio <ArrowRight className="size-4" aria-hidden="true" /></Link>}
@@ -729,16 +738,81 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
               <fieldset className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
                 <legend className="sr-only">Verification documents</legend>
                 {documentFields.map(document => {
-                  const saved = draft.draft?.files[document.field]?.name ?? initial?.documents[document.field]?.name;
+                  const selected = draft.fileName(document.field);
+                  const submitted = initial?.documents[document.field]?.name;
                   const locked = lockedDocumentKinds.includes(document.kind);
+                  const removable = Boolean(submitted && !locked && initial?.removableFields?.includes(document.field));
+                  const removalKey = initial?.version + ':' + document.field;
+                  const withdrawing = removable && !selected && withdrawals.includes(removalKey);
+                  const requirement = document.required ? 'You will need a new file before we can finish checking your application.' : 'You can leave this file out.';
+                  const afterRemoval = submitted ? 'Your submitted document will stay in place.'
+                    : document.required ? 'You can add the right file later. We need it before we can finish checking your application.'
+                    : 'This file is optional. You can leave it empty.';
                   return (
-                    <div key={document.field} className="min-w-0 text-sm">
+                    <div key={document.field} className="min-w-0 space-y-2 text-sm">
                       <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 font-medium">{document.label}
-                        <Input name={document.field} type="file" className={fieldStyle + ' min-w-0 max-w-full py-1.5 file:h-8'} accept="application/pdf,image/jpeg,image/png" disabled={locked} />
+                        <Input name={document.field} type="file" hidden={Boolean(selected || submitted || locked)}
+                          className={selected || submitted || locked ? 'hidden' : fieldStyle + ' min-w-0 max-w-full py-1.5 file:h-8'} accept="application/pdf,image/jpeg,image/png" disabled={locked || withdrawing}
+                          onChange={event=>{
+                            draft.selectFile(event.currentTarget);
+                            setWithdrawals(previous=>previous.filter(key=>key!==removalKey));
+                            setRemovedFile('');
+                            setMessage('');
+                          }} />
                       </label>
-                      {saved ? <p className="mt-1.5 break-words text-[#465573]">Saved: {saved}. {locked ? 'Verified evidence is locked. Use its change request below.' : 'Choose a file to replace it.'}</p> : null}
-                      {draft.draft?.files[document.field] ? <Button type="button" className="mt-1 min-h-11" variant={workspace ? 'workspace-destructive' : 'ghost'}
-                        onClick={async () => { if (!workspace || (await askBeforeChange('Remove this file from your saved draft?'))) draft.removeFile(document.field); }}>Remove saved draft file</Button> : null}
+                      {selected && <div className="flex flex-wrap items-center gap-x-2 rounded-xl border bg-white px-3 py-1">
+                        <span className="w-full pt-2 font-medium [overflow-wrap:anywhere]">{selected}</span>
+                        {!locked && <Button type="button" className="min-h-11" variant="outline"
+                          aria-label={'Replace file for ' + document.label}
+                          onClick={()=>{
+                            const field = formRef.current?.elements.namedItem(document.field);
+                            if (field instanceof HTMLInputElement) field.click();
+                          }}>Replace file</Button>}
+                        <Button type="button" className="min-h-11 shrink-0 text-[#A8232E]" variant="ghost"
+                          aria-label={'Remove file for ' + document.label} disabled={draft.status==='conflict'}
+                          onClick={async () => {
+                            if (!await askBeforeChange('Remove “' + selected + '” from your draft?\n\n' + afterRemoval, 'Remove file') || !isCurrent()) return;
+                            setMessage('');
+                            setRemovedFile(document.field);
+                            const saving = draft.removeFile(document.field);
+                            requestAnimationFrame(() => {
+                              const field = formRef.current?.elements.namedItem(document.field);
+                              if (isCurrent() && field instanceof HTMLInputElement && !field.hidden) field.focus();
+                            });
+                            await saving;
+                          }}>Remove file</Button>
+                      </div>}
+                      {!selected && removedFile===document.field && <output className="block text-[#465573]">
+                        {draft.status==='ready' ? 'File removed from your draft. ' + afterRemoval
+                          : draft.status==='error' || draft.status==='conflict' ? 'Removal is not confirmed. Check the save message before leaving.' : 'Removing file…'}
+                      </output>}
+                      {submitted && !selected && <div className="flex flex-wrap items-center gap-x-2 rounded-xl border bg-white px-3 py-1">
+                        <p className="w-full pt-2 font-medium [overflow-wrap:anywhere]">Submitted · {submitted}</p>
+                        {locked ? <p className="pb-2">Verified file. Use the change request below.</p> : withdrawing ? <>
+                          <input type="hidden" name="withdrawDocument" value={removalKey}/>
+                          <output className="w-full">Submit your updated details to remove this file. {requirement}</output>
+                          <Button type="button" variant="outline" className="min-h-11" onClick={()=>{
+                            setWithdrawals(previous=>previous.filter(key=>key!==removalKey));
+                            draft.changed();
+                          }}>Undo removal</Button>
+                        </> : <>
+                          <Button type="button" variant="outline" className="min-h-11" aria-label={'Replace submitted ' + document.label}
+                            onClick={()=>{
+                              const field = formRef.current?.elements.namedItem(document.field);
+                              if (field instanceof HTMLInputElement) field.click();
+                            }}>Replace file</Button>
+                          {removable ? <Button type="button" variant="ghost" className="min-h-11 text-[#A8232E]" disabled={draft.status==='conflict'}
+                            aria-label={'Remove submitted ' + document.label}
+                            onClick={async()=>{
+                              if (!await askBeforeChange('Remove “' + submitted + '” when you submit your changes?\n\n' + requirement + ' A private record will remain in the review history.', 'Remove file') || !isCurrent()) return;
+                              setWithdrawals(previous=>[...previous,removalKey]);
+                              setRemovedFile('');
+                              setMessage('');
+                              draft.changed();
+                            }}>Remove file</Button>
+                            : <p className="w-full pb-2">{initial?.removalPaused ? 'Removal is paused.' : 'This file needs a staff check before removal.'} Contact support for help.</p>}
+                        </>}
+                      </div>}
                     </div>
                   );
                 })}
@@ -749,6 +823,21 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
             <SavedAnswers grouped={grouped} title={steps[4][2]}>
             <section id="registration-agreement" tabIndex={-1} className={panel} hidden={wizard && step !== 4} data-registration-step="4">
               {panelHeading(4)}
+              {!initial && <fieldset disabled={busy} className="mb-5 min-w-0 space-y-2 border-b border-[#E4DACA] pb-4">
+                <legend className="font-semibold">Bank details <span className="font-normal text-[#465573]">(optional)</span></legend>
+                <p className="text-sm leading-relaxed text-[#465573]">You can start selling once your shop and products are approved. We’ll need to check your bank account before your first payout.</p>
+                {earlyBankDetails ? <>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {([['later','I’ll add them later'],['now','Add bank details now']] as const).map(([key,label])=>
+                      <label key={key} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-[#D7C7AD] px-3 py-2 text-sm font-semibold has-checked:border-[#14213D] has-checked:bg-[#F5F7FB]">
+                        <input className="size-4 shrink-0 accent-[#14213D]" type="radio" name="nextAfterRegistration" value={key}
+                          checked={bankNow===(key==='now')} onChange={()=>setBankNow(key==='now')} />
+                        {label}
+                      </label>)}
+                  </div>
+                  <p className="text-sm text-[#465573]" aria-live="polite">{bankNow?'We’ll save your application first, then open the bank form. Have a bank document ready.':'Add your account later in Seller Studio under Earnings.'}</p>
+                </> : <p className="text-sm">After your shop is approved, go to Earnings in Seller Studio to add your bank account.</p>}
+              </fieldset>}
               {wizard && structureLabel && <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 text-sm">
                 <p>Organization structure · <strong>{structureLabel}</strong></p>
                 {!structureLocked && <button type="button" className="min-h-11 font-semibold text-[#A8232E] underline"
@@ -768,7 +857,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                   <label className="flex min-h-11 items-start gap-3 text-sm">
                     <input type="checkbox" className="mt-1 size-4 shrink-0 accent-[#14213D]" name="acceptedTerms" value="yes" required
                       onChange={event => setAcceptedAgreement(event.target.checked ? { route: registration, context: currentContext } : undefined)} />
-                    <span>I accept the <a href="/seller-agreement" target="_blank" rel="noreferrer" className="font-semibold text-[#A8232E] underline">Seller Marketplace Agreement</a>, including the displayed {registeredTerms.percent}% commission.</span>
+                    <span>I accept the <a href="/seller-agreement" target="_blank" rel="noreferrer" className="font-semibold text-[#A8232E] underline">Seller Marketplace Agreement</a>, including the {registeredTerms.percent}% commission.</span>
                   </label>
                 </> : managedTerms && <ManagedMakerAgreementFields terms={managedTerms} collapseTerms
                   onAcceptedChange={checked => setAcceptedAgreement(checked ? { route: registration, context: currentContext } : undefined)} />}
@@ -776,7 +865,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                   <input type="checkbox" className="mt-1 size-4 shrink-0 accent-[#14213D]" name="applicationAcknowledgement" value="yes" required
                     onChange={event => setAcknowledgedRoute(event.target.checked ? registration : undefined)} />
                   <span>I agree to the <a href="/prohibited-products" target="_blank" rel="noreferrer" className="font-semibold text-[#A8232E] underline">Prohibited &amp; Restricted Products Policy</a>.
-                    {registered ? null : ' I understand that commercial activation requires a separate review.'}</span>
+                    {registered ? null : ' I understand that Hastabazaar must review my shop before I can start selling.'}</span>
                 </label>
               </div> : null}
               {initial && !registered && managedTerms ? <div className="space-y-4">
@@ -788,7 +877,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                 </> : <ManagedMakerAgreementFields terms={managedTerms} optional collapseTerms />}
                 <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 size-4 shrink-0 accent-[#14213D]"
                   name="applicationAcknowledgement" value="yes" defaultChecked={value('applicationAcknowledgement') === 'yes'} />
-                  I understand that commercial activation requires a separate review. You may confirm this later.
+                  I understand that Hastabazaar must review my shop before I can start selling. You may confirm this later.
                 </label>
               </div> : null}
               {initial && registered && registeredTerms ? <>
@@ -796,7 +885,7 @@ function OwnedSellerRegistrationIntakeForm({ accountId, accountEmail, managedTer
                 <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 size-4 shrink-0 accent-[#14213D]"
                   name="acceptedTerms" value="yes" defaultChecked={value('acceptedTerms') === 'yes' && value('sellerAgreementContext') === registeredTerms.context} />
                   <span>I accept the <a href="/seller-agreement" target="_blank" rel="noreferrer" className="font-semibold text-[#A8232E] underline">Seller Marketplace Agreement</a>,
-                    including the displayed {registeredTerms.percent}% commission. You may review and accept it later.</span>
+                    including the {registeredTerms.percent}% commission. You may review and accept it later.</span>
                 </label>
               </> : null}
               {catalog.config ? <ConfiguredFields config={{ ...catalog.config, fields: catalog.config.fields.map(item => ({ ...item, required: false })) }}

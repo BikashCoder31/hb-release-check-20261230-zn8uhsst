@@ -86,6 +86,7 @@
 .today-overview .today-list { grid-template-columns: minmax(0, 1fr); }
 .today-overview .today-task {
   grid-template-columns: 55px minmax(0, 1fr) fit-content(32%);
+  align-items: start;
   column-gap: 15px;
   row-gap: 3px;
   min-height: 92px;
@@ -101,7 +102,9 @@
   color: #324d78;
   background: #eaf0f9;
 }
-.today-check { position: absolute; left: -14px; bottom: -14px; padding: 10px; display: grid; cursor: pointer; }
+.today-task-lead { display: grid; justify-items: center; gap: 4px; }
+.today-check { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+.today-check:has(:focus-visible) { outline: 2px solid var(--today-ink); border-radius: 8px; }
 .today-task-icon .today-product-photo { position: absolute; inset: 0; border-radius: inherit; background: white; }
 .today-task-icon .today-product-photo:has(img[hidden]) { display: none; }
 .today-check input { box-shadow: 0 0 0 2px white; border-radius: 3px; }
@@ -241,4 +244,12 @@
 @container today (max-width: 620px) {
   .today-overview .today-task-action .today-open-task { width: 100%; }
   .today-overview .today-task-action > button { width: 100%; }
+  .today-overview .today-task-action:has(> .today-open-task + .today-claim) {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(5rem,auto);
+    column-gap: 10px;
+    margin-top: 8px;
+  }
+  .today-overview .today-task-action .today-claim { padding-inline: 8px; }
 }

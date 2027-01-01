@@ -30,7 +30,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 
-async function shopHtml(db: D1Database, q: string, criteria: Record<string, string> = {}) {
+async function shopHtml(db: D1Database, q: string, criteria: Record<string, string | string[]> = {}) {
   const { default: Shop } = await import('../app/shop/page');
   bindings.DB = db;
   try {
@@ -134,6 +134,12 @@ void test('a search opens the published colour and filters price and stock for t
     assert.match(html, /Fictional new cup · Indigo/);
     assert.match(html, /\/api\/product-media\/medium-photo/);
     assert.doesNotMatch(html, /large-photo|Private review note|stockIntent/);
+    const overBudget = await shopHtml(db, 'indigo cup', { maxPrice: String(blue.pricePaisa / 100 - 1) });
+    assert.match(overBudget, /No results for/);
+    assert.ok(!overBudget.includes('/products/' + f.slug), 'Related products must respect the customer price limit');
+    const inBudget = await shopHtml(db, 'unmatchedword', { maxPrice: String(blue.pricePaisa / 100) });
+    assert.match(inBudget, /You might like/);
+    assert.ok(inBudget.includes('/products/' + f.slug));
     const filters = { query: 'Brick Red cup', maximumPricePaisa: blue.pricePaisa };
     assert.equal(await countPublishedProducts(db, filters, catalogue), 0);
     assert.deepEqual((await readPublishedPage(db, filters, catalogue)).products, []);
@@ -207,6 +213,106 @@ void test('a shop break updates ready counts, size filters and public lists with
   assert.equal((await readPublishedPage(db, ready, request)).products[0].purchasable, true);
   assert.deepEqual((await listPublishedSizes(db, { query, readyToDispatch: true })).map(row => row.label), ['Medium']);
   assert.doesNotMatch(await shopHtml(db, query), /Shop on a break/);
+});
+
+void test('one Shop render keeps simultaneous reads bounded on plain and shared filter pages', async t => {
+  const f = await publishedOfferFixture({ colours: true, brand: 'Sample kiln' });
+  t.after(f.dispose);
+  let active = 0, peak = 0, total = 0;
+  const measured = (statement: D1PreparedStatement): D1PreparedStatement => new Proxy(statement, {
+    get(target, key) {
+      if (key === 'bind') return (...args: unknown[]) => measured(target.bind(...args));
+      const method = Reflect.get(target, key);
+      if (key !== 'all' && key !== 'first' && key !== 'raw') return method;
+      return async (...args: unknown[]) => {
+        total++;
+        peak = Math.max(peak, ++active);
+        try {
+          return await method.apply(target, args);
+        } finally {
+          active--;
+        }
+      };
+    },
+  });
+  const db = Object.create(f.db) as D1Database;
+  db.prepare = sql => measured(f.db.prepare(sql));
+  for (const [label, criteria] of [
+    ['plain', {}],
+    ['filtered', { category: 'fictional-cups', brand: 'Sample kiln', size: 'Medium', maxPrice: '100000' }],
+  ] as const) {
+    peak = total = 0;
+    const html = await shopHtml(db, '', criteria);
+    t.diagnostic(`${label} Shop page made ${total} reads, peak ${peak} outstanding`);
+    assert.match(html, /Fictional new cup/);
+    assert.equal(active, 0);
+    assert.ok(peak > 0 && peak <= 4, 'Leave database capacity for the rest of the site');
+  }
+});
+
+void test('isolated Shop bursts keep filtered results separate and finish all visitors', async t => {
+  const f = await publishedOfferFixture({ colours: true, brand: 'Sample kiln' });
+  t.after(f.dispose);
+  const { default: Shop } = await import('../app/shop/page');
+  const { metrics } = await import('../lib/performance/metrics');
+  bindings.DB = f.db;
+  try {
+    for (const count of [1, 5, 10, 20, 40]) {
+      const started = performance.now();
+      const before = metrics(f.db).joined;
+      const requests = await Promise.all(Array.from({length:count}, async (_, index) => {
+        const matches = index % 2 === 0;
+        const criteria = matches
+          ? { category:'fictional-cups', brand:'Sample kiln', size:'Medium', maxPrice:'100000' }
+          : { q:'zzqqxxnomatch' };
+        const html = renderToStaticMarkup(await Shop({searchParams:Promise.resolve(criteria)}));
+        // A no-result page deliberately lists alternatives below its own heading.
+        const results=html.split('<section aria-label="You might like"')[0];
+        assert.equal(results.includes('Fictional new cup'),matches);
+        assert.equal(results.includes('No results for “zzqqxxnomatch”'),!matches);
+        return Math.ceil(performance.now()-started);
+      }));
+      const state = metrics(f.db);
+      assert.equal(state.busy,0);
+      assert.equal(state.peak,Math.min(2,count));
+      const times=requests.sort((a,b)=>a-b);
+      t.diagnostic(`${count} Shop visitors, p95 ${times[Math.ceil(count*.95)-1]} ms, ${state.joined-before} shared reads`);
+    }
+  } finally { bindings.DB = undefined; }
+});
+
+void test('quick filters add choices only on submission and removal keeps the other choices', async t => {
+  const f = await publishedOfferFixture({ colours: true, brand: 'Sample kiln' });
+  t.after(f.dispose);
+  for (const id of ['first', 'second', 'third', 'fourth']) {
+    f.sqlite.prepare('INSERT INTO occasions(id,slug,name_en,is_active,sort_order,created_at,updated_at) VALUES(?,?,?,1,1,1,1)').run(id, id, id);
+    f.sqlite.prepare('INSERT INTO product_occasions(product_id,occasion_id,created_at) VALUES(?,?,1)').run(f.productId, id);
+  }
+  const criteria = {
+    category: 'fictional-cups', occasion: ['first', 'second', 'third'],
+    maxPrice: '100000', page: '3', sort: 'price-low', unknown: 'ignore-me',
+  };
+  const html = await shopHtml(f.db, 'cup', criteria);
+  const quick = html.split('aria-label="Quick filters"')[1]?.split('</details>');
+  const occasions = quick?.find(section => section.includes('value="fourth"') || section.includes('occasion=fourth'));
+  assert.ok(occasions, 'All available occasions must remain selectable');
+  assert.doesNotMatch(occasions, /href="[^"]*occasion=fourth/);
+  assert.match(occasions, /<button(?=[^>]*type="submit")(?=[^>]*name="occasion")[^>]*value="fourth"/);
+  assert.match(occasions, /<form[^>]*action="\/shop"[^>]*method="get"/);
+  assert.doesNotMatch(occasions, /name="page"|ignore-me/);
+  const entries = [...occasions.matchAll(/<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g)]
+    .map(([, name, value]) => [name, value]);
+  const current = new URLSearchParams(entries);
+  assert.deepEqual(current.getAll('occasion'), criteria.occasion);
+  assert.equal(current.get('category'), criteria.category);
+  assert.equal(current.get('q'), 'cup');
+  assert.equal(current.get('sort'), criteria.sort);
+  assert.equal(current.get('maxPrice'), criteria.maxPrice);
+  const remove = [...occasions.matchAll(/<a [^>]*href="([^"]+)"/g)]
+    .map(([, href]) => new URL(href.replaceAll('&amp;', '&'), 'https://shop.test').searchParams);
+  assert.equal(remove.length, 3);
+  current.delete('occasion', 'second');
+  assert.ok(remove.some(params => params.toString() === current.toString()));
 });
 
 void test('the brand filter shows the longest allowed label and rejects invalid labels in shared links and direct counts', async t => {

@@ -21,10 +21,10 @@ export function HomepageBanner({ slide, preview = false }: { slide: HomepageHero
       {slide.body ? <p className="wrap-break-word text-sm text-muted-foreground">{slide.body}</p> : null}
       <div className="flex flex-wrap items-center gap-3">
         {actionVisible(href) ? preview ? <span className={button}>{label}</span> :
-          <Link href={href} className={button + ' after:absolute after:inset-0 after:z-10'}>{label}</Link> : null}
+          <Link prefetch={false} href={href} className={button + ' after:absolute after:inset-0 after:z-10'}>{label}</Link> : null}
         {slide.secondaryActionHref && slide.secondaryActionLabel && actionVisible(slide.secondaryActionHref) ?
           preview ? <span className="font-semibold underline">{slide.secondaryActionLabel}</span> :
-            <Link href={slide.secondaryActionHref} className="relative z-20 content-center min-h-11 text-sm font-semibold underline">{slide.secondaryActionLabel}</Link> : null}
+            <Link prefetch={false} href={slide.secondaryActionHref} className="relative z-20 content-center min-h-11 text-sm font-semibold underline">{slide.secondaryActionLabel}</Link> : null}
       </div>
     </div>
     {slide.mediaId ? <div data-media-frame="cover" className="relative h-full w-full min-h-40 overflow-hidden bg-muted sm:min-h-48">

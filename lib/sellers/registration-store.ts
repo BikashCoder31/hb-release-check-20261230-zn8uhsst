@@ -13,6 +13,7 @@ import { verifiedDocumentChangeGuards } from './document-review';
 import { catalogueClock } from '../products/catalogue-clock';
 import { readMakerNumberEvidence, reviewedMakerNumberSql } from './managed-id-review';
 import { registrationChangedEvidence } from './registration-protection';
+import { registrationWithdrawals, withdrawalStatements } from './registration-withdrawal';
 import { buildFormAnswerInsert } from '@/lib/db/repositories/form-answers';
 import { formRequestReplay } from '@/lib/forms/submission';
 import type { FormAnswerSnapshot } from '@/lib/forms/types';
@@ -65,11 +66,12 @@ export async function readRegistrationOwnerState(db: D1Database, sellerId: strin
 }
 
 export async function readRegistrationProgress(db: D1Database, record: RegistrationRecord, email: string, now: number) {
-  const [readiness, evidence, number] = await Promise.all([
+  const [readiness, evidence, number, withdrawals] = await Promise.all([
     registrationReadiness(db, record.answers, email, record.documents, now),
     db.prepare(`SELECT id,kind,status,valid_until AS validUntil FROM seller_documents WHERE seller_id=? ORDER BY uploaded_at DESC,id DESC`)
       .bind(record.sellerId).all<{ id: string; kind: string; status: string; validUntil: number | null }>(),
     record.answers.hasBusinessTaxRegistration?.[0] === 'no' ? readMakerNumberEvidence(db,record.sellerId,now) : null,
+    Object.keys(record.documents).length ? registrationWithdrawals(db,record,now) : null,
   ]);
   const missing = [...readiness.missing];
   for (const definition of sellerDocumentsForApplication(readiness.input)) {
@@ -81,11 +83,13 @@ export async function readRegistrationProgress(db: D1Database, record: Registrat
     else if (document.status !== 'verified') missing.push(document.status === 'pending'
       ? `${label} is awaiting review.` : `${label} needs attention in the document history.`);
   }
-  return { missing, reviewedNumber: Boolean(number?.reviewed), lockedKinds: [...new Set(evidence.results.filter(row => row.status === 'verified').map(row => row.kind))] };
+  return { missing, reviewedNumber: Boolean(number?.reviewed), lockedKinds: [...new Set(evidence.results.filter(row => row.status === 'verified').map(row => row.kind))],
+    removableFields: withdrawals?.control.enabled ? [...withdrawals.files.keys()] : [],
+    removalPaused: withdrawals?.control.enabled === false };
 }
 export async function saveRegistration(db: D1Database, options: { userId: string; email: string; sellerId: string; previous: RegistrationRecord | null;
   verificationEmail?: string;
-  answers: DraftAnswers; documents: RegistrationDocuments; newDocuments: SellerApplicationDocument[]; now: number;
+  answers: DraftAnswers; documents: RegistrationDocuments; newDocuments: SellerApplicationDocument[]; withdrawFields?: readonly string[]; now: number;
   requestId: string; digest: string; form: { versionId: string; answers: FormAnswerSnapshot } }) {
   const { userId, email, sellerId, previous, documents, now, requestId, verificationEmail } = options;
   const answers = verificationEmail ? { ...options.answers, registrationEmail: [verificationEmail] } : options.answers;
@@ -112,7 +116,18 @@ export async function saveRegistration(db: D1Database, options: { userId: string
   if (!profile?.editable) throw new RegistrationError('This application is no longer open for direct edits. Contact support for reviewed identity changes.');
   if ((previous.answers.hasBusinessTaxRegistration?.[0] === 'yes') !== (answers.hasBusinessTaxRegistration?.[0] === 'yes')) throw new RegistrationError('Keep your submitted application route. Contact support if the route needs changing.');
   if (input.participationRoute !== profile.route) throw new RegistrationError('The registration route changed. Reload your registration before saving.');
-  const changedEvidence = registrationChangedEvidence(previous.answers, answers, options.newDocuments.map(document => document.kind));
+  const removed = Object.keys(previous.documents).filter(key => !Object.hasOwn(documents,key));
+  const requested = options.withdrawFields ?? [];
+  if (removed.length !== requested.length || removed.some(key => !requested.includes(key)))
+    throw new RegistrationError('Choose Remove file for each document you want to take out of your application.');
+  const withdrawals = removed.length ? await registrationWithdrawals(db,previous,now) : null;
+  if (withdrawals && !withdrawals.control.enabled)
+    throw new RegistrationError('Removing submitted files is paused. Keep the file or contact support.');
+  if (withdrawals && removed.some(key => !withdrawals.files.has(key) ||
+      options.newDocuments.some(file=>file.kind===previous.documents[key].kind)))
+    throw new RegistrationError('This file changed or is protected. Reload the application to see what you can remove.');
+  const changedEvidence = registrationChangedEvidence(previous.answers, answers,
+    [...options.newDocuments.map(document => document.kind), ...removed.map(key=>previous.documents[key].kind)]);
   const changesIdentity = profile.route === 'managed_maker' &&
     registrationChangedEvidence(previous.answers, answers, []).includes('representative_identity');
   async function checkProtectedChanges() {
@@ -141,6 +156,7 @@ export async function saveRegistration(db: D1Database, options: { userId: string
   const statements: D1PreparedStatement[] = [
     db.prepare('/* seller-commission-lock */ SELECT id FROM seller_profiles WHERE user_id=? AND id=?').bind(userId, sellerId),
     ...verifiedDocumentChangeGuards(db, sellerId, changedEvidence),
+    ...(withdrawals ? withdrawals.control.guards() : []),
     ...(changesIdentity ? [
       db.prepare(`INSERT INTO operation_transaction_guards(id,valid) SELECT ?,CASE WHEN
         ${reviewedMakerNumberSql('?', catalogueClock(now))} THEN 0 ELSE 1 END`).bind(guard + '-id', sellerId),
@@ -192,6 +208,10 @@ export async function saveRegistration(db: D1Database, options: { userId: string
       throw new RegistrationError('The selling terms have changed. Review the current agreement before updating these details.');
     statements.push(...await buildManagedMakerDetailStatements(db, { sellerId, actorId: userId,
       identityDocumentId: documents.representativeIdentity?.id ?? null, identity, now, reuseAcceptance: current?.detailId }));
+  }
+  if (withdrawals) {
+    for (const field of removed)
+      statements.push(...withdrawalStatements(db,sellerId,userId,withdrawals.files.get(field)!,now));
   }
   statements.push(db.prepare(`INSERT INTO audit_logs(id,actor_id,action,subject_type,subject_id,reason,next_json,request_id,created_at)
     VALUES (?,?,'seller.registration.updated','seller',?,'Applicant updated private registration details for Super Admin review',?,?,?)`)

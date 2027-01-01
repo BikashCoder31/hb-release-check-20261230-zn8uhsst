@@ -19,6 +19,12 @@ import { examples } from '@/lib/control-centre/examples';
 type Role = (typeof roles)[number];
 // Choose the person using the tool. This never changes a session or simulates permissions.
 export const audience: Record<Feature, Role[]> = {
+  sellerAccountMenu: ['Seller', 'Staff', 'Super Admin'],
+  accountDropdown: ['Customer', 'Seller', 'Staff', 'Super Admin'],
+  websitePerformance: ['Customer', 'Seller', 'Super Admin'],
+  earlyBankDetails: ['Seller', 'Super Admin'],
+  bankReminders: ['Seller', 'Super Admin'],
+  bankProofRemoval: ['Seller', 'Super Admin'],
   discoveryFilters: ['Customer'],
   recipientIdeas: ['Customer'],
   relatedListings: ['Customer'],
@@ -61,6 +67,7 @@ export const audience: Record<Feature, Role[]> = {
   sizeFilters: ['Customer'],
   sizeChartImages: ['Customer', 'Seller'],
   twoStepSetup: [...roles],
+  registrationWithdrawal: ['Seller', 'Super Admin'],
   accountProtection: [...roles],
   orderFilters: ['Customer'],
   returnExtensions: ['Customer', 'Seller', 'Staff', 'Super Admin'],

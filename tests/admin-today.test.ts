@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { oldestAvailableTodayTask, readTodayFilters, todayQueue, type TodayTask } from '../components/admin/overview-today-model';
+import { oldestAvailableTodayTask, readTodayFilters, todayQueue, todayTaskDueToday, type TodayTask } from '../components/admin/overview-today-model';
 import { nepalGreeting, reminderTiming, taskDuration, taskTime } from '../lib/admin/task-time';
 import { overviewHealthChecks } from '../components/admin/overview-health-model';
 import type { SystemHealthOverview } from '../lib/operations/system-health-workspace';
@@ -14,6 +14,15 @@ function task(id: string, overrides: Partial<TodayTask> = {}): TodayTask {
     assignment: { taskId: id, revision: 1 }, href: '/admin/orders', action: 'Open order', ...overrides,
   };
 }
+
+void test('Today only highlights deadlines on the same calendar day in Nepal', () => {
+  const midnight = Date.parse('2027-01-02T00:00:00+05:45');
+  assert.equal(todayTaskDueToday(task('tomorrow', {dueAt:midnight}), midnight-1),false);
+  assert.equal(todayTaskDueToday(task('today', {dueAt:midnight+1}), midnight),true);
+  assert.equal(todayTaskDueToday(task('later', {dueAt:midnight+26*86400000}), midnight),false);
+  assert.equal(todayTaskDueToday(task('none'),midnight),false);
+  assert.equal(todayTaskDueToday(task('waiting',{dueAt:midnight+1,state:'waiting'}),midnight),false);
+});
 
 void test('Today opens with late work, then today, then other work while claiming the oldest eligible unowned task', () => {
   const rows = [

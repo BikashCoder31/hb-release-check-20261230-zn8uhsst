@@ -1,3 +1,6 @@
+import { parseSpeed, type SpeedOptions } from '../performance/options';
+import { parseSellerMenu, type SellerMenuChoice } from '../sellers/account-shortcuts';
+import type { SpeedReport } from '../performance/metrics';
 import {
   cartField,
   cartSettings,
@@ -35,7 +38,54 @@ export const defaultChecks = [
   'Protect the items and match the parcel to the order number.',
 ];
 
+export const bankReminderTimes = {
+  registration: 'After registration',
+  sale: 'After the first sale',
+  earnings: 'When earnings are ready',
+} as const;
+export type BankReminderTime = keyof typeof bankReminderTimes;
+
 export const features = {
+  sellerAccountMenu: {
+    update: 14, area: 'Sellers', name: 'Seller Studio account menu', enabled: true, shops: true,
+    description: 'Choose what sellers see when they select their shop photo or initials.',
+    on: 'Show the chosen shortcuts on phones and computers. Each seller sees only the tools they can use.',
+    off: 'Use the simple account menu. Keep seller pages, account security and sign out available.',
+  },
+  accountDropdown: {
+    update: 14, area: 'Customers', name: 'Account dropdown', enabled: true, shops: false,
+    description: 'Let signed-in shoppers open their account shortcuts from the shop header.',
+    on: 'Show the menu on phones and computers. Seller and staff links follow the person’s access.',
+    off: 'Account opens the dashboard directly. All account pages and sign out stay available.',
+  },
+  earlyBankDetails: {
+    update: 14, area: 'Sellers', name: 'Bank details at registration', enabled: true, shops: false,
+    description: 'Let both types of seller add a bank account as soon as they send their application.',
+    on: 'Offer Add now or Add later. Sellers can finish registration either way.',
+    off: 'Wait until shop approval for new bank accounts. Keep reviews, corrections and payouts open.',
+  },
+  bankReminders: {
+    update: 14, area: 'Sellers', name: 'Bank reminders', enabled: true, shops: true,
+    description: 'Choose when Seller Studio starts reminding sellers to add a bank account.',
+    on: 'Show one reminder at a time. Stop when details are submitted. No emails are sent.',
+    off: 'Hide reminders. Earnings still shows payment checks and any fixes needed.',
+  },
+  bankProofRemoval: {
+    update: 14, area: 'Sellers', name: 'Remove a bank document', enabled: true, shops: true,
+    description: 'Let sellers take back an unverified first bank submission from Earnings.',
+    on: 'Remove the account and file from review. Keep private history and all payment checks.',
+    off: 'Pause new removals. Sellers can still replace a wrong file. Verified accounts stay protected.',
+  },
+  websitePerformance: {
+    update: 14,
+    area: 'System & maintenance',
+    name: 'Website performance',
+    enabled: true,
+    shops: false,
+    description: 'Make pages lighter and see when the homepage, Shop or photos take too long.',
+    on: 'Use the saved speed settings across the marketplace. Keep original photos and all checks.',
+    off: 'Use standard photos and separate page reads. Pause new photo jobs and measurements. Keep originals and completed orders.',
+  },
   opening: {
     update: 1,
     area: 'Sellers',
@@ -175,6 +225,16 @@ export const features = {
     description: 'Let people add an extra sign-in step to their own account.',
     on: 'People can choose to set up the extra step after proving who they are.',
     off: 'Pause new optional setups. Keep current checks, required steps and account recovery.',
+  },
+  registrationWithdrawal: {
+    update: 8,
+    area: 'Security & privacy',
+    name: 'Remove submitted registration files',
+    enabled: true,
+    shops: false,
+    description: 'Let applicants take a wrong file out of an open application before it is verified.',
+    on: 'Allow removal when the seller submits their changes. Keep the review history. Required files still need to be supplied.',
+    off: 'Pause new removals. Sellers can still clear drafts and replace files. Earlier removals stay in effect.',
   },
   accountProtection: {
     update: 8,
@@ -1020,6 +1080,9 @@ export type Rule = Partial<ReviewOffer> &
   FulfilmentFields &
   CartSettings &
   ReviewSettings & {
+    speed?: SpeedOptions;
+    bankReminderTime?: BankReminderTime;
+    sellerMenu?: SellerMenuChoice[];
     recipientIdeas?: RecipientIdea[];
     storageFeePaisa?: number;
     superAdminOnly?: boolean;
@@ -1116,6 +1179,7 @@ export type ControlProposal = {
   };
 };
 export type Panel = {
+  speedReport?: SpeedReport;
   proofAccesses: number;
   secondReviewer: boolean;
   requests: (ControlProposal & { displayName: string })[];
@@ -1139,6 +1203,9 @@ export function initialRule(key: Feature): Rule {
     mode: features[key].enabled ? 'on' : 'off',
     shops: [],
     checks: key === 'packing' ? [...defaultChecks] : [],
+    ...(key === 'websitePerformance' ? { speed: parseSpeed(undefined) } : {}),
+    ...(key === 'bankReminders' ? { bankReminderTime: 'registration' as const } : {}),
+    ...(key === 'sellerAccountMenu' ? { sellerMenu: parseSellerMenu(undefined) } : {}),
     ...fulfilmentFields(key),
     ...cartSettings(key),
     ...reviewSettings(key),
@@ -1214,6 +1281,9 @@ export function parseRule(key: Feature, value: unknown): Rule {
           key === 'packing' &&
           (k === 'extraSteps' || k === 'packingExamples')
         ) &&
+        !(key === 'websitePerformance' && k === 'speed') &&
+        !(key === 'bankReminders' && k === 'bankReminderTime') &&
+        !(key === 'sellerAccountMenu' && k === 'sellerMenu') &&
         !(key === 'gifts' && k === 'gift') &&
         !(key === 'draftRemoval' && k === 'recoveryDays') &&
         !(
@@ -1235,7 +1305,10 @@ export function parseRule(key: Feature, value: unknown): Rule {
     batchLimit = 10,
     responseHours = 24,
     allowMultiShop = false,
+    bankReminderTime = 'registration',
   } = value as Rule;
+  if (key === 'bankReminders' && (typeof bankReminderTime !== 'string' || !Object.hasOwn(bankReminderTimes, bankReminderTime)))
+    throw new RangeError('Choose when bank reminders should start.');
   if (key === 'orderAdjustments' && typeof allowMultiShop !== 'boolean')
     throw new RangeError(
       'Choose whether to allow changes to orders from several shops.',
@@ -1330,6 +1403,9 @@ export function parseRule(key: Feature, value: unknown): Rule {
     ...(key === 'warehouseBilling' ? { storageFeePaisa } : {}),
     ...(extraSteps.length ? { extraSteps } : {}),
     ...(packingExamples.length ? { packingExamples } : {}),
+    ...(key === 'websitePerformance' ? { speed: parseSpeed((value as Rule).speed) } : {}),
+    ...(key === 'bankReminders' ? { bankReminderTime } : {}),
+    ...(key === 'sellerAccountMenu' ? { sellerMenu: parseSellerMenu((value as Rule).sellerMenu) } : {}),
     ...(key === 'gifts' ? { gift: parseGifts((value as Rule).gift) } : {}),
     ...(key === 'draftRemoval' ? { recoveryDays } : {}),
     ...(key === 'bulkPacking' ? { batchLimit } : {}),

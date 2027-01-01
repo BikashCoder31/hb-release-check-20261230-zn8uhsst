@@ -63,6 +63,10 @@ export function todayTaskOverdue(task: TodayTask, now: number) {
   return task.state === 'action' && task.dueAt !== null && task.dueAt <= now;
 }
 
+export function todayTaskDueToday(task: TodayTask, now: number) {
+  return task.state === 'action' && task.dueAt !== null && nepalDayIso(task.dueAt) === nepalDayIso(now);
+}
+
 export function oldestAvailableTodayTask(tasks: readonly TodayTask[]) {
   return tasks.filter(task => task.state === 'action' && !task.ownerId && task.assignment).sort(ageOrder)[0];
 }
@@ -74,9 +78,8 @@ export function todayQueue(tasks: readonly TodayTask[], actorId: string, now: nu
     const date = nepalDayIso(task.startedAt);
     return (!filters.from || date >= filters.from) && (!filters.to || date <= filters.to);
   }).sort((a, b) => filters.sort==='oldest'?ageOrder(a,b):(b.activity?.at??b.startedAt)-(a.activity?.at??a.startedAt)||a.id.localeCompare(b.id));
-  const today = nepalDayIso(now);
   const priority = (task: TodayTask) => task.state !== 'action' ? 3 : todayTaskOverdue(task,now) ? 0 :
-    task.dueAt !== null && nepalDayIso(task.dueAt) === today ? 1 : 2;
+    todayTaskDueToday(task,now) ? 1 : 2;
   if (!filters.sort) {
     const priorities = new Map(matches.map(task => [task, priority(task)]));
     matches.sort((a,b) => priorities.get(a)! - priorities.get(b)!);
@@ -102,7 +105,7 @@ const presentation: Record<ReviewQueueTask['sourceType'], readonly [TodaySection
   refund_obligation: ['Money', 'Refunds', 'Open refund'],
   refund_source: ['Money', 'Refunds', 'Review funding'],
   system_incident: ['Settings', 'System checks', 'Open issue'],
-  team_governance: ['Settings', 'Team', 'Review access'],
+  team_governance: ['Settings', 'Team', 'Open task'],
   recovery_claim: ['Money', 'Recoveries', 'Review claim'],
   recovery_review: ['Money', 'Recoveries', 'Open recovery'],
   recovery_contact: ['Money', 'Recoveries', 'Review response'],
@@ -142,6 +145,7 @@ function stateForRefund(next:string) {
 export function todayReviewTask(task: ReviewQueueTask, returnTo: string, ownerName: string | null, copy?: TodayTaskCopy): TodayTask {
   const [section, type, defaultAction] = presentation[task.sourceType];
   const title = reviewTitle(task);
+  const team = task.sourceType === 'team_governance';
   const pan = task.sourceType === 'seller_document' && !('finance' in task) && task.recordTitle === 'PAN document';
   const category = !('finance' in task) && task.categoryReviewPending;
   const refund = 'finance' in task && task.finance.sourceKind === 'return_refund';
@@ -150,18 +154,18 @@ export function todayReviewTask(task: ReviewQueueTask, returnTo: string, ownerNa
   const product = !('finance' in task) && state === 'action' &&
     (task.sourceType === 'product_review' && ['submitted', 'under_review'].includes(task.sourceStatus) ||
     task.sourceType === 'product_intake_review' && ['submitted', 'in_review', 'ready_for_decision'].includes(task.sourceStatus));
-  const source = copy?.context ?? (category ? 'Check the category rules before reviewing this product.' : product
+  const source = copy?.context ?? (team ? '' : category ? 'Check the category rules before reviewing this product.' : product
     ? [task.sellerName ?? copy?.sellerName, 'Sent ' + todayShortDate.format(task.startedAt)].filter(Boolean).join(' · ')
     : task.sourceStatus.replaceAll('_', ' '));
   const next = task.nextActor === 'You' ? 'Seller' : task.nextActor;
   return {
     id: task.id, section, type: copy?.type ?? (category ? 'Product review' : type),
-    title: refund ? action+' · '+title.replace(/^.*?— /,'') : copy?.title ?? (product && task.recordTitle ? 'Review product: ' + task.recordTitle
+    title: team ? title : refund ? action+' · '+title.replace(/^.*?— /,'') : copy?.title ?? (product && task.recordTitle ? 'Review product: ' + task.recordTitle
       : 'finance' in task || !task.sellerName || !('recordTitle' in task)
         ? ('finance' in task ? title : reviewTaskLabel(task) + ' · ' + title)
         : title),
     reminder: copy?.reminder,
-    context: state === 'waiting' && !copy?.waitingForSeller ? `${source} · Next: ${next}` : source,
+    context: state === 'waiting' && !copy?.waitingForSeller ? [source, 'Next: ' + next].filter(Boolean).join(' · ') : source,
     activity: reviewActivity(task),
     startedAt: task.startedAt,
     dueAt: reviewDueAt(task),
@@ -170,7 +174,7 @@ export function todayReviewTask(task: ReviewQueueTask, returnTo: string, ownerNa
     ownerName,
     ownerKnown: reviewHasAssignment(task),
     assignment: reviewTaskCanAssign(task) && !('finance' in task) ? { taskId: task.id, revision: task.revision } : null,
-    href: copy?.href ?? reviewTaskHref(task, returnTo), action: copy?.action ?? action,
+    href: copy?.href ?? reviewTaskHref(task, returnTo), action: copy?.action ?? (team && !('finance' in task) ? task.teamTask?.action : undefined) ?? action,
     ...(copy?.photo ? { photo: copy.photo } : {}),
   };
 }

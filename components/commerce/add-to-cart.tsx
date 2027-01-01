@@ -38,7 +38,10 @@ export function ProductActions({ ordersOpen=true, productPage, quantity, pricePa
   notice?: ReactNode;
   onAction: (action: 'add_to_cart' | 'buy_now') => void;
 }) {
-  const summary = useId();
+  // The product page has one purchase panel. Keep its price description
+  // stable when a direct offer link hydrates. Previews can appear in groups.
+  const instanceId = useId();
+  const summary = productPage ? 'product-purchase-summary' : instanceId;
   return <div data-product-mobile-add={productPage ? '' : undefined} className="grid grid-cols-2 gap-2">
     <div data-product-action-summary id={summary} aria-live="polite" className="col-span-2 wrap-anywhere text-sm">
       <p>{blocked || guidance || [label, 'Qty ' + quantity,

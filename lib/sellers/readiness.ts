@@ -1,3 +1,4 @@
+import type { BankMilestone } from './bank-options';
 import {readMakerNumberEvidence} from './managed-id-review';
 import type {SellerCapabilities} from '../workflows/contracts';
 import {protectedCapabilityState,verifiedIdentitySql} from './protected-change-policy';
@@ -19,7 +20,7 @@ import {sellerPayoutFixOpenSql} from './payout-fixes';
 
 type Capability='dashboard'|'submitProducts'|'publicListings'|'newOrders'|'payouts';
 export interface SellerReadinessCheck {numberEvidence?:boolean;id:string;label:string;status:'ready'|'action_needed'|'waiting_review'|'unavailable';detail:string;nextActor:string;ownerHref:string;staffHref:string;sourceId:string;reviewedAt:number|null;reviewedBy:string|null;}
-export interface SellerReadiness extends SellerCapabilities {sellerId:string;displayName:string;observedAt:number;route:string;stage:string;checks:SellerReadinessCheck[];publicProductCount:number;bankStatus:'missing'|'pending'|'verified'|'needs_recheck'|'legacy_review_required';simulationRecorded:boolean;}
+export interface SellerReadiness extends SellerCapabilities {bankMilestone?:BankMilestone;bankReminder?:BankMilestone|null;bankSetupPaused?:boolean;sellerId:string;displayName:string;observedAt:number;route:string;stage:string;checks:SellerReadinessCheck[];publicProductCount:number;bankStatus:'missing'|'pending'|'verified'|'needs_recheck'|'legacy_review_required';simulationRecorded:boolean;}
 type Seller={ownerId:string;accountStatus:string;ownerRole:number;status:string;stage:string|null;route:string|null;model:ManagedMakerCommercialModel|null;bankReference:string|null;identityRevision:number;managedAgreementVersion:string|null;managedAcceptedAt:number|null;legalReference:string|null;invoiceReference:string|null;beneficiaryReference:string|null;displayName:string;};
 function rateUnavailable(error:unknown):null{if(error instanceof CommissionRateUnavailableError)return null;throw error;}
 
@@ -112,5 +113,7 @@ export async function getSellerReadiness(db:D1Database,sellerId:string,now:numbe
  const publicProductCount=Number(products?.count??0);
  add('listings','Public products',publicProductCount>0,publicProductCount?`${publicProductCount} product listing(s) are currently public; each product has separate purchase checks.`:'No product is currently public. Prepare or follow the exact product review.','Seller / product reviewer','/seller/products',`/admin/products?seller=${encodeURIComponent(sellerId)}`,['publicListings']);
  const allowed=(capability:Capability)=>!blockers.some(blocker=>blocker.capability===capability);
- return {sellerId,displayName:seller.displayName,observedAt:now,route:seller.route??'registered_seller',stage,checks,blockers,publicProductCount,bankStatus,simulationRecorded:Boolean(simulation),dashboard:allowed('dashboard'),submitProducts:allowed('submitProducts'),publicListings:allowed('publicListings'),newOrders:allowed('newOrders'),payouts:allowed('payouts')};
+ const bankMilestone:BankMilestone=moneyReady||managedMoney.hasMatureEarnings?'earnings':
+  registeredMoney.grossSalesPaisa>0||managedMoney.calculatedPaisa>0?'sale':'registration';
+ return {bankMilestone,sellerId,displayName:seller.displayName,observedAt:now,route:seller.route??'registered_seller',stage,checks,blockers,publicProductCount,bankStatus,simulationRecorded:Boolean(simulation),dashboard:allowed('dashboard'),submitProducts:allowed('submitProducts'),publicListings:allowed('publicListings'),newOrders:allowed('newOrders'),payouts:allowed('payouts')};
 }

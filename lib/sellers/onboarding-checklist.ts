@@ -81,7 +81,7 @@ async function readProductMilestone(db: D1Database, {sellerId, ownerId, viewer}:
   `).bind(sellerId, ownerId, sellerId).first<ProductMilestone>();
 }
 
-async function hasOrderableProduct(db: D1Database, readiness: SellerReadiness) {
+export async function hasOrderableProduct(db: D1Database, readiness: SellerReadiness) {
   const { stock } = publicCatalogueInventory(db);
   return Boolean(await db.prepare(`SELECT 1 FROM products WHERE seller_id=?
     AND (${publicProductEligibility('products', readiness.observedAt)}) AND (${stock()})>0 LIMIT 1`)
