@@ -5,6 +5,7 @@ import { dirname, relative, resolve, sep } from 'node:path';
 import type { Connection, RowDataPacket } from 'mysql2/promise';
 import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { readOwned as readOwnedRegistrationMedia } from '../recovery/registration-media.mjs';
+import { checkEditableRegistrationFile } from './registration-file-check.mjs';
 
 // These tables may append only fictional registration facts. Original rows are
 // independently checked byte-for-byte, including expired drafts: cleanup is not
@@ -462,7 +463,7 @@ export async function runRegistrationBrowser(options: {
       assert.equal(await page.locator('[name="' + key + '"]').inputValue(), value);
     }
     assert.equal(await page.locator('[name="legalName"]').inputValue(), 'Fictional incomplete registration');
-    await page.getByText(/Saved: fictional-registration.png/).waitFor();
+    await checkEditableRegistrationFile(page, 'businessRegistration', 'fictional-registration.png');
     assert.equal(await page.locator('[name="taxRegistrationNumber"]').inputValue(), '');
     await continuePackagedRegistration(page, 3, 4);
     await acknowledgeRegisteredSellerTerms(page);

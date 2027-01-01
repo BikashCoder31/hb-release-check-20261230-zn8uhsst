@@ -4,6 +4,7 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
+import { checkEditableRegistrationFile } from '../scripts/testing/registration-file-check.mjs';
 
 void test('registration restores partial answers and files after reopening and submits with optional fields empty', async () => {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
@@ -76,13 +77,7 @@ void test('registration restores partial answers and files after reopening and s
     const saveProgress = () => page.getByRole('button', { name:'Save progress now',exact:true });
     const agreement = () => page.getByRole('checkbox', { name:/I have read and accept the selling terms with/ });
     const acknowledgement = () => page.locator('input[name="applicationAcknowledgement"]');
-    async function checkSavedDocument() {
-      await page.getByText('fictional.pdf', { exact: true }).waitFor();
-      for (const name of [/Replace file for Government ID/, /Remove file for Government ID/]) {
-        const action = page.getByRole('button', { name });
-        assert.ok(await action.isVisible() && await action.isEnabled());
-      }
-    }
+    const checkSavedDocument = () => checkEditableRegistrationFile(page, 'representativeIdentity', 'fictional.pdf');
     async function acceptCurrentTerms() {
       assert.equal(await submit().isDisabled(), true);
       assert.equal(await agreement().isChecked(), false);

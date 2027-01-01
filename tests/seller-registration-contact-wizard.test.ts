@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import type { Route } from 'playwright';
 import { checkLockedRegistration, continuePackagedRegistration } from '../scripts/testing/registration-browser-fixture.mjs';
+import { checkEditableRegistrationFile } from '../scripts/testing/registration-file-check.mjs';
 import { stubFixtureLink } from './helpers/browser-fixture-link';
 import { parseDraftAnswers, type DraftSave, type SellerDraft } from '../lib/sellers/draft-contract';
 
@@ -366,8 +367,13 @@ void test('seller registration requires email, a seller contact number and provi
     assert.deepEqual(registered?.answers.district, ['Kathmandu']);
     assert.deepEqual(registered?.answers.pickupAddress, ['Fictional Workshop Lane, Kathmandu']);
     assert.deepEqual(registered?.answers.returnAddress, registered?.answers.pickupAddress);
+    assert.ok(registered);
+    saved = { ...registered, files: {
+      businessRegistration: { id: crypto.randomUUID(), name: 'fictional-registration.png', type: 'image/png', size: 250 },
+    } };
     await page.reload();
     await page.getByRole('heading', { name: 'Documents', exact: true }).waitFor();
+    await checkEditableRegistrationFile(page, 'businessRegistration', 'fictional-registration.png');
     assert.equal(await page.locator('input[name="hasBusinessTaxRegistration"][value="yes"]').isChecked(), true);
     await continuePackagedRegistration(page, 3, 4);
     await page.getByRole('heading', { name: 'Agree & submit', exact: true }).waitFor();
