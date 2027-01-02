@@ -1083,7 +1083,7 @@ void test('mounted staff marketplace, parcel, and payout forms send published co
     await page.getByRole('button', { name: 'Add category' }).click();
     const taxonomy = page.locator('form[data-form-id="staff.catalog"]');
     assert.equal(await taxonomy.count(), 1);
-    await taxonomy.getByLabel('English name').fill('New Category');
+    await taxonomy.getByLabel('Category name').fill('New Category');
     assert.equal(await taxonomy.getByLabel('Nepali name (optional)', { exact: true }).count(), 0);
     await taxonomy.getByLabel('URL slug').fill('new-category');
     await taxonomy.getByLabel('Staff context').fill('Reviewed bilingual naming');

@@ -20,23 +20,16 @@ function Words({
   limit: number;
 }) {
   return (
-    <fieldset className="grid min-w-0 gap-2 sm:grid-cols-2">
+    <fieldset className="grid min-w-0 gap-2">
       <legend className="font-semibold">{label}</legend>
-      {(['en', 'ne'] as const).map((lang) => (
-        <label key={lang} className="min-w-0">
-          {lang === 'en' ? 'English' : 'नेपाली'}
-          <input
-            value={value[lang]}
-            lang={lang}
-            required
-            maxLength={limit}
-            className={field}
-            onChange={(event) =>
-              change({ ...value, [lang]: event.target.value })
-            }
-          />
-        </label>
-      ))}
+      <input
+        aria-label={label}
+        value={value.en}
+        required
+        maxLength={limit}
+        className={field}
+        onChange={(event) => change({ ...value, en: event.target.value })}
+      />
     </fieldset>
   );
 }
@@ -76,10 +69,7 @@ export function ReviewSettingsFields({
   if (name === 'reviews' && reviewWords)
     return (
       <div className="min-w-0 space-y-4 text-sm">
-        <p>
-          Use short, fair prompts. Only the stars are required. Buyers can
-          choose English or Nepali.
-        </p>
+        <p>Use short, fair prompts. Only the stars are required.</p>
         {wordKeys.map((k) => (
           <Words
             key={k}
@@ -153,13 +143,6 @@ export function ReviewSettingsFields({
   );
 }
 
-function Both({ words }: { words: Translation }) {
-  return (
-    <>
-      {words.en} · <span lang="ne">{words.ne}</span>
-    </>
-  );
-}
 export function ReviewSettingsSummary({ rule }: { rule: Rule }) {
   const { reviewWords, tagChoices, snoozeDays } = rule;
   if (snoozeDays)
@@ -173,9 +156,7 @@ export function ReviewSettingsSummary({ rule }: { rule: Rule }) {
     return (
       <ul className="min-w-0 space-y-2 wrap-anywhere">
         {wordKeys.map((k) => (
-          <li key={k}>
-            <Both words={reviewWords[k]} />
-          </li>
+          <li key={k}>{reviewWords[k].en}</li>
         ))}
       </ul>
     );
@@ -184,9 +165,9 @@ export function ReviewSettingsSummary({ rule }: { rule: Rule }) {
       <ul className="min-w-0 space-y-2 wrap-anywhere">
         {tagChoices.map((row) => (
           <li key={row.pair}>
-            {row.enabled ? 'Shown' : 'Hidden'} · <Both words={row.first} />
+            {row.enabled ? 'Shown' : 'Hidden'} · {row.first.en}
             <br />
-            <Both words={row.second} />
+            {row.second.en}
           </li>
         ))}
       </ul>

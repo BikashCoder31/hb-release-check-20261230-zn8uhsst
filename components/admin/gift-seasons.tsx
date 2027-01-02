@@ -21,13 +21,10 @@ export function GiftSeasonFields({ season, suggestions, listId }: {
     <summary className="min-h-11 cursor-pointer py-3 font-semibold">Group and gift season</summary>
     <div className="space-y-3 pb-4">
       <p>Use the same names for occasions that belong together. Smaller numbers come first.</p>
-      <label className="grid min-w-0 gap-1">Group in English
+      <label className="grid min-w-0 gap-1">Group name
         <input name="season.english" className={input} maxLength={80} list={listId} defaultValue={fields.english} />
       </label>
       <datalist id={listId}>{suggestions.map(name => <option value={name} key={name}>{name}</option>)}</datalist>
-      <label className="grid min-w-0 gap-1">Group in Nepali
-        <input name="season.nepali" lang="ne" className={input} maxLength={80} defaultValue={fields.nepali} />
-      </label>
       <label className="grid min-w-0 gap-1">Group order
         <input name="season.order" className={input} type="number" min={0} max={100000} step={1} defaultValue={fields.order} />
       </label>
@@ -51,7 +48,7 @@ function Report({ report }: { report: NonNullable<DiscoveryReport> }) {
   const names = new Map([['/shop', 'Shop'], ['/categories', 'Categories'], ['/occasions', 'Gift occasions']]);
   const rows = [
     ...report.directories.map(row => ({ ...row, name: names.get(row.path) })),
-    ...report.occasions.map(row => ({ ...row, name: [row.nameEn, row.nameNe].filter(Boolean).join(' · ') + ' products' })),
+    ...report.occasions.map(row => ({ ...row, name: row.nameEn + ' products' })),
   ];
   return <>
     <p>Last {report.days} days. We show counts only after at least {report.minimum} different browser sessions.</p>
@@ -66,14 +63,14 @@ function Report({ report }: { report: NonNullable<DiscoveryReport> }) {
 
 export function GiftSeasonOverview({ settings, report }: GiftTools) {
   return <section id="gift-seasons" className="mb-4 space-y-2 rounded-xl border bg-[#fffdf9] p-4 text-sm wrap-anywhere" aria-label="Gift seasons">
-    <h3 className="text-base font-semibold">Gift seasons · <span lang="ne">उपहारका अवसर</span></h3>
+    <h3 className="text-base font-semibold">Gift seasons</h3>
     {!settings ? <p>Gift season storage is unavailable. You can still edit occasions.</p>
       : !settings.enabled ? <p>Gift seasons are paused. Super Admin can turn them on in the Control Centre. Your dates are saved.</p>
         : <p>Edit an occasion, then open Group and gift season. Find a Gift shows all current highlights. The occasion page features the first one.</p>}
     {settings && settings.changes.length > 0 && <details>
       <summary className="min-h-11 cursor-pointer py-3 font-semibold">Recent season changes</summary>
       <ol className="divide-y">{settings.changes.map((row, index) => <li key={index} className="py-2">
-        <strong>{row.name}</strong> · {row.season.groupName || 'No group'} · {seasonWindow(row.season)}
+        <strong>{row.name}</strong> · {seasonFields(row.season).english || 'No group'} · {seasonWindow(row.season)}
         <p>{row.actor || 'Super Admin'} · {taskTime(row.at)} Nepal time · {row.reason}</p>
       </li>)}</ol>
     </details>}

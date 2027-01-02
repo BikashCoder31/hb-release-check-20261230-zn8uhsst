@@ -33,7 +33,7 @@ void test('the catalogue form previews the same active bilingual choices as sell
   assert.ok(active.every(row => row.id !== 'hidden-season'));
   const shop = await arrangeOccasions(f.db, active, at);
   assert.deepEqual(shop.inSeason.map(row => row.slug), [entry.slug]);
-  assert.equal(shop.groups[0].name, 'Festivals · पर्व');
+  assert.equal(shop.groups[0].name, 'Festivals');
   assert.deepEqual((await arrangeOccasions(f.db, active, at - 1)).inSeason, []);
   assert.deepEqual((await arrangeOccasions(f.db, active, until)).inSeason, []);
   assert.equal((await readDiscoveryOccasions(f.db, at)).featured?.nameEn, entry.nameEn);

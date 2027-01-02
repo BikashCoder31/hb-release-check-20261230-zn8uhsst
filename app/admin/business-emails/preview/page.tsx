@@ -67,7 +67,6 @@ export default async function BusinessEmailPreviewPage({
               <li>One clear button opens the exact page.</li>
               <li>Amounts and dates come from the saved record.</li>
               <li>In-app notifications use the same event.</li>
-              <li>Seller emails include English and Nepali.</li>
             </ul>
           </section>
         </aside>

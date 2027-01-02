@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hasStorefrontContent } from '../scripts/deployment/check-storefront.mjs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement, type ReactNode } from 'react';
@@ -135,6 +136,7 @@ void test('homepage craft guide has a named heading and responsive descriptive p
 
 void test('homepage keeps the footer CTA and surrounding customer care sections intact', async () => {
   const { html, footer } = await homepage();
+  assert.ok(hasStorefrontContent('Home', html));
   assert.equal(html.match(/<footer\b[\s\S]*?<\/footer>/)?.[0], footer);
   assert.match(footer, /Handmade Nepal\. For a Sustainable World\./);
   assert.match(footer, /Shop the collection/);
@@ -169,7 +171,7 @@ void test('the homepage shows six categories in catalogue order and links to the
   assert.match(panel, /href="\/categories"[^>]*>All categories/);
 });
 
-void test('directory cards keep the English name and link, and show the saved translation when available', async () => {
+void test('directory cards keep the English name and link even when a translation is saved', async () => {
   const { TaxonomyDirectory } = await import('../components/catalog/taxonomy-directory');
   const fixtures = [
     { kind: 'category', id: 'food', slug: 'food', nameEn: 'Food', nameNe: 'खाना' },
@@ -179,7 +181,7 @@ void test('directory cards keep the English name and link, and show the saved tr
     const html = renderToStaticMarkup(createElement(TaxonomyDirectory, { kind, entries: [entry] }));
     assert.ok(html.includes('>' + entry.nameEn + '<'));
     assert.ok(html.includes('/shop?' + kind + '=' + entry.slug));
-    assert.ok(html.includes('lang="ne">' + entry.nameNe + '</span>'));
+    assert.doesNotMatch(html, /\p{Script=Devanagari}|lang="ne"/u);
     const fallback = renderToStaticMarkup(createElement(TaxonomyDirectory, {
       kind, entries: [{ ...entry, nameNe: null }],
     }));

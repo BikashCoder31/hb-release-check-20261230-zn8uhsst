@@ -237,7 +237,7 @@ export function fulfilmentFields(
       typeof printing.handover !== 'boolean'
     )
       throw new RangeError(
-        'Choose a paper size, a language and 1 to 3 copies.',
+        'Choose a paper size and 1 to 3 copies.',
       );
     return { printing: { ...printing } };
   }
@@ -288,8 +288,6 @@ export function fulfilmentSummary(
   if (p)
     return (
       p.size +
-      ' · ' +
-      (p.language === 'ne' ? 'नेपाली' : 'English') +
       ' · Copies ' +
       p.copies +
       (p.giftCard ? ' · Gift card' : '') +

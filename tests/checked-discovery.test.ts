@@ -472,9 +472,11 @@ void test('each count drops just its own group and keeps fixed campaign, multi-t
   assert.equal((await listDiscoveryCounts(db, chosen))?.ready, 0);
 });
 
-void test('recipient choices use both languages, safe search words and the gift guide dependency', async (t) => {
+void test('recipient choices accept English without losing saved translations, safe search words or the gift guide dependency', async (t) => {
   assert.deepEqual(parseRecipientIdeas(undefined), recipientDefaults);
   const row = recipientDefaults[0];
+  const englishOnly = recipientDefaults.slice(0, 2).map(item => ({ ...item, nepali: '', tipNe: '' }));
+  assert.deepEqual(parseRecipientIdeas(englishOnly), englishOnly);
   for (const invalid of [
     [],
     [row, row],

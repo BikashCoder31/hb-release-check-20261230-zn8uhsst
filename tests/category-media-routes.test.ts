@@ -415,7 +415,7 @@ for (const width of [390,1366]) void test('catalog image, name and visibility ed
       await save('Save image');
       assert.equal((await displayed()).imageId,mediaId);
       await button('Edit '+original).click();
-      await editor.getByLabel('English name').fill(name);
+      await editor.getByLabel(kind === 'category' ? 'Category name' : 'Gift occasion name').fill(name);
       await save('Save entry');
       await change(name).waitFor();
       const choices = kind === 'category' ? await listActiveCategories(f.db) : await listActiveOccasions(f.db);
@@ -461,7 +461,7 @@ for (const width of [390,1366]) void test('catalog image, name and visibility ed
     await page.getByRole('tab',{name:/Categories/}).click();
     await page.getByRole('button',{name:'Add category'}).click();
     const add=page.getByRole('dialog');
-    await add.getByLabel('English name').fill('Future textiles');
+    await add.getByLabel('Category name').fill('Future textiles');
     await add.getByLabel(/Shop link/).fill('future-textiles');
     await add.getByRole('button',{name:'Save entry'}).click();
     await page.getByRole('link',{name:'Review rules for Future textiles'}).waitFor();

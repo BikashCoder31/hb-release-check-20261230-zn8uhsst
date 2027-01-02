@@ -7,10 +7,8 @@ import {
 } from '@/lib/catalog/recipient-ideas';
 
 const fieldLabels = {
-  name: 'English name',
-  nepali: 'Nepali name',
-  tip: 'English tip',
-  tipNe: 'Nepali tip',
+  name: 'Name',
+  tip: 'Tip',
   search: 'Suggested search (optional)',
 };
 const action = 'min-h-11 rounded-lg border bg-white px-3 text-sm font-semibold';
@@ -33,7 +31,7 @@ export function RecipientIdeaFields({
     <section className="min-w-0 space-y-3">
       <p>
         List up to eight people or groups in the order shoppers should see them.
-        Use short tips in both languages.
+        Give each group a short tip.
       </p>
       <p>
         Suggest an item like “mug”. Only shoppers who pick it will search for
@@ -42,8 +40,7 @@ export function RecipientIdeaFields({
       {value.map((row, index) => (
         <details key={row.id} className="min-w-0 rounded-lg border p-2">
           <summary className="min-h-11 cursor-pointer py-2 font-semibold wrap-anywhere">
-            {index + 1}. {row.name || 'New choice'} ·{' '}
-            <span lang="ne">{row.nepali}</span>
+            {index + 1}. {row.name || 'New choice'}
           </summary>
           <div className="space-y-3">
             {(Object.keys(fieldLabels) as (keyof typeof fieldLabels)[]).map(
@@ -51,7 +48,6 @@ export function RecipientIdeaFields({
                 const props = {
                   value: row[key],
                   maxLength: recipientLimits[key],
-                  lang: key === 'nepali' || key === 'tipNe' ? 'ne' : 'en',
                   className: field,
                   onChange: (
                     event: React.ChangeEvent<
@@ -69,7 +65,7 @@ export function RecipientIdeaFields({
                 return (
                   <label key={key} className="block font-semibold">
                     {fieldLabels[key]}
-                    {key === 'tip' || key === 'tipNe' ? (
+                    {key === 'tip' ? (
                       <textarea {...props} rows={3} />
                     ) : (
                       <input {...props} />
@@ -140,11 +136,8 @@ export function RecipientIdeaPreview({ value }: { value: RecipientIdea[] }) {
     <ol className="list-decimal space-y-2 pl-5 wrap-anywhere">
       {value.map((row) => (
         <li key={row.id}>
-          <strong>
-            {row.name} · <span lang="ne">{row.nepali}</span>
-          </strong>
+          <strong>{row.name}</strong>
           <p>{row.tip}</p>
-          <p lang="ne">{row.tipNe}</p>
           {row.search && <p>Try “{row.search}”</p>}
         </li>
       ))}

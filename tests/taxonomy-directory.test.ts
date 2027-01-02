@@ -81,7 +81,9 @@ for (const kind of ['category', 'occasion'] as const) {
     await page.setContent('<!doctype html><style>' + css + '</style>' + html);
     const cards = page.getByRole('region', { name: categories ? 'All categories' : 'All gift occasions' }).getByRole('link');
     assert.equal(await cards.count(), entries.length);
-    assert.equal(await cards.first().locator('[lang=ne]').textContent(), entries[0].nameNe);
+    assert.equal(await cards.first().locator('[lang=ne]').count(), 0);
+    assert.ok((await cards.first().innerText()).includes(entries[0].nameEn));
+    assert.doesNotMatch(await cards.first().innerText(), /\p{Script=Devanagari}/u);
     for (const width of [320, 360, 390, 428, 480, 768, 1024, 1080, 1240, 1512]) {
       await page.setViewportSize({ width, height: 850 });
       const issues = await cards.evaluateAll(links => links.flatMap(link => {

@@ -338,7 +338,7 @@ export const features = {
     shops: true,
     description:
       'Let visitors find a product by name or category inside one maker’s shop.',
-    on: 'Visitors can search in English or Nepali and narrow results to items they can order.',
+    on: 'Visitors can search and narrow results to items they can order.',
     off: 'Show all public items from the maker. Old search links open the full collection.',
   },
   invoicePrinting: {
@@ -1003,7 +1003,7 @@ function parseGifts(value: GiftOptions | undefined) {
         /[\p{Cc}<>]/u.test(label),
     )
   )
-    throw new RangeError('Give the gift guide a short name in each language.');
+    throw new RangeError('Give the gift guide a short name.');
   if (
     typeof budgets !== 'string' ||
     budgets.length > 80 ||

@@ -239,7 +239,8 @@ void test('the speed panel uses the current time limit and only offers to pause 
   const { db } = fixture();
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
-  const { SpeedOverview } = await import('../components/admin/performance-settings');
+  const { SpeedOverview } =
+    await import('../components/admin/performance-settings');
   const cached = async () => new Response(null, { status: 304 });
   await measure(db, disabledSpeed, 'Photo', cached);
   await measure(db, speedDefaults, 'Shop', cached);
@@ -249,17 +250,33 @@ void test('the speed panel uses the current time limit and only offers to pause 
   assert.equal(metrics(db).browserReuses, 2);
   const now = Date.now();
   for (const ms of [20, 30, 800, 801])
-    metrics(db).samples.push({ section: 'Home', at: now, ms, wait: 0, failed: false });
-  const panel = (options: typeof speedDefaults) => renderToStaticMarkup(
-    createElement(SpeedOverview, { report: speedReport(db, options, now) }),
-  );
+    metrics(db).samples.push({
+      section: 'Home',
+      at: now,
+      ms,
+      wait: 0,
+      failed: false,
+    });
+  const panel = (options: typeof speedDefaults) =>
+    renderToStaticMarkup(
+      createElement(SpeedOverview, { report: speedReport(db, options, now) }),
+    );
   const normal = panel(speedDefaults);
   assert.match(normal, /2 of 4 took 800 ms or longer/);
   assert.match(normal, /2 browser copies confirmed/);
   assert.doesNotMatch(normal, /pause work on older photos/i);
-  assert.match(panel({ ...speedDefaults, background: true }), /pause work on older photos/i);
-  assert.doesNotMatch(panel({ ...speedDefaults, photos: false, background: true }), /pause work on older photos/i);
-  assert.match(panel({ ...speedDefaults, slowMs: 801 }), /1 of 4 took 801 ms or longer/);
+  assert.match(
+    panel({ ...speedDefaults, background: true }),
+    /pause work on older photos/i,
+  );
+  assert.doesNotMatch(
+    panel({ ...speedDefaults, photos: false, background: true }),
+    /pause work on older photos/i,
+  );
+  assert.match(
+    panel({ ...speedDefaults, slowMs: 801 }),
+    /1 of 4 took 801 ms or longer/,
+  );
 });
 
 void test('only bounded anonymous timing summaries remain and disabled monitoring stores nothing', async () => {
@@ -284,4 +301,121 @@ void test('only bounded anonymous timing summaries remain and disabled monitorin
     speedReport(db, speedDefaults, Date.now() + 3601000).sections.length,
     0,
   );
+});
+
+void test('a burst of complex searches cannot fill the settings queue or make Home and Shop wait for the whole burst', async () => {
+  const { db, save } = fixture();
+  save({ ...speedDefaults, slots: 1 });
+  let lookups = 0;
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    lookups++;
+    return prepare(sql);
+  };
+  const started: string[] = [];
+  const hold = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const first = storefrontPage(
+    db,
+    'Shop',
+    async () => {
+      entered.resolve();
+      await hold.promise;
+    },
+    true,
+  );
+  await entered.promise;
+  const before = lookups;
+  const searches = Array.from({ length: 40 }, (_, i) =>
+    storefrontPage(
+      db,
+      'Shop',
+      async () => {
+        started.push('filter-' + i);
+        return i;
+      },
+      true,
+    ),
+  );
+  const home = storefrontPage(db, 'Home', async () => started.push('home'));
+  const shop = storefrontPage(db, 'Shop', async () => started.push('shop'));
+  await wait(1);
+  assert.equal(lookups, before);
+  assert.equal(started.length, 0);
+  hold.resolve();
+  await Promise.all([home, shop, first]);
+  assert.deepEqual(
+    await Promise.all(searches),
+    Array.from({ length: 40 }, (_, i) => i),
+  );
+  assert.deepEqual(started.slice(0, 3), ['home', 'shop', 'filter-0']);
+  assert.deepEqual(
+    started.slice(2),
+    searches.map((_, i) => 'filter-' + i),
+  );
+  assert.equal(metrics(db).peak, 1);
+  assert.equal(metrics(db).busy, 0);
+});
+
+void test('a failed performance settings read cannot open unlimited page loads', async () => {
+  const db = {
+    prepare: () => {
+      throw new Error('busy');
+    },
+  } as unknown as D1Database;
+  let active = 0,
+    peak = 0;
+  await Promise.all(
+    Array.from({ length: 32 }, () =>
+      storefrontPage(
+        db,
+        'Shop',
+        async (options) => {
+          assert.equal(options, disabledSpeed);
+          peak = Math.max(++active, peak);
+          await wait(1);
+          active--;
+        },
+        true,
+      ),
+    ),
+  );
+  assert.equal(peak, disabledSpeed.slots);
+  assert.equal(metrics(db).busy, 0);
+});
+
+void test('the live check rejects a fast HTTP 200 error page, a partial page and redirects', async () => {
+  const { checkStorefront } =
+    await import('../scripts/deployment/check-storefront.mjs');
+  const errorPage =
+    '<main id="main-content"><div role="alert">Let’s try that again. This page couldn’t load.</div></main>';
+  const home =
+    '<main id="main-content"><div id="categories"></div><section id="customer-care"></section></main>';
+  const shop =
+    '<main id="main-content"><form data-form-id="catalog.filters"></form><div aria-label="Quick filters"></div></main>';
+  for (const page of ['Home', 'Shop'] as const) {
+    const check = (body: string, status = 200) =>
+      checkStorefront(page, 3000, async (url, init) => {
+        assert.equal(
+          url,
+          'https://hastabazaar.com' + (page === 'Home' ? '/' : '/shop'),
+        );
+        assert.equal(init?.redirect, 'error');
+        assert.equal(init?.credentials, 'omit');
+        return new Response(body, {
+          status,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      });
+    const content = page === 'Home' ? home : shop;
+    assert.equal((await check(errorPage)).passed, false);
+    assert.equal(
+      (await check('<script>' + content + '</script>' + errorPage)).passed,
+      false,
+    );
+    assert.equal((await check(content.slice(0, -7))).passed, false);
+    assert.equal((await check(content, 302)).passed, false);
+    assert.equal((await check(content, 503)).passed, false);
+    assert.equal((await check(content)).passed, true);
+  }
 });

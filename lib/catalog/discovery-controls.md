@@ -5,12 +5,12 @@ Open **Settings → Control Centre → Search and gifts**. These three changes a
 | Setting | What shoppers and staff see | When paused |
 | --- | --- | --- |
 | Shop filters and counts | Set filter names and group order. Counts cover categories, occasions, checked materials, verified origin and ready stock. Search suggestions use the same filters. | The usual names and order return. The extra counts and checks disappear. Old links ignore origin and material choices. Existing size, brand and price settings keep working. |
-| Gift ideas by recipient | With **Find a gift** on, visitors can pick a person or group. Edit up to eight names and tips in English and Nepali. Move choices up or down. A suggested search is optional. | The question disappears. The other questions still work. Pausing **Find a gift** hides the entire guide. |
+| Gift ideas by recipient | With **Find a gift** on, visitors can pick a person or group. Edit up to eight names and tips. Move choices up or down. A suggested search is optional. | The question disappears. The other questions still work. Pausing **Find a gift** hides the entire guide. |
 | Check product facts | A Super Admin with product review access can check the proof and approve the listing, including for their own shop. Use **Verify origin and materials** in product review. | Staff cannot add new checks. An exact earlier approval can still be published. Previous checks stay in effect until a new full listing replaces them. |
 
 ## Filter names and order
 
-Open **Shop filters and counts**. Choose the words for ready stock, verified origin, checked material, brand, size, price and maximum price. Quick filters use English. **More filters** also shows the Nepali name when you add one. For search, sort, category, occasion and minimum price, a blank English name keeps the words from the shop form. A new heading leaves the saved help, choices and checks in place. The minimum price field only appears if the published form includes it. Change the actual category and occasion choices in **Categories and gift occasions**.
+Open **Shop filters and counts**. Choose the words for ready stock, verified origin, checked material, brand, size, price and maximum price. Quick filters and **More filters** show the same English names. For search, sort, category, occasion and minimum price, a blank name keeps the words from the shop form. A new heading leaves the saved help, choices and checks in place. The minimum price field only appears if the published form includes it. Change the actual category and occasion choices in **Categories and gift occasions**.
 
 Each list keeps its usual order until you move a group. Moving one sets the order for both lists. Choose **Use the usual order for each list** to undo the move while keeping the words. A new name or position cannot make a hidden group available, change a shared link or verify a seller claim. The product cards still describe the facts that staff checked.
 

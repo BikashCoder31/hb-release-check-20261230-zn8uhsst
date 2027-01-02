@@ -59,7 +59,7 @@ function exact(record: unknown, keys: string[]) {
     !keys.every((k) => Object.hasOwn(record, k))
   )
     throw new RangeError(
-      'Check the review choices and fill in both languages.',
+      'Check the review choices and try again.',
     );
 }
 export const wordKeys = Object.keys(reviewPrompts) as (keyof ReviewWords)[];
@@ -74,7 +74,7 @@ function translation(words: Translation, length: number) {
       /[\p{Cc}<>\u202a-\u202e\u2066-\u2069]/u.test(text)
     )
       throw new RangeError(
-        'Use 1 to ' + length + ' characters in both languages. Use plain text.',
+        'Use 1 to ' + length + ' characters. Use plain text.',
       );
   }
   return { en: words.en.trim(), ne: words.ne.trim() };

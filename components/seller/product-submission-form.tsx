@@ -698,7 +698,7 @@ export function ProductSubmissionForm({
             <FieldDescription>Your own stock code, if you use one. The platform SKU stays unchanged.</FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor="nameEn">{fieldDisplay(catalog.config, 'nameEn')?.label ?? 'Product name — English'} *</FieldLabel>
+            <FieldLabel htmlFor="nameEn">{fieldDisplay(catalog.config, 'nameEn')?.label ?? 'Product name'} *</FieldLabel>
             <Input
               id="nameEn"
               name="nameEn"
@@ -748,7 +748,7 @@ export function ProductSubmissionForm({
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="descriptionEn">
-              {fieldDisplay(catalog.config, 'descriptionEn')?.label ?? 'Description — English'} *
+              {fieldDisplay(catalog.config, 'descriptionEn')?.label ?? 'Description'} *
             </FieldLabel>
             <Textarea
               id="descriptionEn"
@@ -761,10 +761,6 @@ export function ProductSubmissionForm({
               aria-describedby={fieldDisplay(catalog.config, 'descriptionEn')?.helpText ? 'descriptionEn-catalog-help' : undefined}
             />
             {fieldDisplay(catalog.config, 'descriptionEn')?.helpText ? <FieldDescription id="descriptionEn-catalog-help">{fieldDisplay(catalog.config, 'descriptionEn')?.helpText}</FieldDescription> : null}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="descriptionNe">Description — Nepali (optional)</FieldLabel>
-            <Textarea id="descriptionNe" name="descriptionNe" maxLength={4000} rows={6} defaultValue={initial?.descriptionNe ?? ''} />
           </Field>
           <div className="grid gap-5 md:grid-cols-2">
             <Field>

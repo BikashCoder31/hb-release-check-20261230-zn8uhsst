@@ -85,7 +85,7 @@ export function CatalogueFilters(props: CatalogueFiltersProps) {
       <>
         {props.shopperFilters && (
           <fieldset className="mt-5 min-w-0 space-y-3">
-            {(labels.price.ne || labels.price.en !== filterLabelDefaults.price.en) && (
+            {labels.price.en !== filterLabelDefaults.price.en && (
               <legend className="max-w-full font-semibold wrap-anywhere">{filterLabel(labels, 'price', true)}</legend>
             )}
             <label htmlFor={`${idPrefix}-maximum-price`} className="block text-sm font-semibold wrap-anywhere">

@@ -46,18 +46,57 @@ export async function publicList<T>(
   }
 }
 
-// Only public catalogue loads use these slots. Cart, login, order, payment
-// and job handlers never wait behind this queue. No shared workerd I/O.
-type Lane = { active: number; waiting: (() => void)[] };
+// This queue is per Node worker. Checkout, sign-in, payments and jobs do
+// not use it. Rotate between types of visit, keeping arrival order within
+// each one, so a burst of complex searches cannot strand the homepage.
+const types = ['Home', 'Shop', 'Many filters'] as const;
+type Visit = (typeof types)[number];
+type Start = (options: SpeedOptions) => void;
+type Lane = {
+  active: number;
+  limit: number;
+  checking: boolean;
+  next: number;
+  waiting: Record<Visit, Start[]>;
+};
 const lanes = new WeakMap<D1Database, Lane>();
+
+async function admit(db: D1Database, lane: Lane) {
+  if (lane.checking || lane.active >= lane.limit) return;
+  lane.checking = true;
+  try {
+    while (lane.active < lane.limit) {
+      let index = lane.next;
+      while (!lane.waiting[types[index]].length) {
+        index = (index + 1) % types.length;
+        if (index === lane.next) return;
+      }
+      // Queue BEFORE the settings lookup. Otherwise a large burst sends one
+      // query per visitor to the database even when no page slot is free.
+      // Check again on each admission, including after a scheduled change.
+      const options = await speedOptions(db);
+      lane.limit = options.slots;
+      if (lane.active >= lane.limit) return;
+      const start = lane.waiting[types[index]].shift()!;
+      lane.next = (index + 1) % types.length;
+      lane.active++;
+      start(options);
+    }
+  } finally {
+    lane.checking = false;
+  }
+}
+
 export async function storefrontPage<T>(
   db: D1Database,
   section: 'Home' | 'Shop',
   load: (s: SpeedOptions) => Promise<T>,
+  manyFilters = false,
 ) {
   const arrival = performance.now();
-  let options = await speedOptions(db);
-  if (options === disabledSpeed || 'WebSocketPair' in globalThis)
+  // Never share request-bound I/O between Worker events.
+  if ('WebSocketPair' in globalThis) {
+    const options = await speedOptions(db);
     return measure(
       db,
       options,
@@ -65,17 +104,23 @@ export async function storefrontPage<T>(
       () => load(options),
       performance.now() - arrival,
     );
+  }
   let lane = lanes.get(db);
   if (!lane) {
-    lane = { active: 0, waiting: [] };
+    lane = {
+      active: 0,
+      limit: 1,
+      checking: false,
+      next: 0,
+      waiting: { Home: [], Shop: [], 'Many filters': [] },
+    };
     lanes.set(db, lane);
   }
-  const queued = lane.active >= options.slots || lane.waiting.length > 0;
-  if (queued) {
-    await new Promise<void>((resolve) => lane!.waiting.push(resolve));
-    // An operator may have paused preparation or changed quality during this wait.
-    options = await speedOptions(db);
-  } else lane.active++;
+  const visit = section === 'Shop' && manyFilters ? 'Many filters' : section;
+  const options = await new Promise<SpeedOptions>((start) => {
+    lane.waiting[visit].push(start);
+    void admit(db, lane);
+  });
   const state = metrics(db);
   state.busy = lane.active;
   if (options.monitor) state.peak = Math.max(state.peak, state.busy);
@@ -89,10 +134,7 @@ export async function storefrontPage<T>(
     );
   } finally {
     lane.active--;
-    while (lane.waiting.length && lane.active < options.slots) {
-      lane.active++;
-      lane.waiting.shift()!();
-    }
     state.busy = lane.active;
+    void admit(db, lane);
   }
 }

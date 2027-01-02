@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hasStorefrontContent } from '../scripts/deployment/check-storefront.mjs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import React from 'react';
@@ -329,6 +330,7 @@ void test('quick filters add choices only on submission and removal keeps the ot
     maxPrice: '100000', page: '3', sort: 'price-low', unknown: 'ignore-me',
   };
   const html = await shopHtml(f.db, 'cup', criteria);
+  assert.ok(hasStorefrontContent('Shop', html));
   const quick = html.split('aria-label="Quick filters"')[1]?.split('</details>');
   const occasions = quick?.find(section => section.includes('value="fourth"') || section.includes('occasion=fourth'));
   assert.ok(occasions, 'All available occasions must remain selectable');
@@ -336,19 +338,32 @@ void test('quick filters add choices only on submission and removal keeps the ot
   assert.match(occasions, /<button(?=[^>]*type="submit")(?=[^>]*name="occasion")[^>]*value="fourth"/);
   assert.match(occasions, /<form[^>]*action="\/shop"[^>]*method="get"/);
   assert.doesNotMatch(occasions, /name="page"|ignore-me/);
-  const entries = [...occasions.matchAll(/<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g)]
-    .map(([, name, value]) => [name, value]);
-  const current = new URLSearchParams(entries);
+  assert.doesNotMatch(occasions, /<a\s/);
+  const readFields = (form: string) => new URLSearchParams(
+    [...form.matchAll(/<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g)]
+      .map(([, name, value]) => [name, value]),
+  );
+  const forms = [...occasions.matchAll(/<form\b[\s\S]*?<\/form>/g)].map(([form])=>form);
+  assert.equal(forms.length, 4);
+  assert.match(forms[0], /id="quick-add-occasion"/);
+  assert.match(occasions, /<button[^>]*form="quick-add-occasion"[^>]*value="fourth"/);
+  const current = readFields(forms[0]);
   assert.deepEqual(current.getAll('occasion'), criteria.occasion);
   assert.equal(current.get('category'), criteria.category);
   assert.equal(current.get('q'), 'cup');
   assert.equal(current.get('sort'), criteria.sort);
   assert.equal(current.get('maxPrice'), criteria.maxPrice);
-  const remove = [...occasions.matchAll(/<a [^>]*href="([^"]+)"/g)]
-    .map(([, href]) => new URL(href.replaceAll('&amp;', '&'), 'https://shop.test').searchParams);
-  assert.equal(remove.length, 3);
-  current.delete('occasion', 'second');
-  assert.ok(remove.some(params => params.toString() === current.toString()));
+  for (const [index, selection] of criteria.occasion.entries()) {
+    const expected = new URLSearchParams(current);
+    expected.delete('occasion', selection);
+    assert.deepEqual([...readFields(forms[index + 1])], [...expected]);
+  }
+  const plain = await shopHtml(f.db, '', {category: criteria.category, occasion: ['first','second'], page:'7'});
+  const adding = plain.match(/<form id="quick-add-occasion"[\s\S]*?<\/form>/)?.[0];
+  assert.ok(adding);
+  const fields = readFields(adding);
+  fields.append('occasion', 'third');
+  assert.equal(fields.toString(), 'page=1&category=fictional-cups&occasion=first&occasion=second&occasion=third');
 });
 
 void test('the brand filter shows the longest allowed label and rejects invalid labels in shared links and direct counts', async t => {

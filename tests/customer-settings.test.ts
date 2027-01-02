@@ -141,7 +141,7 @@ void test('new reviews use the active prompts, keep exact public tag translation
     createElement(ReviewTags, { tags: payload.reviewTags, words: await get() }),
   );
   assert.match(html, /Good finish.*Looks different/);
-  assert.match(html, /राम्रो बनावट/);
+  assert.doesNotMatch(html, /राम्रो बनावट/);
   const own = (await ownReviewTools(f.db, f.orderId, f.buyerId)).get(
     f.orderItemId,
   )!.review!;

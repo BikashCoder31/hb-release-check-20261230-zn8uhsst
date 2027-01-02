@@ -169,10 +169,6 @@ export function UpgradeFees({
             requests. A maker can try paying only after approval. No money
             moves.
           </p>
-          <p lang="ne">
-            अभ्यासका लागि मात्र हो। सुरुमा दुवै बाटो निःशुल्क छन्। नयाँ शुल्कले पठाइसकेका
-            अनुरोध बदल्दैन।
-          </p>
         </>
       )}
       <div className="space-y-2 rounded-xl border bg-card p-4">

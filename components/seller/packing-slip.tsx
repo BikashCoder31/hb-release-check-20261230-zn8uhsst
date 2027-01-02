@@ -10,20 +10,13 @@ import type { PackingSlip } from '@/lib/orders/packing-slip';
 import { sellerAccessDenied } from '@/lib/sellers/client-access';
 
 export function PackingSheet({ slip }: { slip: PackingSlip }) {
-  const ne = slip.printing?.language === 'ne';
   const total = slip.lines.reduce((sum, line) => sum + line.quantity, 0);
   return (
     <article className="space-y-3 bg-white text-sm text-black [overflow-wrap:anywhere]">
       <header className="break-inside-avoid">
-        <h3 className="text-lg font-bold">
-          {ne ? 'प्याकिङ सूची' : 'Packing slip'}
-        </h3>
+        <h3 className="text-lg font-bold">Packing slip</h3>
         <p>Hastabazaar · {slip.orderNumber}</p>
-        <p>
-          {ne
-            ? 'पसलको प्रति · पार्सल बन्द गर्नुअघि सबै सामान जाँच्नुहोस्।'
-            : 'Shop copy · Check each item before sealing the parcel.'}
-        </p>
+        <p>Shop copy · Check each item before sealing the parcel.</p>
       </header>
       {slip.instructions.map((line) => (
         <p
@@ -46,67 +39,43 @@ export function PackingSheet({ slip }: { slip: PackingSlip }) {
               {line.offer ? (
                 <OrderOfferDetails offer={line.offer} forDocument />
               ) : (
-                <p>
-                  {ne
-                    ? 'पहिले छानेको सामान जाँच्नुहोस्। विकल्पहरू सुरक्षित छैनन्।'
-                    : 'Check the original item. Options were not saved.'}
-                </p>
+                <p>Check the original item. Options were not saved.</p>
               )}
             </div>
-            <strong className="shrink-0">
-              {ne ? 'सङ्ख्या' : 'Qty'} {line.quantity}
-            </strong>
+            <strong className="shrink-0">Qty {line.quantity}</strong>
           </li>
         ))}
       </ol>
-      <p className="text-right font-semibold">
-        {ne ? 'जम्मा सङ्ख्या' : 'Total quantity'} {total}
-      </p>
+      <p className="text-right font-semibold">Total quantity {total}</p>
     </article>
   );
 }
 
 type Sheet = 'slip' | 'gift' | 'handover';
 function SheetContents({ slip, sheet }: { slip: PackingSlip; sheet: Sheet }) {
-  const ne = slip.printing?.language === 'ne';
   if (sheet === 'gift' && slip.printing?.giftCard)
     return (
       <article className="space-y-5 border p-4 text-black">
-        <h3 className="text-lg font-semibold">
-          {ne ? 'तपाईंका लागि' : 'A gift for you'}
-        </h3>
-        <p>{ne ? 'प्राप्तकर्ता' : 'To'} __________________</p>
-        <p className="h-20 border-b">{ne ? 'सन्देश' : 'Message'}</p>
-        <p>{ne ? 'पठाउने' : 'From'} __________________</p>
+        <h3 className="text-lg font-semibold">A gift for you</h3>
+        <p>To __________________</p>
+        <p className="h-20 border-b">Message</p>
+        <p>From __________________</p>
       </article>
     );
   if (sheet === 'handover' && slip.printing?.handover)
     return (
       <article className="space-y-4 border p-4 text-black">
         <h3 className="text-lg font-semibold">
-          {ne ? 'पार्सल बुझाएको विवरण' : 'Pickup record'} · {slip.orderNumber}
+          Pickup record · {slip.orderNumber}
         </h3>
-        <p>
-          {ne
-            ? 'पसलको प्रति · कुरियरको रसिद पनि राख्नुहोस्।'
-            : 'Shop copy · Keep the courier receipt too.'}
-        </p>
-        {(ne
-          ? [
-              'मिति र समय',
-              'कुरियर',
-              'पार्सलको तौल (ग्राम)',
-              'रसिद नम्बर',
-              'दस्तखत',
-            ]
-          : [
-              'Date and time',
-              'Courier',
-              'Packed weight (g)',
-              'Receipt number',
-              'Signature',
-            ]
-        ).map((text) => (
+        <p>Shop copy · Keep the courier receipt too.</p>
+        {[
+          'Date and time',
+          'Courier',
+          'Packed weight (g)',
+          'Receipt number',
+          'Signature',
+        ].map((text) => (
           <p key={text} className="border-b pb-4">
             {text}
           </p>
