@@ -40,6 +40,23 @@ void test('renderer changes real bottom-right pixels while preserving dimensions
   assert.ok(lower>50,'Actual watermark pixels exist in chosen corner');
   assert.equal(upper,0,'Upper product area remains unchanged');
 });
+void test('responsive copies use the oriented size, retain transparency and strip private metadata', async () => {
+  const {renderProductWatermark} = await implementation();
+  const source = await sharp({ create: {
+    width: 900, height: 600, channels: 4, background: { r: 130, g: 80, b: 20, alpha: 0.5 },
+  }}).withMetadata({orientation: 6}).png().toBuffer();
+  const saved = Buffer.from(source);
+  for (const enabled of [false, true]) {
+    const result = await renderProductWatermark(source, 'image/png', {...policy, enabled},
+      {width: 400, quality: 80, refresh: 0});
+    const meta = await sharp(result.bytes).metadata();
+    assert.deepEqual([result.width, result.height], [400, 600]);
+    assert.deepEqual([meta.width, meta.height, meta.format, meta.hasAlpha], [400, 600, 'webp', true]);
+    assert.equal(meta.exif, undefined);
+    assert.equal(meta.orientation, undefined);
+    assert.deepEqual(source, saved);
+  }
+});
 void test('position, opacity and size change rendered copies; corruption and decode bounds reject', async () => {
   const {renderProductWatermark} = await implementation(); const input=await fixture();
   const a=await renderProductWatermark(input,'image/png',policy);

@@ -132,7 +132,7 @@ void test('pausing new orders protects the saved order and its exact checkout re
 void test('the optional header shortcut is restricted to active staff and respects the control', async () => {
   const f = await fixture();
   try {
-    const { readStaffShortcut } =
+    const { readStaffShortcut, readStaffNavigation } =
       await import('../lib/auth/staff-workspace-link');
     const actor = f.sqlite
       .prepare(
@@ -140,6 +140,13 @@ void test('the optional header shortcut is restricted to active staff and respec
       )
       .get()!;
     assert.equal(await readStaffShortcut(f.db, 'customer'), null);
+    const subject = String(actor.subject);
+    const isCustomer = Boolean(f.sqlite.prepare(
+      "SELECT 1 FROM user_roles WHERE user_id=? AND role='customer'",
+    ).get(actor.id));
+    assert.deepEqual(await readStaffNavigation(f.db, subject), {
+      staffLabel: 'Back to Super Admin', staffOnly: !isCustomer,
+    });
     assert.equal(
       await readStaffShortcut(f.db, String(actor.subject)),
       'Back to Super Admin',
@@ -153,6 +160,11 @@ void test('the optional header shortcut is restricted to active staff and respec
       rule: { mode: 'off', shops: [], checks: [] },
     });
     assert.equal(await readStaffShortcut(f.db, String(actor.subject)), null);
+    assert.deepEqual(await readStaffNavigation(f.db, subject), {staffLabel: null, staffOnly: !isCustomer});
+    if (!isCustomer) {
+      f.sqlite.prepare("INSERT INTO user_roles(user_id,role,assigned_at) VALUES(?,'customer',1)").run(actor.id);
+      assert.deepEqual(await readStaffNavigation(f.db, subject), {staffLabel: null, staffOnly: false});
+    }
   } finally {
     state.db = null;
     f.dispose();

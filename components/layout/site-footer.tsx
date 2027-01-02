@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { companyDetails, companyPanDisplay, companyPublicContacts, companySlogan } from '@/lib/content/company-details';
 
 import styles from '@/components/layout/site-footer.module.css';
+import { storefrontStaff, storefrontSubject } from './storefront-viewer';
 
 import { getBusinessSettingDefinition } from '@/lib/configuration/definitions';
 import type { OfficialSocialLinks } from '@/lib/configuration/types';
@@ -53,7 +54,7 @@ async function officialLinks(): Promise<OfficialSocialLinks> {
 }
 
 export async function SiteFooter({ compact = false }: { compact?: boolean } = {}) {
-  const socialLinks = await officialLinks();
+  const [socialLinks, { staffOnly }] = await Promise.all([officialLinks(), storefrontSubject().then(storefrontStaff)]);
 
   return (
     <footer className={`site-footer ${styles.footer}`}>
@@ -149,8 +150,10 @@ export async function SiteFooter({ compact = false }: { compact?: boolean } = {}
             <FooterLink href="/#our-standard">Our standard</FooterLink>
           </FooterGroup>
           <FooterGroup title="Customer care">
-            <FooterLink href="/account/orders">Orders & tracking</FooterLink>
-            <FooterLink href="/account/wishlist">Wishlist</FooterLink>
+            {!staffOnly && <>
+              <FooterLink href="/account/orders">Orders & tracking</FooterLink>
+              <FooterLink href="/account/wishlist">Wishlist</FooterLink>
+            </>}
             <FooterLink href="/help">Help centre</FooterLink>
             <FooterLink href="/returns">Returns & refunds</FooterLink>
             <FooterLink href="/contact-us">Contact us</FooterLink>

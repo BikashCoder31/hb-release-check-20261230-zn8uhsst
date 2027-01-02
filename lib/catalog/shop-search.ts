@@ -1,6 +1,6 @@
 import { publicList } from '../performance/runtime';
 import type { SpeedOptions } from '../performance/options';
-import { readControl, showControl } from '../control-centre/access';
+import { readShopDisplay } from '../control-centre/access';
 import {
   listActiveOccasions,
   listPublicDiscoveryCategories,
@@ -78,14 +78,13 @@ export async function resolveShopSearch(
   database: D1Database,
   rawParams: ShopSearchParams,
   speed?:SpeedOptions,
+  includeTools = false,
 ) {
   const [
     categories,
     occasions,
     formState,
-    sizeFilters,
-    brandFilters,
-    filterDisplay,
+    display,
   ] = await readStorefrontSections([
     () => publicList(database,speed,'categories',()=>listPublicDiscoveryCategories(database)),
     () => publicList(database,speed,'occasions',()=>listActiveOccasions(database)),
@@ -101,14 +100,9 @@ export async function resolveShopSearch(
         unavailable: true,
       }),
     ),
-    () => showControl(database, 'sizeFilters'),
-    () => showControl(database, 'brandFilters'),
-    () => readControl(database, 'discoveryFilters').then(
-      (control) =>
-        control.enabled ? control.setting.rule.filterDisplay : undefined,
-      () => undefined,
-    ),
+    () => readShopDisplay(database, includeTools),
   ]);
+  const { sizeFilters, brandFilters, filterDisplay } = display;
   const discovery = Boolean(filterDisplay);
   const params: ShopSearchParams = {
     ...rawParams,
@@ -201,6 +195,7 @@ export async function resolveShopSearch(
     occasions,
     formState,
     formConfig,
+    display,
     sizeFilters,
     brandFilters,
     discovery,

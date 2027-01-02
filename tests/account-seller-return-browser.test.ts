@@ -20,7 +20,10 @@ const fixtures: Record<string, string> = {
         ?{value:JSON.stringify({revision:'policy',rule:{mode:'off',shops:[],checks:[]},planned:null})}:null;
       if(sql.includes('FROM user_roles')&&subject==='sample-user')
         return ['approved','admin','super_admin'].includes(role)?{role}:null;
-      return subject==='sample-subject' && ['admin','super_admin'].includes(role) ? {subject,role} : null;
+      if (subject !== 'sample-subject') return null;
+      const staffRole = role.replace(/_only$/, '');
+      return ['admin','super_admin'].includes(staffRole)
+        ? {subject, role:staffRole, isCustomer: Number(!role.endsWith('_only'))} : null;
     }}}}}
   } }`,
   'next/navigation': `import {useSyncExternalStore} from 'react';
@@ -39,7 +42,7 @@ const fixtures: Record<string, string> = {
     export async function getSellerCenterAccess(db, subject) {
       if (subject !== 'sample-subject') throw new Error('Expected the signed-in subject');
       const role = document.body.dataset.role;
-      if (['customer','admin','super_admin'].includes(role)) return null;
+      if (['customer','admin','super_admin','admin_only','super_admin_only'].includes(role)) return null;
       return {authSubject:subject, userId:'sample-user', sellerId:'sample-shop', tradingName:'Sample Pottery', approvedSeller:role === 'approved',
         approvedManagedMaker:role === 'managed', status:role === 'managed' ? 'under_review' : role};
     }`,
@@ -301,6 +304,7 @@ void test('Account shortcuts follow access and close after navigation while sell
         await expectReachable(page.getByRole('link',{name,exact:true}),'/admin');
         await openMenu();
         assert.equal(await option(name).getAttribute('href'), '/admin');
+        assert.equal(await option('My orders').getAttribute('href'), '/account/orders');
         await dismiss();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if(width<768){
@@ -313,6 +317,36 @@ void test('Account shortcuts follow access and close after navigation while sell
         const safety=page.getByRole('main').locator('a[href="/account/security"]');
         assert.equal(await safety.count(),role==='admin'?0:1);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+      for (role of ['admin_only', 'super_admin_only']) {
+        const name = role === 'admin_only' ? 'Admin dashboard' : 'Back to Super Admin';
+        for (const hideStaffLink of [false, true]) {
+          paused = hideStaffLink;
+          await page.goto(origin + '/shop');
+          await openMenu();
+          await menu.getByText(/sign in with a customer account/i).waitFor();
+          assert.equal(await option(name).count(), hideStaffLink ? 0 : 1);
+          assert.equal(await option('Sign out').count(), 1);
+          assert.equal(await page.locator('a[href^="/account"], a[href="/cart"], [data-storefront-phone-tabs]').count(), 0);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          await dismiss();
+          if (width < 768) {
+            await page.getByRole('button', { name: 'Open navigation menu' }).click();
+            const drawer = page.getByRole('dialog');
+            await drawer.waitFor();
+            assert.equal(await drawer.getByRole('link', { name, exact:true }).count(), hideStaffLink ? 0 : 1);
+            assert.equal(await drawer.locator('a[href^="/account"]').count(), 0);
+            assert.equal(await drawer.getByRole('link', {name:'Shop all'}).getAttribute('href'), '/shop');
+          }
+          dropdownPaused = true;
+          await page.goto(origin + '/shop');
+          await header.getByRole('button', {name:'Sign out'}).waitFor();
+          assert.equal(await trigger.count(), 0);
+          assert.equal(await page.locator('a[href^="/account"], a[href="/cart"]').count(), 0);
+          assert.equal(await page.locator('a[href="/admin"]').count(), hideStaffLink ? 0 : 1);
+          dropdownPaused = false;
+        }
+        paused = false;
       }
       for (role of ['customer', 'guest']) {
         await page.goto(origin + (role === 'guest' ? '/shop' : '/account'));

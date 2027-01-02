@@ -235,6 +235,33 @@ void test('a queued request sees a pause, failures free their slot, and an edit 
   assert.equal(reads, 2);
 });
 
+void test('the speed panel uses the current time limit and only offers to pause enabled photo work', async () => {
+  const { db } = fixture();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { SpeedOverview } = await import('../components/admin/performance-settings');
+  const cached = async () => new Response(null, { status: 304 });
+  await measure(db, disabledSpeed, 'Photo', cached);
+  await measure(db, speedDefaults, 'Shop', cached);
+  assert.equal(metrics(db).browserReuses, 0);
+  await measure(db, speedDefaults, 'Categories', cached);
+  await measure(db, speedDefaults, 'Banner', cached);
+  assert.equal(metrics(db).browserReuses, 2);
+  const now = Date.now();
+  for (const ms of [20, 30, 800, 801])
+    metrics(db).samples.push({ section: 'Home', at: now, ms, wait: 0, failed: false });
+  const panel = (options: typeof speedDefaults) => renderToStaticMarkup(
+    createElement(SpeedOverview, { report: speedReport(db, options, now) }),
+  );
+  const normal = panel(speedDefaults);
+  assert.match(normal, /2 of 4 took 800 ms or longer/);
+  assert.match(normal, /2 browser copies confirmed/);
+  assert.doesNotMatch(normal, /pause work on older photos/i);
+  assert.match(panel({ ...speedDefaults, background: true }), /pause work on older photos/i);
+  assert.doesNotMatch(panel({ ...speedDefaults, photos: false, background: true }), /pause work on older photos/i);
+  assert.match(panel({ ...speedDefaults, slowMs: 801 }), /1 of 4 took 801 ms or longer/);
+});
+
 void test('only bounded anonymous timing summaries remain and disabled monitoring stores nothing', async () => {
   const { db } = fixture();
   await measure(db, disabledSpeed, 'Shop', async () => 1);

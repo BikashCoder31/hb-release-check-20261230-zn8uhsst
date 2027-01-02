@@ -56,7 +56,7 @@ export const features = {
     update: 14, area: 'Customers', name: 'Account dropdown', enabled: true, shops: false,
     description: 'Let signed-in shoppers open their account shortcuts from the shop header.',
     on: 'Show the menu on phones and computers. Seller and staff links follow the person’s access.',
-    off: 'Account opens the dashboard directly. All account pages and sign out stay available.',
+    off: 'Customers go straight to their dashboard. Staff without a customer role can sign out in the header.',
   },
   earlyBankDetails: {
     update: 14, area: 'Sellers', name: 'Bank details at registration', enabled: true, shops: false,
@@ -150,7 +150,7 @@ export const features = {
     description:
       'Show staff a direct link to their dashboard in the shop header and phone menu.',
     on: 'Only signed-in staff see this shortcut. The dashboard checks access again.',
-    off: 'Hide the shop shortcut. Staff can still open their dashboard from My account.',
+    off: 'Hide the shop shortcut. Staff can still open Admin directly. Staff with customer access can also use My account.',
   },
   approvalCentre: {
     update: 5,

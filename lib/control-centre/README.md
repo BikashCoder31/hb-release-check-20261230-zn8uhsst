@@ -14,7 +14,7 @@ The 87 controls below have separate settings in each environment. Twenty-one sta
 
 - **[Update 14 · Website performance](http://localhost:3018/admin/control-centre?update=14)** shows recent page times and photo work. Choose **Manage** to adjust photo quality, public page work, quiet hours and warning levels. Older photo preparation and CDN sharing start off. Keep them off until the host is ready. [See timing, recovery and hosting checks](../performance/README.md).
 
-Under **Settings → Control Centre → Update 14 → Customers**, a Super Admin can change **Account dropdown**. It starts on for everyone signed in. Seller links follow shop access. Staff links also need **Staff link in the shop**. Pause it to open the dashboard directly. Sign out stays on the dashboard. Changes apply when the header next loads, now or after the scheduled time in Nepal. A newer choice replaces an older plan. Check **History** and turn the menu back on to restore it. Orders and sign-ins stay as they are.
+Under **Settings → Control Centre → Update 14 → Customers**, a Super Admin can change **Account dropdown**. It starts on for everyone signed in. Seller links follow shop access. Staff links also need **Staff link in the shop**. Staff without a customer role see a note about using a customer account and can sign out. They do not see shopping shortcuts in the header, phone menu or footer. Staff who also have a customer role keep their shopping shortcuts. Pausing the dropdown opens the dashboard directly for customers and leaves a sign-out button for staff without a customer role. Changes apply when the header next loads, now or after the scheduled time in Nepal. A newer choice replaces an older plan. Check **History** and turn the menu back on to restore it. Orders and sign-ins stay as they are.
 
 In **Settings → Control Centre → Update 14 → Sellers**, a Super Admin can manage **Seller Studio account menu**. It starts on for both types of seller. Choose all shops or selected shops and tick the shortcuts to show. A new applicant without a saved shop uses the all-shops setting. Account security and sign out stay available. The separate daily menu and all existing applications, reviews, permissions, bank checks, orders and payout holds stay in place.
 
@@ -59,7 +59,7 @@ Review bank submissions in the existing review queue. No setting releases a paym
 | 4 | Shop filters and counts | On | Use the usual names and order. Hide extra counts, origin and materials. Ignore those two choices in old links. |
 | 4 | Gift ideas by recipient | On | Skip the recipient question. Other gift choices stay available. |
 | 4 | Check product facts | On | Stop new checks. Keep approved facts until they are replaced. |
-| 5 | Staff link in the shop | On | Hide the shop shortcut. Staff can still open their dashboard from My account. |
+| 5 | Staff link in the shop | On | Hide the shop shortcut. Staff can still open Admin directly. Staff with customer access can also use My account. |
 | 5 | Approval Centre on Today | On | Hide the summary on Today. Keep the review queues and all required checks. |
 | 5 | Hand work to a teammate | On | Stop new handovers. Keep the task, current access and history. |
 | 6 | Remove private drafts | On | Keep editing and restoring available. No new drafts can be moved to Older drafts. |
@@ -126,7 +126,7 @@ Review bank submissions in the existing review queue. No setting releases a paym
 | 13 | Warehouse bills | **Off** | Stop new bills. Keep existing bills, credits and reports. |
 | 13 | Book several pickups | On | Book one pickup at a time. Keep earlier bookings. |
 | 14 | Website performance | On | Use standard photos and separate page reads. Pause new photo jobs and measurements. Keep originals and completed orders. |
-| 14 | Account dropdown | On | Account opens the dashboard directly. All account pages and sign out stay available. |
+| 14 | Account dropdown | On | Customers go straight to their dashboard. Staff without a customer role can sign out in the header. |
 | 14 | Seller Studio account menu | On | Use the simple account menu. Keep seller pages, account security and sign out available. |
 | 14 | Bank details at registration | On | Wait until shop approval for new bank accounts. Keep reviews, corrections and payouts open. |
 | 14 | Bank reminders | On | Hide reminders. Earnings still shows payment checks and any fixes needed. |

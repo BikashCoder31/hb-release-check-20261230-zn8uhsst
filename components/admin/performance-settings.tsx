@@ -155,8 +155,8 @@ export function SpeedOverview({ report: r }: { report?: SpeedReport }) {
       {r && (
         <>
           <p className="text-sm">
-            Last hour on this worker, up to 300 requests. Times include waiting
-            on the server. Reload to check again.
+            Up to 300 requests from the last hour on this server process.
+            Times include waiting on the server. Reload to check again.
           </p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {r.sections.map((row) => (
@@ -168,8 +168,10 @@ export function SpeedOverview({ report: r }: { report?: SpeedReport }) {
                   {row.count} checked · {row.errors} failed · longest wait{' '}
                   {row.waiting} ms
                 </p>
-                {row.slow && (
-                  <p className="font-semibold">Above your time limit</p>
+                {row.atLimit > 0 && (
+                  <p className={row.slow ? 'font-semibold' : 'text-sm'}>
+                    {row.atLimit} of {row.count} took {r.slowMs} ms or longer.
+                  </p>
                 )}
               </div>
             ))}
@@ -188,8 +190,10 @@ export function SpeedOverview({ report: r }: { report?: SpeedReport }) {
           </p>
           {(slow || trouble) && (
             <p>
-              Check the affected pages. If the server is busy, pause older photo
-              work and check again.
+              Check the recent times below.{' '}
+              {r.backgroundEnabled
+                ? 'If the server is busy, pause work on older photos and check again.'
+                : 'Work on older photos is already off.'}
             </p>
           )}
           <details>
@@ -197,8 +201,8 @@ export function SpeedOverview({ report: r }: { report?: SpeedReport }) {
               Photo work and recent checks
             </summary>
             <p className="mt-2">
-              Since this worker started · {r.hits} photos reused · {r.made} made
-              · {r.joined} repeat list reads saved
+              Since this server process started · {r.made} photos prepared · {r.hits} server copies reused
+              {' '}· {r.browserReuses} browser copies confirmed · {r.joined} repeat list reads saved
             </p>
             <p>
               {r.lastRun

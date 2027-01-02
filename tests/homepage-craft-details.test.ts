@@ -7,15 +7,23 @@ import { renderToStaticMarkup } from 'react-dom/server';
 const globals = globalThis as typeof globalThis & {
   craftDetailsElement: typeof createElement;
   craftDetailsFooter: ReactNode;
+  footerStaff?: { subject: string; role: string; isCustomer: number };
 };
 globals.craftDetailsElement = createElement;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const stubs: Record<string, string> = {
       'cloudflare:workers':
-        'export const env={DB:{prepare(){return {async first(){return {now:1000}}}}}}',
+        `export const env={DB:{prepare(sql){return {
+          async first(){return {now:1000}},
+          bind(subject){return {async first(){
+            return sql.includes("JOIN user_roles") && subject===globalThis.footerStaff?.subject
+              ? globalThis.footerStaff : null
+          }}}
+        }}}}`,
       '@/app/account/account-overview-data': 'export async function readAccountYourTurn(){return null}',
-      '@/app/auth': 'export const signInPath=(path)=>"/login?return_to="+encodeURIComponent(path)',
+      '@/app/auth': `export const getAuthenticatedUser=async()=>globalThis.footerStaff?{userId:globalThis.footerStaff.subject}:null;
+        export const signInPath=(path)=>"/login?return_to="+encodeURIComponent(path)`,
       '@/lib/auth/customer': 'export async function getCustomerReadContext(){return {customer:null,authenticated:false}}',
       '@/lib/homepage/homepage-storefront-data': 'export async function listHomepageMakers(){return []}',
       '@/lib/db/repositories/loyalty': 'export async function getPublishedLoyaltyTerms(){return {status:"disabled"}}',
@@ -80,6 +88,21 @@ async function homepage() {
   assert.ok(footer);
   return { html, section, footer };
 }
+
+void test('footer shopping links follow customer access even for the same staff member', async () => {
+  const { SiteFooter } = await import('../components/layout/site-footer');
+  try {
+    for (const isCustomer of [0, 1, 0]) {
+      globals.footerStaff = { subject: 'fixture', role: 'super_admin', isCustomer };
+      const html = renderToStaticMarkup(await SiteFooter());
+      assert.equal(html.includes('href="/account/orders"'), Boolean(isCustomer));
+      assert.equal(html.includes('href="/account/wishlist"'), Boolean(isCustomer));
+      assert.match(html, /href="\/help"/);
+    }
+  } finally {
+    delete globals.footerStaff;
+  }
+});
 
 void test('the homepage craft mosaic identifies and describes each pictured material', async () => {
   const { section } = await homepage();

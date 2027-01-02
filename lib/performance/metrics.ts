@@ -11,6 +11,7 @@ function empty() {
   return {
     samples: [] as Sample[],
     hits: 0,
+    browserReuses: 0,
     made: 0,
     joined: 0,
     ready: 0,
@@ -44,6 +45,10 @@ export async function measure<T>(
   try {
     const result = await work();
     failed = result instanceof Response && result.status >= 500;
+    // A 304 confirms the browser's copy. It may avoid a server file read
+    // altogether. Keep the two counts separate, without recording image IDs.
+    if (section !== 'Home' && section !== 'Shop' && result instanceof Response && result.status === 304)
+      metrics(db).browserReuses++;
     return result;
   } finally {
     const state = metrics(db);
@@ -76,6 +81,7 @@ export function speedReport(
       {
         section,
         count: rows.length,
+        atLimit: rows.filter((row) => row.ms >= options.slowMs).length,
         p95,
         errors: rows.filter((row) => row.failed).length,
         waiting: Math.max(...rows.map((row) => row.wait)),
@@ -95,6 +101,8 @@ export function speedReport(
   }
   return {
     ...counts,
+    slowMs: options.slowMs,
+    backgroundEnabled: options.photos && options.background,
     ram,
     memoryWarning: ram !== null && ram >= options.memoryMb,
     sections,

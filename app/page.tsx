@@ -108,21 +108,24 @@ async function readHomepage(database: D1Database, speed: SpeedOptions) {
   const now = Date.now();
   const catalogue = new PublicCatalogueRequest(database, now);
   const optional = optionalHomepageReads();
+  // Keep the second worker free for independent sections while the first
+  // builds the shared catalogue. Run its other consumers last.
   const [
-    latestProducts, heroSlides, categories, makers, promoted, occasions, topProducts,
-    occasionSlides, activePromotions, loyalty, { customer, authenticated },
+    latestProducts, heroSlides, categories, makers, occasions, occasionSlides,
+    loyalty, { customer, authenticated }, windows, promoted, topProducts, activePromotions,
   ] = await readStorefrontSections([
     () => listHomepageLatestProducts(database, undefined, catalogue),
     optional('hero', () => resolveHomepageHero(database, now), CURRENT_HERO_RECOVERY_SLIDES),
     optional('categories', () => publicList(database,speed,'homeCategories',()=>listHomepageCategories(database)), null),
     optional('makers', () => listHomepageMakers(database, now), null),
-    optional('promoted-products', () => listHomepagePromotedProducts(database, now, undefined, catalogue), []),
     optional('occasions', () => publicList(database,speed,'homeOccasions',()=>listHomepageOccasions(database)), []),
-    optional('top-products', () => listHomepageTopProducts(database, { now, limit: 5 }, catalogue), []),
     optional('occasion-slides', () => resolveHomepageOccasions(database, now), CURRENT_OCCASION_RECOVERY_SLIDES),
-    optional('promotions', () => listActiveHomepagePromotions(database, now, catalogue), []),
     optional('loyalty', () => getPublishedLoyaltyTerms(database, now), null),
     () => getCustomerReadContext(),
+    () => displayWindows(database),
+    optional('promoted-products', () => listHomepagePromotedProducts(database, now, undefined, catalogue), []),
+    optional('top-products', () => listHomepageTopProducts(database, { now, limit: 5 }, catalogue), []),
+    optional('promotions', () => listActiveHomepagePromotions(database, now, catalogue), []),
   ]);
 
   const [actions, savedIds, banners] = await readStorefrontSections([
@@ -136,6 +139,7 @@ async function readHomepage(database: D1Database, speed: SpeedOptions) {
   const carouselSlides = heroSlides.filter(slide => !slide.campaign || heroBannerIds.has(slide.id));
   return {
     smallerPhotos:speed.photos,
+    returnDays: windows.generalRequestWindowDays,
     promoted, latestProducts, topProducts, activePromotions, categories, occasions,
     heroSlides: carouselSlides.some(slide => slide.enabled) ? carouselSlides : CURRENT_HERO_RECOVERY_SLIDES,
     banners: banners.filter(slide => slide.campaign?.placement === 'below-hero'),
@@ -147,7 +151,7 @@ export default async function Home() {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
   const {
     promoted, latestProducts, topProducts, activePromotions, categories, occasions, heroSlides,
-    occasionSlides, makers, loyalty, customer, authenticated, actions, savedIds, banners, smallerPhotos,
+    occasionSlides, makers, loyalty, customer, authenticated, actions, savedIds, banners, smallerPhotos, returnDays,
   } = await storefrontPage(database,'Home',speed=>readHomepage(database,speed));
   const featuredCategories = categories?.slice(0, homepageCategoryLimit) ?? [];
   const needsCustomer = actions ? actions.questions.length + actions.banks.length + actions.cases.length : 0;
@@ -162,7 +166,7 @@ export default async function Home() {
       <SiteHeader />
       <main tabIndex={-1} id="main-content">
         <h1 className="sr-only">Hastabazaar — Products, gifts and crafts from makers and sellers in Nepal</h1>
-        <HomepageHeroCarousel slides={heroSlides} returnDays={(await displayWindows(database)).generalRequestWindowDays} />
+        <HomepageHeroCarousel slides={heroSlides} returnDays={returnDays} />
         {banners.length ? <section aria-label="Homepage banners" className={`${styles.shell} my-5 grid gap-4`}>
           {banners.map(slide => <HomepageBanner key={slide.id} slide={slide} />)}
         </section> : null}

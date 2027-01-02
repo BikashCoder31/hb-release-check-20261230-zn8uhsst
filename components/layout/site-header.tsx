@@ -1,4 +1,4 @@
-import {readStaffShortcut} from '@/lib/auth/staff-workspace-link';
+import { storefrontStaff, storefrontSubject } from './storefront-viewer';
 import styles from './site-header.module.css';
 import Image from 'next/image';
 import { env } from 'cloudflare:workers';
@@ -14,7 +14,7 @@ import {
   UserRound,
 } from 'lucide-react';
 
-import { getAuthenticatedUser, signInPath, signOutPath } from '@/app/auth';
+import { signInPath, signOutPath } from '@/app/auth';
 import { AccountDashboardLink, AccountDropdown } from '@/components/layout/account-dropdown';
 import { showControl } from '@/lib/control-centre/access';
 import { BrandWordmark } from '@/components/layout/brand-wordmark';
@@ -32,16 +32,16 @@ import { readSellerWorkspaceLink, type SellerWorkspaceLink } from '@/lib/sellers
 
 export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceLink | null } = {}) {
   const db = (env as unknown as { DB?: D1Database }).DB;
-  const [identity, searchPresentation] = await Promise.all([
-    getAuthenticatedUser(), loadQueryPresentationConfig(db, 'catalog.header-search'),
+  const [subject, searchPresentation] = await Promise.all([
+    storefrontSubject(), loadQueryPresentationConfig(db, 'catalog.header-search'),
   ]);
-  const [workspace, staffLabel, dropdown] = await Promise.all([
-    !identity ? null : sellerLink === undefined ? readSellerWorkspaceLink(db, identity.userId) : sellerLink,
-    readStaffShortcut(db, identity?.userId),
-    identity && db ? showControl(db, 'accountDropdown') : false,
+  const [workspace, { staffLabel, staffOnly }, dropdown] = await Promise.all([
+    !subject ? null : sellerLink === undefined ? readSellerWorkspaceLink(db, subject) : sellerLink,
+    storefrontStaff(subject),
+    subject && db ? showControl(db, 'accountDropdown') : false,
   ]);
-  const savedHref = identity ? '/account/wishlist' : signInPath('/account/wishlist');
-  const accountHref = identity ? '/account' : signInPath('/account');
+  const savedHref = subject ? '/account/wishlist' : signInPath('/account/wishlist');
+  const accountHref = subject ? '/account' : signInPath('/account');
   return (
     <>
       <div className={styles.utility}>
@@ -58,7 +58,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
       <header id="storefront-header" className={`sticky top-0 z-40 ${styles.header}`}>
         <div className={`site-header-main shell flex min-h-20 items-center justify-between gap-2 py-3 sm:gap-5 ${styles.main}`}>
           <div className="site-header-brand-group flex min-w-0 items-center gap-1 sm:gap-2">
-            <MobileNavigation sellerLink={workspace} staffLabel={staffLabel} />
+            <MobileNavigation sellerLink={workspace} staffLabel={staffLabel} staffOnly={staffOnly} />
             <Link prefetch={false}
               href="/"
               aria-label="Hastabazaar home"
@@ -97,42 +97,44 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
           </div>
 
           <div className="site-header-actions flex shrink-0 items-center gap-0.5 sm:gap-1">
-            <HeaderOrdersLink authenticated={Boolean(identity)} />
-            <RewardsShortcut
-              subjectId={identity?.userId ?? null}
-              href={identity ? '/account/rewards' : signInPath('/account/rewards')}
-            />
-            {identity ? (
+            {!staffOnly && <>
+              <HeaderOrdersLink authenticated={Boolean(subject)} />
+              <RewardsShortcut
+                subjectId={subject ?? null}
+                href={subject ? '/account/rewards' : signInPath('/account/rewards')}
+              />
+              {subject ? (
+                <Link prefetch={false}
+                  href="/account/wishlist"
+                  aria-label="My wishlist"
+                  className="header-action hidden sm:inline-flex"
+                >
+                  <Heart className="size-5" />
+                </Link>
+              ) : (
+                <a
+                  href={savedHref}
+                  target="_top"
+                  aria-label="Sign in to your wishlist"
+                  className="header-action hidden sm:inline-flex"
+                >
+                  <Heart className="size-5" />
+                </a>
+              )}
               <Link prefetch={false}
-                href="/account/wishlist"
-                aria-label="My wishlist"
-                className="header-action hidden sm:inline-flex"
+                href="/cart"
+                aria-label="Shopping cart"
+                title="Cart"
+                className="header-action"
               >
-                <Heart className="size-5" />
+                <ShoppingBag className="size-5" aria-hidden="true" />
+                <span className="hidden lg:inline">Cart</span>
               </Link>
-            ) : (
-              <a
-                href={savedHref}
-                target="_top"
-                aria-label="Sign in to your wishlist"
-                className="header-action hidden sm:inline-flex"
-              >
-                <Heart className="size-5" />
-              </a>
-            )}
-            <Link prefetch={false}
-              href="/cart"
-              aria-label="Shopping cart"
-              title="Cart"
-              className="header-action"
-            >
-              <ShoppingBag className="size-5" aria-hidden="true" />
-              <span className="hidden lg:inline">Cart</span>
-            </Link>
-            {identity && dropdown ? (
-              <AccountDropdown sellerLink={workspace} staffLabel={staffLabel} signOutPath={signOutPath('/')} />
-            ) : identity ? (
-              <AccountDashboardLink />
+            </>}
+            {subject && dropdown ? (
+              <AccountDropdown sellerLink={workspace} staffLabel={staffLabel} staffOnly={staffOnly} signOutPath={signOutPath('/')} />
+            ) : subject ? (
+              <AccountDashboardLink staffSignOut={staffOnly ? signOutPath('/') : undefined} />
             ) : (
               <a
                 href={accountHref}
@@ -195,7 +197,7 @@ export async function SiteHeader({ sellerLink }: { sellerLink?: SellerWorkspaceL
           </div>
         </div>
       </header>
-      <CustomerPhoneTabs savedHref={savedHref} accountHref={accountHref} />
+      {!staffOnly && <CustomerPhoneTabs savedHref={savedHref} accountHref={accountHref} />}
     </>
   );
 }

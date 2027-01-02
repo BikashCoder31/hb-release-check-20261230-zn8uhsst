@@ -11,9 +11,9 @@ export const accountActions = {
   addresses: { href: '/account/addresses', label: 'Addresses', icon: MapPin },
 } as const;
 
-export function AccountSignOutForm({ action, children }: { action: string; children: ReactNode }) {
+export function AccountSignOutForm({ action, children, inline = false }: { action: string; children: ReactNode; inline?: boolean }) {
   return (
-    <form data-form-id="identity.logout" method="POST" action={action} target="_top" className="shrink-0 border-t border-[#EFE7D9] pt-1">
+    <form data-form-id="identity.logout" method="POST" action={action} target="_top" className={inline ? 'shrink-0' : 'shrink-0 border-t border-[#EFE7D9] pt-1'}>
       {children}
     </form>
   );

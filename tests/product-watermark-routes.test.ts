@@ -46,9 +46,16 @@ void test('display copies check publication, saved quality and version on each r
     assert.equal(await width(first),400);
     const tag=first.headers.get('etag')!;
     assert.ok(tag);
+    const { metrics }=await import('../lib/performance/metrics');
+    const counters=metrics(f.db);
+    assert.equal(counters.made,1);
     f.reads.length=0;
     assert.equal((await read('w=400',tag)).status,304);
+    assert.equal(counters.browserReuses,1);
+    assert.equal(counters.hits,0);
     assert.equal(await width(await read('w=400')),400);
+    assert.equal(counters.hits,1);
+    assert.equal(counters.browserReuses,1);
     assert.ok(!f.reads.includes(source));
     assert.equal(await width(await read('w=160',tag)),160);
     assert.equal(await width(await read('w=1800')),600);

@@ -56,6 +56,44 @@ export async function readGiftGuide(db: D1Database) {
   }
 }
 
+// One fresh read per Shop render. Return display values only, never a
+// permission for a write. Suggestions only need the three filter controls.
+export async function readShopDisplay(db: D1Database, includeTools: boolean, now = Date.now()) {
+  const features: Feature[] = ['sizeFilters', 'brandFilters', 'discoveryFilters'];
+  if (includeTools) features.push('gifts', 'productCompare', 'orders', 'recipientIdeas');
+  const keys = [...new Set(features.flatMap(key => [key, ...prerequisites(key)]))];
+  const active = new Map<Feature, Setting['rule']>();
+  try {
+    const { results, success } = await db.prepare(
+      'SELECT `key` AS name,value FROM marketplace_settings WHERE `key` IN (' +
+        keys.map(() => '?').join(',') + ')',
+    ).bind(...keys.map(storageKey)).all<{ name: string; value: string }>();
+    if (!success) throw new Error('Shop settings unavailable.');
+    const values = new Map(results.map(row => [row.name, row.value]));
+    for (const key of keys) {
+      try {
+        const { rule } = currentSetting(unpack(key, values.get(storageKey(key)) ?? null), now);
+        if (allowed(rule)) active.set(key, rule);
+      } catch {
+        // One damaged optional setting must not hide unrelated tools.
+      }
+    }
+  } catch {
+    active.clear();
+  }
+  const visible = (key: Feature) =>
+    prerequisites(key).every(parent => active.has(parent)) ? active.get(key) : undefined;
+  return {
+    sizeFilters: !!visible('sizeFilters'),
+    brandFilters: !!visible('brandFilters'),
+    filterDisplay: visible('discoveryFilters')?.filterDisplay,
+    giftGuide: visible('gifts')?.gift,
+    compare: !!visible('productCompare'),
+    ordersOpen: !!visible('orders'),
+    ideas: visible('recipientIdeas')?.recipientIdeas ?? [],
+  };
+}
+
 // Recheck the exact policy AND its effective interval inside the business transaction.
 // A request started before a switch or scheduled cutover cannot use stale permission.
 export async function readControl(

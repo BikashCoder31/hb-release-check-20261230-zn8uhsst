@@ -113,21 +113,21 @@ export async function renderProductWatermark(
           'Use a valid nonanimated photo with at most 20 million pixels and 8,000 pixels per side.',
         );
       // Apply EXIF orientation before choosing a corner. Re-encoding strips private metadata.
-      const normalized = await image
+      let pipeline = image
         .rotate()
         .resize({
           width: size?.width ?? 2400,
           height: 2400,
           fit: 'inside',
           withoutEnlargement: true,
-        })
-        .png()
-        .toBuffer();
-      const oriented = await sharp(normalized).metadata();
-      const width = oriented.width!,
-        height = oriented.height!;
-      let pipeline = sharp(normalized);
+        });
       if (policy.enabled) {
+        // Only the overlay needs exact post-rotation dimensions. Keep the
+        // resized pixels in memory instead of encoding and reopening a PNG.
+        const { data, info: { width, height, channels } } = await pipeline
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        pipeline = sharp(data, { raw: { width, height, channels } });
         const markWidth = Math.max(
           1,
           Math.min(width, Math.round((width * policy.sizePercent) / 100)),
@@ -162,7 +162,9 @@ export async function renderProductWatermark(
           },
         ]);
       }
-      const output = await pipeline.webp({ quality: size?.quality ?? 85 }).toBuffer();
+      const { data: output, info: { width, height } } = await pipeline
+        .webp({ quality: size?.quality ?? 85 })
+        .toBuffer({ resolveWithObject: true });
       if (
         !output.byteLength ||
         output.byteLength > maximumProductWatermarkBytes

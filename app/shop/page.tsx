@@ -4,7 +4,6 @@ import { catalogueLabel, countLabel, withCounts } from '@/lib/catalog/filter-lab
 import { filterEntries, resolveShopSearch, values, type ShopSearchParams } from '@/lib/catalog/shop-search';
 import { storefrontPage } from '@/lib/performance/runtime';
 import { readStorefrontSections } from '@/lib/catalog/storefront-reads';
-import { readControl, readGiftGuide, showControl } from '@/lib/control-centre/access';
 import { ComparePicker, ComparisonSummary } from '@/components/catalog/compare-picker';
 import { arrangeOccasions } from '@/lib/catalog/gift-seasons';
 import { listingOrderBlock } from '@/lib/catalog/order-availability';
@@ -120,15 +119,8 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
 export default async function ShopPage({ searchParams }: { searchParams: Promise<ShopSearchParams> }) {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
   return storefrontPage(database,'Shop',async speed=>{
-  // Keep concurrent work local to this render. Each section can issue its
-  // own reads, including fresh Control Centre checks for shared links.
-  const [search, giftGuide, compare, ordersOpen, ideas] = await readStorefrontSections([
-    async () => resolveShopSearch(database, await searchParams, speed),
-    () => readGiftGuide(database),
-    () => showControl(database,'productCompare'),
-    () => showControl(database,'orders'),
-    () => readControl(database,'recipientIdeas').then(result => result.enabled ? result.setting.rule.recipientIdeas ?? [] : [], () => []),
-  ]);
+  const search = await resolveShopSearch(database, await searchParams, speed, true);
+  const { giftGuide, compare, ordersOpen, ideas } = search.display;
   const { categories, occasions, formState, formConfig, sizeFilters, brandFilters, discovery, filterDisplay, params,
     selectedMaterials, selectedSizes, selectedCategories, selectedOccasions, verifiedOrigin,
     priceCriteria, maximumPricePaisa, maximumPriceNpr, queryError, query, categoryPage,
@@ -142,8 +134,9 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const pageSize = 20;
   const activeCount = selectedMaterials.length + Number(verifiedOrigin) + selectedBrands.length + selectedSizes.length + selectedCategories.length + selectedOccasions.length + Number(readyToDispatch)
     + Number(maximumPricePaisa !== undefined) + Number(priceCriteria.minimumPricePaisa !== undefined);
-  const [{total,products}, sizeCounts, brandCounts, counts] = await readStorefrontSections([
+  const [{total,products}, giftOccasions, sizeCounts, brandCounts, counts] = await readStorefrontSections([
     async () => queryError ? {total:0,products:[]} : readPublishedPage(database, { ...filterValues, sort, page, limit: pageSize }, catalogue),
+    async () => giftGuide && !queryError && !bannerId ? arrangeOccasions(database, occasions, catalogue.now) : undefined,
     async () => !sizeFilters || queryError ? [] : listPublishedSizes(database,filterValues,catalogue),
     async () => !brandFilters || queryError ? [] : listPublishedBrands(database,filterValues,catalogue),
     async () => !discovery || queryError ? undefined : listDiscoveryCounts(database, filterValues, catalogue),
@@ -247,8 +240,8 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           </p>
         )}
         {compare && <ComparisonSummary/>}
-        {giftGuide && !queryError && !bannerId ? (
-          <GiftFinder {...await arrangeOccasions(database, occasions, catalogue.now)} guide={giftGuide} ideas={ideas} ordersOpen={ordersOpen} categories={categories} occasions={occasions} today={nepalDayIso(catalogue.now)} />
+        {giftGuide && giftOccasions ? (
+          <GiftFinder {...giftOccasions} guide={giftGuide} ideas={ideas} ordersOpen={ordersOpen} categories={categories} occasions={occasions} today={nepalDayIso(catalogue.now)} />
         ) : null}
         {queryError ? <p role="alert" className="rounded-xl border border-destructive p-4 text-sm text-destructive">{queryError} <Link href="/shop" className="inline-flex min-h-11 items-center font-semibold underline">Clear all filters</Link></p> : null}
 

@@ -18,10 +18,19 @@ type Shortcut = { href: string; label: string; icon: LucideIcon };
 type Props = {
   sellerLink: SellerWorkspaceLink | null;
   staffLabel: StaffShortcut | null;
+  staffOnly?: boolean;
   signOutPath: string;
 };
 
-export function AccountDashboardLink() {
+export function AccountDashboardLink({ staffSignOut }: { staffSignOut?: string } = {}) {
+  if (staffSignOut) return (
+    <AccountSignOutForm action={staffSignOut} inline>
+      <button type="submit" className="header-action header-account" aria-label="Sign out">
+        <LogOut className="size-5" aria-hidden="true" />
+        <span className="hidden lg:inline">Sign out</span>
+      </button>
+    </AccountSignOutForm>
+  );
   return (
     <Link prefetch={false} href={accountActions.dashboard.href} className="header-action header-account">
       <UserRound className="size-5" aria-hidden="true" />
@@ -33,11 +42,11 @@ export function AccountDashboardLink() {
 
 const subscribe = () => () => {};
 
-export function AccountDropdown({ sellerLink, staffLabel, signOutPath }: Props) {
+export function AccountDropdown({ sellerLink, staffLabel, staffOnly, signOutPath }: Props) {
   const pathname = usePathname();
-  // A slow or failed script download should leave a working dashboard link.
+  // Keep a usable action before hydration and when the menu is paused.
   const interactive = useSyncExternalStore(subscribe, () => true, () => false);
-  if (!interactive) return <AccountDashboardLink />;
+  if (!interactive) return <AccountDashboardLink staffSignOut={staffOnly ? signOutPath : undefined} />;
   const work: Shortcut[] = [];
   if (sellerLink) work.push({ ...sellerLink, icon: Store });
   if (staffLabel) work.push({ href: '/admin', label: staffLabel, icon: ShieldCheck });
@@ -65,9 +74,15 @@ export function AccountDropdown({ sellerLink, staffLabel, signOutPath }: Props) 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} aria-label="Account shortcuts"
         className="w-[min(17.5rem,calc(100vw-1rem))] min-w-0 overscroll-contain rounded-2xl bg-white p-2 text-[#142D56] shadow-xl ring-[#142D56]/15 motion-reduce:animate-none">
-        {shopping.map(shortcut)}
-        <Menu.Separator className="mx-2 my-1 h-px bg-[#E4E8EF]" />
-        {settings.map(shortcut)}
+        {staffOnly ? (
+          <p className="px-3 py-2 text-sm leading-5 text-[#465573]">
+            You’re signed in as staff. To shop, sign in with a customer account.
+          </p>
+        ) : <>
+          {shopping.map(shortcut)}
+          <Menu.Separator className="mx-2 my-1 h-px bg-[#E4E8EF]" />
+          {settings.map(shortcut)}
+        </>}
         {work.length > 0 && <>
           <Menu.Separator className="mx-2 my-1 h-px bg-[#E4E8EF]" />
           {work.map(shortcut)}

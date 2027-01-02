@@ -21,14 +21,14 @@ import {
 } from '@/lib/catalog/storefront-navigation';
 import type { SellerWorkspaceLink } from '@/lib/sellers/workspace-link';
 
-type NavigationProps = { staffLabel?: StaffShortcut | null; sellerLink?: SellerWorkspaceLink | null };
+type NavigationProps = { staffLabel?: StaffShortcut | null; sellerLink?: SellerWorkspaceLink | null; staffOnly?: boolean };
 
 export function MobileNavigation(props: NavigationProps = {}) {
   // Back and Forward can change pages without a click inside the drawer.
   return <NavigationDrawer key={usePathname()} {...props} />;
 }
 
-function NavigationDrawer({ sellerLink, staffLabel }: NavigationProps) {
+function NavigationDrawer({ sellerLink, staffLabel, staffOnly }: NavigationProps) {
   const [open, setOpen] = useState(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -83,24 +83,26 @@ function NavigationDrawer({ sellerLink, staffLabel }: NavigationProps) {
               ),
             )}
           </nav>
-          <h2 className="mt-6 border-t px-3 pt-6 text-sm font-bold uppercase tracking-widest text-primary">
-            Your account
-          </h2>
-          <nav
-            aria-label="Mobile customer navigation"
-            className="mt-3 space-y-1"
-          >
-            {customerNavigation.map((item) => (
-              <Link prefetch={false}
-                key={item.href}
-                href={item.href}
-                onClick={() => setOpen(false)}
-                className="block min-h-11 rounded-xl px-3 py-3 text-base hover:bg-secondary"
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
+          {!staffOnly && <>
+            <h2 className="mt-6 border-t px-3 pt-6 text-sm font-bold uppercase tracking-widest text-primary">
+              Your account
+            </h2>
+            <nav
+              aria-label="Mobile customer navigation"
+              className="mt-3 space-y-1"
+            >
+              {customerNavigation.map((item) => (
+                <Link prefetch={false}
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setOpen(false)}
+                  className="block min-h-11 rounded-xl px-3 py-3 text-base hover:bg-secondary"
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </>}
           {!sellerLink && <div className="mt-6 rounded-2xl bg-secondary p-4">
             <p className="flex items-center gap-2 font-semibold">
               <Store className="size-5 text-primary" />

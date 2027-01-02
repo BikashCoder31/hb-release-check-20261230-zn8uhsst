@@ -5,7 +5,7 @@ import {
   parseRecipientIdeas,
   recipientDefaults,
 } from '../lib/catalog/recipient-ideas';
-import { readControl } from '../lib/control-centre/access';
+import { readControl, readShopDisplay } from '../lib/control-centre/access';
 import { initialRule, parseRule } from '../lib/control-centre/features';
 import {
   ControlConflict,
@@ -100,6 +100,32 @@ void test('filter names and order preserve existing records and reject extra fie
       () => parseRule('relatedListings', { ...base, relatedLimit }),
       RangeError,
     );
+});
+
+void test('one fresh Shop settings read respects scheduled pauses and parent controls', async (t) => {
+  const f = await publishedOfferFixture();
+  t.after(() => f.dispose());
+  const starts = Date.now() + 60_000;
+  await saveControl(f.db, 'reviewer', pause('gifts', starts));
+  const select = t.mock.method(f.db, 'prepare');
+  const before = await readShopDisplay(f.db, true, starts - 1);
+  assert.equal(select.mock.callCount(), 1);
+  assert.ok(before.giftGuide);
+  assert.ok(before.ideas.length);
+  const after = await readShopDisplay(f.db, true, starts);
+  assert.equal(select.mock.callCount(), 2);
+  assert.equal(after.giftGuide, undefined);
+  assert.deepEqual(after.ideas, []);
+  assert.equal(after.ordersOpen, (await readControl(f.db, 'orders', null, starts)).enabled);
+  assert.equal(after.compare, (await readControl(f.db, 'productCompare', null, starts)).enabled);
+  const suggestions = await readShopDisplay(f.db, false, starts);
+  assert.equal(suggestions.ordersOpen, false);
+  assert.deepEqual(suggestions.filterDisplay, after.filterDisplay);
+  const down = { prepare() { throw new Error('unavailable'); } } as unknown as D1Database;
+  const failed = await readShopDisplay(down, true);
+  assert.equal(failed.ordersOpen, false);
+  assert.equal(failed.giftGuide, undefined);
+  assert.equal(failed.filterDisplay, undefined);
 });
 
 void test('shop names follow the schedule and other controls still decide which choices apply', async (t) => {
