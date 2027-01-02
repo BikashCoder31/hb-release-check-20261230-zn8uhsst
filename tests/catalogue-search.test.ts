@@ -3,6 +3,8 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { filteredSuggestions } from '../lib/catalog/filtered-suggestions';
+import { restoreSelection, selectionSummary } from '../lib/products/buyer-offer-selection';
 import { productSearch, productSearchHref } from '../lib/catalog/product-search';
 import { readSearchSuggestions } from '../lib/catalog/search-suggestions';
 import { countPublishedProducts, listHomepageLatestProducts, listPublishedProducts, listPublishedSizes, readPublishedPage } from '../lib/db/repositories/products';
@@ -156,6 +158,40 @@ void test('a search opens the published colour and filters price and stock for t
     assert.deepEqual(await readSearchSuggestions(db, 'Indigo'), []);
     assert.equal((await readPublishedPage(db, { query: 'indigo' }, catalogue)).total, 0);
   } finally { f.dispose(); }
+});
+
+void test('Shop, suggestions and both detail prices keep the filtered size without choosing a colour', async t => {
+  const f = await publishedOfferFixture({ colours: true, sharedMedium: true });
+  t.after(() => f.dispose());
+  const [item] = await listPublishedProducts(f.db, { sizes: ['Medium'], sort: 'price-low' });
+  const set = item.offerSet!;
+  assert.equal(set.display.pricePaisa, 60000);
+  assert.equal(item.pricePaisa, 80000);
+  const href = productSearchHref(item.slug, item.matchedColour?.id, item.matchedSizeOffer, item.matchedSizes);
+  assert.equal(href, '/products/' + item.slug + '?size=size%2Fmedium');
+  assert.ok((await shopHtml(f.db, '', { size: 'Medium' })).includes('href="' + href + '"'));
+  const [suggestion] = await filteredSuggestions(f.db, new URLSearchParams({q: 'cup', size: 'Medium'}));
+  assert.equal(suggestion.href, href);
+  const size = new URL(href, 'https://example.test').searchParams.get('size')!;
+  const state = restoreSelection(set, { size });
+  assert.deepEqual(Object.keys(state.choices), ['size']);
+  const summary = selectionSummary(set, state);
+  assert.equal(summary.selected, null);
+  assert.equal(summary.display.pricePaisa, item.pricePaisa);
+  assert.equal(summary.display.maximumPricePaisa, item.maximumPricePaisa);
+  assert.equal(summary.nextAxis?.id, 'colour');
+  const { PhoneProductSummary, ProductOfferPrice, ProductOfferProvider } =
+    await import('../components/catalog/product-offer-selection');
+  const detail = {
+    productId: item.id, offerSet: set, initialSize: size,
+    children: [
+      React.createElement(PhoneProductSummary, { ...item, name: item.nameEn, key: 'phone', pricePaisa: 60000 }),
+      React.createElement(ProductOfferPrice, { ...item, key: 'price', pricePaisa: 60000 }),
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(ProductOfferProvider, detail));
+  assert.ok((html.match(/800/g) ?? []).length >= 2);
+  assert.doesNotMatch(html, /NPR 600/);
 });
 
 void test('a shop break updates ready counts, size filters and public lists without changing prices or physical stock', async t => {

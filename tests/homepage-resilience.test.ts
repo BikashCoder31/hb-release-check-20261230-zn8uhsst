@@ -54,6 +54,12 @@ void test('home isolates failures and keeps the two signed-in visitors separate'
     const { default: Home } = await import('../app/page');
     const render = (subject: string) => identity.run(subject, async () => renderToStaticMarkup(await Home()));
     const [alpha, beta] = await Promise.all([render('customer'), render('foreign')]);
+    const staff = await render('reviewer');
+    assert.doesNotMatch(staff, /href="\/account(?:[/"-])|Save to wishlist|Sign in to save/);
+    assert.match(staff, /href="\/track"/);
+    assert.match(staff, /href="\/help"/);
+    assert.match(await render(''), /Sign in to save/);
+    assert.match(alpha, /href="\/account\/orders"/);
     assert.match(alpha, /Welcome back, FictionalAlpha/);
     assert.match(alpha, /aria-label="Remove from wishlist"/);
     assert.doesNotMatch(alpha, /FictionalBeta/);

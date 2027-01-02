@@ -133,8 +133,11 @@ export function searchPhotoSql(db: D1Database, colour = false) {
     ${match} ORDER BY ${currentProductMediaOrder()},product_media.id LIMIT 1)`;
 }
 
-export function productSearchHref(slug: string, colourId?: string | null, sizeOffer?: string) {
+export function productSearchHref(slug: string, colourId?: string | null, sizeOffer?: string, sizes?: string) {
   const path = '/products/' + encodeURIComponent(slug);
   if (sizeOffer) return path + '?' + new URLSearchParams({ offer:sizeOffer });
-  return colourId ? path + '?' + new URLSearchParams({ colour: colourId }) : path;
+  const params = new URLSearchParams();
+  if (colourId) params.set('colour', colourId);
+  if (sizes) params.set('size', sizes);
+  return params.size ? path + '?' + params : path;
 }

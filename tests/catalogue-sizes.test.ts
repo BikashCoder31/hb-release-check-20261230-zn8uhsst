@@ -30,5 +30,8 @@ void test('size counts and prices use published choices on the same colour and s
   await saveControl(db,'reviewer',{key:'sizeFilters',rule:{mode:'off',shops:[],checks:[]},reason:'Hide size filters',revision:null,currentStart:null,starts:null});
   assert.deepEqual(await listPublishedSizes(db),[]);
   assert.equal(await countPublishedProducts(db,{sizes:['Missing']}),1);
-  assert.equal((await readPublishedPage(db,{sizes:['Small']})).products[0].inventoryQuantity,7);
+  const [unfiltered] = (await readPublishedPage(db,{sizes:['Small']})).products;
+  assert.equal(unfiltered.inventoryQuantity,7);
+  assert.equal(unfiltered.matchedSizes,undefined);
+  assert.equal(unfiltered.matchedSizeOffer,undefined);
 });

@@ -330,7 +330,7 @@ function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, sho
         const ready = !blocked && !product.madeToOrder && product.preparationDays === 0;
         return (
           <div key={product.id} className="min-w-0">
-          <Link href={productSearchHref(product.slug, product.matchedColour?.id, product.matchedSizeOffer)} prefetch={false} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
+          <Link href={productSearchHref(product.slug, product.matchedColour?.id, product.matchedSizeOffer, product.matchedSizes)} prefetch={false} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
             <div data-media-frame="cover" className={mediaFrameClass('cover', 'aspect-square rounded-[14px] border border-[#e2d6c2] bg-[#fffdf9]')}>
               {product.primaryMediaId ? (
                 // eslint-disable-next-line @next/next/no-img-element -- Responsive sources must pass through the original media access checks.

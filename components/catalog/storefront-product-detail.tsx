@@ -53,7 +53,8 @@ export function StorefrontProductDetail({ returnWindows = marketplace.returns, p
   const hasSizeGuide = Boolean(sizeGuide || product.sizeChartSrc || dimensions.height || dimensions.width || dimensions.depth);
   return (
     <ProductOfferProvider productId={product.id} offerSet={product.offerSet} preview={Boolean(preview)}
-      initialOfferId={preview ? preview.offerId : initialChoice?.offer} initialColourId={preview ? undefined : initialChoice?.colour} phonePreview={phonePreview}>
+      initialOfferId={preview ? preview.offerId : initialChoice?.offer} initialColourId={preview ? undefined : initialChoice?.colour}
+      initialSize={preview ? undefined : initialChoice?.size} phonePreview={phonePreview}>
       <div className="min-w-0">
         {!preview && <PhoneProductSummary name={product.nameEn} pricePaisa={product.pricePaisa} from={product.priceFrom} compareAtPricePaisa={product.compareAtPricePaisa}
           shopPaused={product.shopPaused} newOrdersPaused={newOrdersPaused} purchasable={Boolean(product.purchasable && product.inventoryQuantity > 0)} />}

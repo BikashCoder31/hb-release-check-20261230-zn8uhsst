@@ -27,6 +27,26 @@ const offers = [
 ];
 const set: PublicOfferSet = { productId: 'bag', versionId: 'v1', publicVersionId: 'p1', axes, offers, orderable: true, display: summarizePublicOffers(offers) };
 
+void test('size links use current offers, override storage and never replace a specific cart choice', () => {
+  const size = 'fit/medium';
+  const saved = JSON.stringify({ choices: restoreSelection(set, {offer:'rose-small'}).choices, offerId:'rose-small' });
+  const state = restoreSelection(set, { size }, saved);
+  assert.equal(selectionSummary(set, state).display.pricePaisa, 67000);
+  assert.equal(selectionSummary(set, chooseOption(set, state.choices, 'tone', 'natural')).selected?.id, 'natural-medium');
+  assert.equal(restoreSelection(set, { size, colour:'indigo' }).retainedOfferId, 'indigo-medium');
+  assert.equal(restoreSelection(set, { size, offer:'rose-small' }).retainedOfferId, 'rose-small');
+  const range = selectionSummary(set, restoreSelection(set, { size: 'fit/medium,fit/large' }));
+  assert.equal(range.display.pricePaisa, 67000);
+  assert.equal(range.display.maximumPricePaisa, 85000);
+  assert.equal(range.selected, null);
+  for (const query of [{size:''}, {size:'tone/rose'}, {size:'fit/gone'}, {size:'fit/medium,fit/gone'}, {size,colour:'rose'}]) {
+    const result = selectionSummary(set, restoreSelection(set, query, saved));
+    assert.equal(result.missing, true);
+    assert.equal(result.display.pricePaisa, null);
+    assert.equal(result.selected, null);
+  }
+});
+
 void test('a colour picks the only orderable size, keeps a compatible size, or prompts for a new one', () => {
   const indigo = restoreSelection(set, { colour: 'indigo' });
   assert.equal(selectionSummary(set, indigo).selected?.id, 'indigo-medium');

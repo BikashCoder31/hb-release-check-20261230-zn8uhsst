@@ -158,7 +158,9 @@ export default async function Home() {
   const firstName = customer?.displayName.trim().split(/\s+/)[0];
   const rankedProducts = topProducts.length ? topProducts : promoted.slice(0, 5);
   const liveCheckIn = loyalty?.status === 'active';
-  const signInHref = customer ? undefined : authenticated ? '/account-access-denied' : signInPath('/#latest-products');
+  const showCustomerTools = !authenticated || Boolean(customer);
+  const signInHref = authenticated ? undefined : signInPath('/#latest-products');
+  const shortcuts = showCustomerTools ? careShortcuts : careShortcuts.filter(link => link.href === '/track');
 
   return (
     <div className={styles.page + ' min-h-screen'}>
@@ -258,7 +260,7 @@ export default async function Home() {
           </section>
         ) : null}
 
-        <HomepageNewArrivals products={latestProducts} savedIds={savedIds} signInHref={signInHref} />
+        <HomepageNewArrivals products={latestProducts} savedIds={savedIds} signInHref={signInHref} canSave={showCustomerTools} />
 
         {rankedProducts.length ? (
           <section id="top-products" aria-labelledby="popular-heading" className={styles.section + ' ' + styles.white + ' scroll-mt-44'}>
@@ -349,12 +351,12 @@ export default async function Home() {
             <div className={styles.heading}>
               <div>
                 <h2 id="care-heading">Everything, <em>a little closer.</em></h2>
-                <p>Your orders, saved pieces and help — one tap from anywhere on Hastabazaar.</p>
+                <p>{showCustomerTools ? 'Your orders, saved pieces and help — one tap from anywhere on Hastabazaar.' : 'Track an order or ask for help.'}</p>
               </div>
             </div>
             <div className={styles.care}>
               <div className={styles.shortcuts}>
-                {careShortcuts.map(({ Icon, title, detail, href }) => (
+                {shortcuts.map(({ Icon, title, detail, href }) => (
                   <Link prefetch={false} key={href} href={href} className={styles.shortcut}>
                     <span className={styles.shortcutIcon}><Icon size={19} aria-hidden="true" /></span>
                     <span><strong>{title}</strong><small>{detail}</small></span>
@@ -363,7 +365,7 @@ export default async function Home() {
               </div>
               <aside className={styles.helpCard}>
                 <h3>Let&apos;s work it out together</h3>
-                <p>Order support, returns &amp; refunds. Start from your order, or talk to us.</p>
+                <p>{showCustomerTools ? 'Order support, returns & refunds. Start from your order, or talk to us.' : 'Ask us about orders, returns or refunds.'}</p>
                 <Link prefetch={false} href="/help" className={styles.helpButton}>Visit the help centre</Link>
                 <a href={companyPublicContacts.whatsappUrl} target="_blank" rel="noopener noreferrer" className={styles.helpButton}>
                   <MessageCircle size={17} aria-hidden="true" /> WhatsApp {companyPublicContacts.supportPhone}

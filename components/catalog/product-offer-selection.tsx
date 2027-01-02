@@ -125,6 +125,7 @@ type ProviderProps = {
   preview?: boolean;
   initialOfferId?: string;
   initialColourId?: string;
+  initialSize?: string;
   phonePreview?: boolean;
 };
 const subscribeQuery = (changed: () => void) => {
@@ -139,11 +140,12 @@ export function ProductOfferProvider(props: ProviderProps) {
   const query = !props.preview && search !== undefined ? new URLSearchParams(search) : null;
   const offer = query ? query.get('offer') ?? undefined : props.initialOfferId;
   const colour = query ? query.get('colour') ?? undefined : props.initialColourId;
+  const size = query ? query.get('size') ?? undefined : props.initialSize;
   // Reset in-page edits when the buyer follows a different cart link to this same product.
-  return <ScopedProductOfferProvider key={JSON.stringify([props.productId, offer, colour])} {...props} offer={offer} colour={colour} />;
+  return <ScopedProductOfferProvider key={JSON.stringify([props.productId, offer, colour, size])} {...props} offer={offer} colour={colour} size={size} />;
 }
 
-function ScopedProductOfferProvider({ productId, offerSet, children, preview = false, offer, colour, phonePreview = false }: ProviderProps & RequestedChoice) {
+function ScopedProductOfferProvider({ productId, offerSet, children, preview = false, offer, colour, size, phonePreview = false }: ProviderProps & RequestedChoice) {
   const [edited, setEdited] = useState<BuyerSelection | null>(null);
   const [sending, setBusy] = useState(false);
   const nextInput = useRef<HTMLButtonElement | HTMLSelectElement | null>(null);
@@ -160,7 +162,7 @@ function ScopedProductOfferProvider({ productId, offerSet, children, preview = f
   const key = 'hb:product-choice:' + productId;
   const raw = usePublicCartStorage(preview ? null : key);
   const pendingRaw = usePublicCartStorage(preview ? null : 'hb:cart-add:' + productId);
-  const restored = useMemo(() => restoreSelection(offerSet, { offer, colour }, preview ? null : raw), [offerSet, offer, colour, preview, raw]);
+  const restored = useMemo(() => restoreSelection(offerSet, { offer, colour, size }, preview ? null : raw), [offerSet, offer, colour, size, preview, raw]);
   const state = edited ?? restored;
   const hydrated = preview || (raw !== undefined && pendingRaw !== undefined);
   const pending = useMemo(() => preview ? null : readPendingOfferCartAction(pendingRaw, productId), [preview, pendingRaw, productId]);

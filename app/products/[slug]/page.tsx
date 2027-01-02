@@ -89,7 +89,7 @@ export default async function ProductPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams?: Promise<{ offer?: string | string[]; colour?: string | string[]; photoPage?: string }>;
+  searchParams?: Promise<{ offer?: string | string[]; colour?: string | string[]; size?: string | string[]; photoPage?: string }>;
 }) {
   const { slug } = await params;
   const query = await searchParams;
@@ -144,6 +144,7 @@ export default async function ProductPage({
   const selection = gallery ? new URLSearchParams() : null;
   if (typeof query?.offer === 'string') selection?.set('offer', query.offer);
   if (typeof query?.colour === 'string') selection?.set('colour', query.colour);
+  if (typeof query?.size === 'string') selection?.set('size', query.size);
   const galleryPath = '/products/' + encodeURIComponent(product.slug) + (selection?.size ? '?' + selection.toString() : '');
   return (
     <div className="min-h-screen bg-[#f5efe3] text-[#14213d]">
@@ -164,6 +165,7 @@ export default async function ProductPage({
           initialChoice={{
             offer: Array.isArray(query?.offer) ? query.offer[0] : query?.offer,
             colour: Array.isArray(query?.colour) ? query.colour[0] : query?.colour,
+            size: Array.isArray(query?.size) ? query.size[0] : query?.size,
           }}
           deliveryRates={deliveryRates}
           courierRates={Boolean(ncmRateCheckout(env))}

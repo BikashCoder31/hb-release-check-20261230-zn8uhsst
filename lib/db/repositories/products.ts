@@ -9,6 +9,7 @@ import { brandKey, validBrandLabel, visibleBrand } from '../../products/brand-na
 import { sizeChoices, sizeOptionsSql } from '../../catalog/size-filter';
 import { productSearch, searchPhotoSql } from '../../catalog/product-search';
 import { detailOption } from '../../products/guided-product-details';
+import { sizeAxes, sizeKey } from '../../products/buyer-offer-selection';
 import { summarizePublicOffers } from '../../products/offer-price-display';
 import { categoryOrderSql } from '../../catalog/taxonomy';
 import { taxonomyPlaceholderSql } from '../../catalog/taxonomy-image-storage';
@@ -1515,6 +1516,7 @@ export async function reviewProduct(
 export interface PublicProductRow extends Partial<PublicSellingIdentity>,PublicOfferProductFields {
   sizeChartSrc?: string;
   matchedSizeOffer?: string;
+  matchedSizes?: string;
   hasDirectMatch?: number;
   matchedColour?: { id: string; label: string };
   purchasable: boolean;
@@ -2414,17 +2416,22 @@ async function publishedResults(
     const axis = set && detailOption(set.axes, 'colour');
     const choice = axis?.values.find(value => value.id === colourId);
     if (!set || (colourId && !choice)) continue;
-    const sizeAxes = sizes.length ? set.axes.filter(item=>detailOption([item],'size')).map(item=>item.id) : [];
+    const axes = sizes.length ? sizeAxes(set) : null;
+    const matchesSize = (item: {axisId: string; value: string}) =>
+      axes?.has(item.axisId) && sizes.includes(item.value.trim());
     const offers = set.offers.filter(offer =>
       (!choice || offer.selection.some(item => item.axisId === axis?.id && item.valueId === choice.id)) &&
-      (!sizes.length || offer.selection.some(item=>sizeAxes.includes(item.axisId) && sizes.includes(item.value.trim()))));
+      (!sizes.length || offer.selection.some(matchesSize)));
     if (!offers.length) continue;
     const display = summarizePublicOffers(offers);
     const available = offers.filter(offer => offer.orderable);
     const picture = available.find(offer => offer.hasMatchedPhoto) ?? offers.find(offer => offer.hasMatchedPhoto);
     cards.push({
       ...product, matchedColour: choice, primaryMediaId: picture?.mediaId ?? (choice?null:product.primaryMediaId),
-      ...(sizes.length && offers.length===1 ? {matchedSizeOffer:offers[0].id}:{}),
+      ...(sizes.length && offers.length === 1 ? { matchedSizeOffer: offers[0].id } : {}),
+      ...(sizes.length && offers.length > 1 ? {
+        matchedSizes: [...new Set(offers.flatMap(offer => offer.selection.filter(matchesSize).map(sizeKey)))].sort().join(','),
+      } : {}),
       pricePaisa: display.pricePaisa, priceFrom: display.from, maximumPricePaisa: display.maximumPricePaisa,
       compareAtPricePaisa: display.compareAtPricePaisa, purchasable: !product.shopPaused && available.length > 0,
       inventoryQuantity: available.reduce((sum, offer) => sum + offer.available, 0),

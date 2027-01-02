@@ -29,6 +29,7 @@ export async function filteredSuggestions(
       row.slug,
       row.matchedColour?.id,
       row.matchedSizeOffer,
+      row.matchedSizes,
     ),
     imageId: row.primaryMediaId,
   }));

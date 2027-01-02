@@ -9,8 +9,19 @@ export type BuyerSelection = {
   choices: Choices;
   retainedOfferId: string | null;
   missing?: boolean;
+  matchingSizes?: ReadonlySet<string>;
 };
-export type RequestedChoice = { offer?: string; colour?: string };
+export type RequestedChoice = { offer?: string; colour?: string; size?: string };
+
+// Published IDs cannot contain / or , so a link can identify a choice without
+// trusting a price, a translated label or a position in the list of sizes.
+export function sizeKey(entry: { axisId: string; valueId: string }) {
+  return entry.axisId + '/' + entry.valueId;
+}
+
+export function sizeAxes(set: PublicOfferSet) {
+  return new Set(set.axes.filter(axis => detailOption([axis], 'size')).map(axis => axis.id));
+}
 
 function offerChoices(offer: PublicOffer): Choices {
   return Object.fromEntries(offer.selection.map(({ axisId, ...choice }) => [axisId, choice]));
@@ -87,6 +98,30 @@ export function restoreSelection(set: PublicOfferSet | null | undefined, request
     return offer ? { choices: offerChoices(offer), retainedOfferId: offer.id }
       : { ...empty, retainedOfferId: requested.offer, missing: true };
   }
+  if (requested.size !== undefined) {
+    const missing = { ...empty, missing: true };
+    if (!set) return missing;
+    const axes = sizeAxes(set);
+    const colour = detailOption(set.axes, 'colour');
+    const keys = new Set(requested.size.split(','));
+    const found = new Map<string, PublicOffer['selection'][number]>();
+    const choices: Choices = {};
+    for (const offer of set.offers) {
+      if (requested.colour !== undefined) {
+        const picked = offer.selection.find(item => item.axisId === colour?.id && item.valueId === requested.colour);
+        if (!picked) continue;
+        choices[picked.axisId] = offerChoices(offer)[picked.axisId];
+      }
+      for (const item of offer.selection) {
+        if (axes.has(item.axisId) && keys.has(sizeKey(item))) found.set(sizeKey(item), item);
+      }
+    }
+    if (found.size !== keys.size) return missing;
+    // A multi-size search is a price range, never a decision to buy a particular size.
+    if (keys.size > 1) return { choices, retainedOfferId: null, matchingSizes: keys };
+    const [{ axisId, ...choice }] = [...found.values()];
+    return currentSelection(set, { ...choices, [axisId]: choice });
+  }
   if (requested.colour !== undefined) {
     const colour = set && detailOption(set.axes, 'colour');
     return set && colour?.values.some(row => row.id === requested.colour)
@@ -106,11 +141,13 @@ export function restoreSelection(set: PublicOfferSet | null | undefined, request
 }
 
 export function selectionSummary(set: PublicOfferSet | null | undefined, selection: BuyerSelection) {
-  const { choices, retainedOfferId } = selection;
-  const matchesChoice = set?.offers.filter(offer => matches(offer, choices) && (!retainedOfferId || retainedOfferId === offer.id)) ?? [];
+  const { choices, retainedOfferId, matchingSizes } = selection;
+  const matchesChoice = set?.offers.filter(offer => matches(offer, choices) &&
+    (!matchingSizes || offer.selection.some(item => matchingSizes.has(sizeKey(item)))) &&
+    (!retainedOfferId || retainedOfferId === offer.id)) ?? [];
   const missing = Boolean(selection.missing || (retainedOfferId && !matchesChoice.length));
   const selected = set && !missing && set.axes.length === Object.keys(choices).length ? matchesChoice[0] ?? null : null;
-  const display = missing ? summarizePublicOffers([]) : set && !Object.keys(choices).length && !selected
+  const display = missing ? summarizePublicOffers([]) : set && !matchingSizes && !Object.keys(choices).length && !selected
     ? set.display : summarizePublicOffers(matchesChoice);
   const next = set?.axes.find(axis => !choices[axis.id]);
   let guidance: string | null = null;
