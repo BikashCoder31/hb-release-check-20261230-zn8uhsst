@@ -40,7 +40,7 @@ registerHooks({
 });
 
 void test(
-  'Super Admin changes order filters, words, paired tags and reminders through to buyer screens in Nepali and English at 200% zoom',
+  'Super Admin changes order filters, words, paired tags and reminders through to buyer screens in English at 200% zoom',
   { timeout: 180000 },
   async (t) => {
     const [control, actions, review, forms, orders] = await Promise.all([
@@ -290,8 +290,8 @@ void test(
             name: 'Your rating',
             exact: true,
           });
-          await group.getByLabel('English').fill('Rate the item');
-          await group.getByLabel('नेपाली').fill('सामानको मूल्याङ्कन गर्नुहोस्');
+          await group.getByRole('textbox').fill('Rate the item');
+          assert.equal(await group.getByLabel('नेपाली').count(), 0);
         });
         await change('Quick review tags', async () => {
           await page.getByRole('checkbox', { name: 'Show pair 3' }).uncheck();
@@ -299,8 +299,8 @@ void test(
             name: 'Well made',
             exact: true,
           });
-          await group.getByLabel('English').fill('Good finish');
-          await group.getByLabel('नेपाली').fill('राम्रो बनावट');
+          await group.getByRole('textbox').fill('Good finish');
+          assert.equal(await group.getByLabel('नेपाली').count(), 0);
           await button('Move pair 2 up').click();
         });
         const search = encodeURIComponent(f.order.orderNumber);
@@ -358,16 +358,16 @@ void test(
         assert.equal(await page.locator('[name=reviewTags]').count(), 4);
         await page.getByRole('checkbox', { name: 'Good finish' }).check();
         await page.getByRole('checkbox', { name: 'Looks different' }).check();
-        await button('नेपाली').click();
-        await page.getByText(/सामानको मूल्याङ्कन गर्नुहोस्/).waitFor();
+        assert.equal(await button('नेपाली').count(), 0);
+        assert.doesNotMatch(await page.locator('body').innerText(), /[\u0900-\u097f]/u);
         assert.ok(
-          await page.getByRole('checkbox', { name: 'राम्रो बनावट' }).isChecked(),
+          await page.getByRole('checkbox', { name: 'Good finish' }).isChecked(),
         );
         await page.locator('[name=rating]').first().focus();
         await page.keyboard.press('Space');
         await fits();
-        await button('समीक्षा पठाउनुहोस्').click();
-        await page.getByText(/धन्यवाद/).waitFor();
+        await button('Submit review').click();
+        await page.getByText(/Thank you/).waitFor();
         const id = String(
           f.sqlite.prepare('SELECT id FROM product_reviews').get()!.id,
         );
@@ -378,7 +378,7 @@ void test(
           'well_made',
           'looks_different',
         ]);
-        assert.equal(saved?.well_made?.ne, 'राम्रो बनावट');
+        assert.equal(saved?.well_made?.ne, 'राम्रो बनेको छ');
         assert.deepEqual(errors, []);
       } catch (error) {
         assert.deepEqual(errors, []);

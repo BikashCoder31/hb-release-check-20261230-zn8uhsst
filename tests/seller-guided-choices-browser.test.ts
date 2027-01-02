@@ -30,7 +30,7 @@ void test('guided seller saves recover only the right draft, require a count con
       import {createRoot} from 'react-dom/client';
       import {ProductIntakeWorkspace} from './components/seller/product-intake-workspace';
       createRoot(document.body).render(<main className="p-4"><ProductIntakeWorkspace actorId="registered-owner"
-        guided studio listingGuides sizeChartImages={window.fixture.charts} tradingName="Fictional shop" packedWeightAvailable maxPackedWeightGrams={15000} categories={[]} occasions={[]}
+        guided studio listingGuides sizeChartImages={window.fixture.charts} tradingName="Fictional shop" packedWeightAvailable maxPackedWeightGrams={15000} categories={[]} occasions={window.fixture.occasions}
         initial={window.fixture.initial} initialCategoryModel={window.fixture.category} /></main>);
     ` },
   });
@@ -48,6 +48,14 @@ void test('guided seller saves recover only the right draft, require a count con
     assert.equal(await packedWeightSchemaAvailable(f.db), true, 'Packed weight must be available before rendering the editor.');
     const actorId = 'registered-owner', sellerId = 'registered';
     const category = await getCategoryDetailGroups(f.db, null);
+    const occasions = [
+      {id:'test-birthday', nameEn:'Birthday', nameNe:'जन्मदिनका उपहार'},
+      {id:'test-wedding', nameEn:'Wedding', nameNe:'विवाहका उपहार'},
+      {id:'test-mothers-day', nameEn:'Mother’s Day', nameNe:'आमाको मुख हेर्ने दिन'},
+      {id:'test-valentines-day', nameEn:'Valentine’s Day', nameNe:''},
+    ];
+    const addOccasion = f.sqlite.prepare('INSERT INTO occasions(id,slug,name_en,name_ne,is_active,sort_order,created_at,updated_at) VALUES(?,?,?,?,1,?,1,1)');
+    occasions.forEach(({id,nameEn,nameNe},index)=>addOccasion.run(id,id,nameEn,nameNe,index));
     const setCharts = async (mode:'on'|'paused')=>{
       const key='sizeChartImages', {setting}=await readControl(f.db,key);
       await saveControl(f.db,'reviewer',{key,rule:{mode,shops:[],checks:[]},reason:'Test this chart edit',revision:setting.revision,starts:null,currentStart:null});
@@ -79,8 +87,8 @@ void test('guided seller saves recover only the right draft, require a count con
         if (request.isNavigationRequest()) {
           const id = query.get('draftId') || await recoverFirstProductSave(f.db, actorId, sellerId, query.get('saveId') ?? '');
           const initial = id ? await read(id) : null;
-          return route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>' + styles.css + '</style><body><script>window.fixture='
-            + JSON.stringify({initial, category, charts:await showControl(f.db,'sizeChartImages',sellerId)}) + '</script><script src="/app.js"></script></body>' });
+          return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><style>' + styles.css + '</style><body><script>window.fixture='
+            + JSON.stringify({initial, category, occasions, charts:await showControl(f.db,'sizeChartImages',sellerId)}) + '</script><script src="/app.js"></script></body>' });
         }
         if (url.pathname === '/app.js') return route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text});
         if (url.pathname === '/api/seller/product-intakes/media') {
@@ -138,6 +146,9 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.equal(await name.inputValue(),'Blue cup');
       assert.equal(new URL(page.url()).searchParams.get('draftId'),id);
       assert.equal(new URL(page.url()).searchParams.get('saveId'),null);
+      const giftChoices = page.getByRole('region',{name:'Gift occasions',exact:true});
+      for (const {nameEn} of occasions) await giftChoices.getByRole('checkbox',{name:nameEn,exact:true}).check();
+      assert.doesNotMatch(await giftChoices.innerText(), /\p{Script=Devanagari}/u);
       await page.getByLabel('What can buyers choose?',{exact:true}).selectOption('size');
       const policy = page.locator('#studio-returnEligible');
       await policy.getByRole('radio',{name:'Exchanges only',exact:true}).check();
@@ -180,6 +191,7 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.equal(await page.locator('#studio-productMode').inputValue(),'size');
       await step(4);
       await page.getByText('One colour for every buyer.').waitFor();
+      await page.locator('#studio-countryOfOrigin').fill('Nepal');
       const brandField=page.locator('#studio-brand');
       await page.getByRole('button',{name:'Use my shop name · Fictional shop'}).click();
       assert.equal(await brandField.inputValue(),'Fictional shop');
@@ -202,8 +214,26 @@ void test('guided seller saves recover only the right draft, require a count con
       assert.ok(withChart.guidance.publication.some(issue=>issue.field==='coverImage'));
       assert.match(String(withChart.answers.sizeGuide),/Large: Width 25.4 cm/);
       await step(5);
-      const previewGuide=page.getByRole('region',{name:'How customers will see your product page'})
-        .getByRole('region',{name:'Size guide',exact:true});
+      const preview=page.getByRole('region',{name:'How customers will see your product page'});
+      const previewGuide=preview.getByRole('region',{name:'Size guide',exact:true});
+      const checkDetails = async () => {
+        const row = (label: string) => preview.locator('dt').filter({hasText:label}).locator('..').locator('dd');
+        assert.equal(await row('Gift occasions').innerText(), 'Birthday, Wedding, Mother’s Day, Valentine’s Day');
+        assert.equal(await row('Country of origin').innerText(), 'Nepal');
+      };
+      await checkDetails();
+      const output = process.env.HB_PRODUCT_SCREENSHOTS;
+      if (output) {
+        await mkdir(output, {recursive:true});
+        const details = preview.getByRole('heading',{name:'The details',exact:true}).locator('..');
+        const rows = details.locator(':scope > dl');
+        await rows.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+        const box = await rows.boundingBox();
+        const title = await details.boundingBox();
+        assert.ok(box && title);
+        const clip = {x:box.x-10,y:title.y-10,width:box.width+20,height:box.y+box.height-title.y+20};
+        await page.screenshot({clip,path:output+'/english-details-'+width+'.png',animations:'disabled'});
+      }
       const previewChart=previewGuide.getByRole('img',{name:'Size chart for Blue cup'});
       await previewChart.waitFor();
       await capture(previewGuide,'chart-on');
@@ -214,6 +244,7 @@ void test('guided seller saves recover only the right draft, require a count con
       await page.getByText(/Chart photos are off for this shop/).waitFor();
       await step(5);
       await previewGuide.getByText('Width 25.4 cm',{exact:true}).waitFor();
+      await checkDetails();
       assert.equal(await previewChart.count(),0);
       assert.equal(await previewGuide.getByRole('link').count(),0);
       await capture(previewGuide,'chart-paused');
@@ -235,7 +266,8 @@ void test('guided seller saves recover only the right draft, require a count con
       await large.fill('15.001');
       await step(5);
       await page.locator('#product-check-title').locator('..').getByRole('button',{name:/Large.*over 15 kg/}).click();
-      assert.equal(await large.evaluate(el=>el===document.activeElement),true);
+      // The guided step moves focus on the next animation frame.
+      await page.waitForFunction(el => el === document.activeElement, await large.elementHandle());
       await large.fill('1.0005');
       assert.equal(await large.getAttribute('aria-invalid'),'true');
       await large.fill('0.625');

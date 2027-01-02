@@ -54,7 +54,6 @@ export function BrandEditor({actor,initial}:{actor:string;initial:Panel}) {
   }
   return <div className="min-w-0 space-y-4">
     <p className="max-w-3xl text-sm">Check names from published products. Group different spellings only when they mean the same brand. For example, group “Hill Clay” with “HillClay”. Sellers keep their original answers. Earlier orders stay the same.</p>
-    <p className="text-sm" lang="ne">एउटै ब्रान्डका फरक हिज्जे मात्र जोड्नुहोस्। पहिलेका अर्डर बदलिँदैनन्।</p>
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       <section aria-label="Published and reviewed names" className={rowClass+' space-y-3'}>
         <h2 className="text-lg font-semibold">Names to check</h2>

@@ -61,9 +61,7 @@ export function FulfilmentEditor({
     const ids = rule.fragileCategories ?? [];
     return (
       <fieldset className="space-y-2 text-sm">
-        <legend className="font-semibold">
-          Private packing photos · प्याकिङको फोटो
-        </legend>
+        <legend className="font-semibold">Private packing photos</legend>
         <p>
           Require a photo before pickup for each line at this amount or more.
           Count all units of that item. For fragile categories, always ask for a
@@ -111,14 +109,10 @@ export function FulfilmentEditor({
     const p = rule.invoicePrint ?? invoicePrintDefaults;
     return (
       <fieldset className="space-y-2 text-sm">
-        <legend className="font-semibold">Shop invoice · पसलको बिल</legend>
+        <legend className="font-semibold">Shop invoice</legend>
         <p>
           Each copy shows the same invoice number, issuer and amounts. Small
           sheets can take more pages. Off keeps one A4 copy.
-        </p>
-        <p lang="ne">
-          सबै प्रतिमा बिल नम्बर, जारी गर्ने पक्ष र रकम उही रहन्छ। बन्द गर्दा
-          एक प्रति A4 मा छापिन्छ।
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="font-semibold">
@@ -153,12 +147,12 @@ export function FulfilmentEditor({
       change({ printing: { ...p, ...v } });
     return (
       <fieldset className="space-y-2 text-sm">
-        <legend className="font-semibold">Print defaults · छपाइ</legend>
+        <legend className="font-semibold">Print defaults</legend>
         <p>
           Use these settings for shop slips and labels. Sellers can choose paper
           for their printer. Order details and the invoice stay as saved.
         </p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label>
             Paper
             <select
@@ -171,19 +165,6 @@ export function FulfilmentEditor({
               <option>A4</option>
               <option>A5</option>
               <option value="thermal">Thermal · 100 × 150 mm</option>
-            </select>
-          </label>
-          <label>
-            Print headings
-            <select
-              className={field}
-              value={p.language}
-              onChange={(e) =>
-                set({ language: e.target.value as PrintDefaults['language'] })
-              }
-            >
-              <option value="en">English</option>
-              <option value="ne">नेपाली</option>
             </select>
           </label>
           {number('Copies', p.copies, 1, 3, (copies) => set({ copies }))}
@@ -221,9 +202,7 @@ export function FulfilmentEditor({
     change({ calendar: { ...c, ...v } });
   return (
     <fieldset className="min-w-0 space-y-3 text-sm">
-      <legend className="font-semibold">
-        Working hours in Nepal · काम गर्ने समय
-      </legend>
+      <legend className="font-semibold">Working hours in Nepal</legend>
       <p>
         Count from release. Holds pause the clock. Earlier notices also apply to
         open orders. The usual 6 and 12 hour limits and the 24 hour check still
@@ -308,7 +287,10 @@ export function FulfilmentEditor({
       >
         Add holiday
       </button>
-      <output id={holidayHintId} className="block text-sm text-slate-700 empty:hidden">
+      <output
+        id={holidayHintId}
+        className="block text-sm text-slate-700 empty:hidden"
+      >
         {holidayHint}
       </output>
       {c.holidays.map((d) => (

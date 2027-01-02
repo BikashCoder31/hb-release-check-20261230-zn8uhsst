@@ -51,7 +51,7 @@ export default async function RateOrderItems({ params }: { params: Promise<{ ord
       <p className="flex flex-wrap items-center gap-2 text-sm text-[#675c4b]">
         <Link href="/account/orders" className="inline-flex min-h-11 items-center hover:underline">My orders</Link><span aria-hidden="true">/</span> Rate {orderNumber}
       </p>
-      <h1 className="font-heading text-4xl leading-tight tracking-tight sm:text-5xl">{options.reviewWords.heading.en}<span lang="ne" className="mt-1 block text-xl">{options.reviewWords.heading.ne}</span></h1>
+      <h1 className="font-heading text-4xl leading-tight tracking-tight sm:text-5xl">{options.reviewWords.heading.en}</h1>
       <p className="text-sm text-[#465573]">Honest reviews help other shoppers and tell makers what to keep doing.</p>
       {!open && <p className="text-sm">New reviews are paused. Your earlier reviews are saved.</p>}
       {items.length ? items.map((item,index) => (

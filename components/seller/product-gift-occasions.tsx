@@ -45,7 +45,7 @@ export function ProductGiftOccasions({ occasions, selectedIds, onChange, onAdd, 
 
   const renderChoices = (list: readonly GiftOccasion[]) => (
     <div className="flex flex-wrap gap-x-4 gap-y-1">
-      {list.map(({ id, nameEn, nameNe }) => (
+      {list.map(({ id, nameEn }) => (
         <label key={id} className="flex min-h-11 items-center gap-2 text-sm has-disabled:opacity-50">
           <input
             type="checkbox"
@@ -56,7 +56,7 @@ export function ProductGiftOccasions({ occasions, selectedIds, onChange, onAdd, 
               onChange(event.target.checked ? [...selectedIds, id] : selectedIds.filter(selectedId => selectedId !== id));
             }}
           />
-          <span className="wrap-anywhere">{nameEn}{nameNe && <span lang="ne"> · {nameNe}</span>}</span>
+          <span className="wrap-anywhere">{nameEn}</span>
         </label>
       ))}
     </div>

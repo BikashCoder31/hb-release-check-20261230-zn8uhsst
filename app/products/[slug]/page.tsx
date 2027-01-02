@@ -255,7 +255,7 @@ export default async function ProductPage({
                 <>
                   <h2 className="font-heading text-2xl wrap-anywhere">
                     {reviewOptions.reviewWords.heading.en}
-                    <span lang="ne" className="mt-1 block text-xl">{reviewOptions.reviewWords.heading.ne}</span>
+
                   </h2>
                   <ReviewForm
                     rewardOffer={await reviewOffer(database, customer.userId, reviewable.orderItemId)}

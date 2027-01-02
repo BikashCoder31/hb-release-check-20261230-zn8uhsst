@@ -63,12 +63,11 @@ export const filterTitle = (key: FilterLabelKey) =>
 export function filterLabel(
   labels: FilterLabels,
   key: FilterLabelKey,
-  full = false,
+  _full = false,
   published = filterTitle(key),
 ) {
-  const { en, ne } = labels[key];
-  // Keep the compact chips short. The expanded filters show both languages.
-  return full && ne ? (en || published) + ' · ' + ne : en || published;
+  // Compact and expanded filters share the same published wording.
+  return labels[key].en || published;
 }
 
 function hasKeys(value: unknown, expected: string[]) {

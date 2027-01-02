@@ -102,9 +102,6 @@ export function CatalogDisplayFields({
           Shoppers may see fewer if the shop has fewer public items with photos.
           This does not change any orders.
         </p>
-        <p lang="ne">
-          तस्बिर भएका सार्वजनिक सामान थोरै भएमा कम सामान देखिन्छन्। यसले अर्डर बदल्दैन।
-        </p>
       </div>
     );
   const display = rule.filterDisplay;
@@ -123,49 +120,42 @@ export function CatalogDisplayFields({
   const edit = (key: FilterLabelKey) => (
     <fieldset className="min-w-0 space-y-2 pt-2">
       <legend className="font-bold">{filterTitle(key)}</legend>
-      {(['en', 'ne'] as const).map((lang) => (
-        <label key={lang} className="block font-semibold">
-          {lang === 'en' ? 'English name' : 'Nepali name (optional)'}
-          <input
-            className={field}
-            lang={lang}
-            maxLength={labelLimit}
-            value={display.labels[key][lang]}
-            onChange={(event) =>
-              change({
-                ...rule,
-                filterDisplay: {
-                  ...display,
-                  labels: {
-                    ...display.labels,
-                    [key]: {
-                      ...display.labels[key],
-                      [lang]: event.target.value,
-                    },
+      <label className="block font-semibold">
+        Filter name
+        <input
+          className={field}
+          maxLength={labelLimit}
+          value={display.labels[key].en}
+          onChange={(event) =>
+            change({
+              ...rule,
+              filterDisplay: {
+                ...display,
+                labels: {
+                  ...display.labels,
+                  [key]: {
+                    ...display.labels[key],
+                    en: event.target.value,
                   },
                 },
-              })
-            }
-          />
-        </label>
-      ))}
+              },
+            })
+          }
+        />
+      </label>
     </fieldset>
   );
   return (
     <section className="min-w-0 space-y-3 wrap-anywhere">
       <h3 className="font-bold">Shop filter names and order</h3>
-      <p>
-        Open a name to edit it. Quick filters show English. More filters also
-        shows Nepali when you add it.
-      </p>
+      <p>Choose a name to change it in both filter lists.</p>
       <p>
         Move a group to set the order in both lists. Shoppers only see available
         filters. Brand, size and order settings still apply.
       </p>
-      <p lang="ne">नाम फेर्न समूह खोल्नुहोस्। समूह सार्दा दुवै सूचीको क्रम बदलिन्छ।</p>
       <p>
-        For search, sort, category, occasion and minimum price, leave the
-        English name blank to keep the usual words.
+        For search, sort, category, occasion and minimum price, leave the name
+        blank to keep the usual words.
       </p>
       <details className="rounded-lg border p-3">
         <summary className="min-h-11 cursor-pointer content-center font-semibold">

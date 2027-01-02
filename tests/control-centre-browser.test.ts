@@ -859,10 +859,7 @@ void test('edit packing steps and prepare the parcel on phone and desktop', asyn
             await page.getByLabel('Search settings').fill('Find a gift');
             await page.getByRole('button', { name: /Find a gift/ }).click();
             await page.getByRole('dialog', { name: 'Find a gift' }).waitFor();
-            assert.equal(
-              await page.getByLabel('Nepali name').inputValue(),
-              'उपहार खोज्नुहोस्',
-            );
+            assert.equal(await page.getByLabel('Nepali name').count(), 0);
             await page.getByLabel('Quick budgets in rupees').fill('750, 1500');
             await page
               .getByLabel('Suggest ready items within this many days')

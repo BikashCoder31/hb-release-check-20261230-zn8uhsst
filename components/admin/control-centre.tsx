@@ -194,7 +194,7 @@ function RuleDetails({
       {rule.gift && (
         <div className="mt-2 space-y-1">
           <p>
-            {rule.gift.title} · <span lang="ne">{rule.gift.nepali}</span>
+            {rule.gift.title}
           </p>
           <p>
             {rule.gift.budgets
@@ -422,22 +422,12 @@ function GiftFields({
     <fieldset className="space-y-3 rounded-xl border p-3">
       <legend className="font-bold">Gift guide</legend>
       <label className="block">
-        English name
+        Guide name
         <input
           className={field}
           value={value.title}
           maxLength={60}
           onChange={(e) => change({ ...value, title: e.target.value })}
-        />
-      </label>
-      <label className="block">
-        Nepali name
-        <input
-          lang="ne"
-          className={field}
-          value={value.nepali}
-          maxLength={60}
-          onChange={(e) => change({ ...value, nepali: e.target.value })}
         />
       </label>
       <label className="block">
@@ -1527,12 +1517,9 @@ function Editor({
         {!preview && !urgent && (
           <details className="rounded-lg border bg-white px-3">
             <summary className="min-h-11 cursor-pointer py-2 font-semibold">
-              See an example · <span lang="ne">{examples[name][0]}</span>
+              See an example
             </summary>
             <p>{examples[name][1]}</p>
-            <p className="pb-3 pt-1 text-base" lang="ne">
-              {examples[name][2]}
-            </p>
           </details>
         )}
         {setting.planned && (
@@ -1763,10 +1750,6 @@ function Editor({
                       before packing. The shop must agree. The buyer sees both
                       totals and any new fees. If you turn this off, open
                       requests can still be withdrawn or declined.
-                    </p>
-                    <p lang="ne">
-                      प्याकिङअघि एउटा पार्सलको सङ्ख्या बदल्न पसल र ग्राहक दुवै सहमत
-                      हुनुपर्छ। ग्राहकले दुवै अर्डरको रकम र थप शुल्क देख्न सक्छन्।
                     </p>
                   </div>
                 )}
@@ -2393,7 +2376,6 @@ function PackingFields({
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.nameEn}
-                    {c.nameNe ? ' · ' + c.nameNe : ''}
                   </option>
                 ))}
               </select>

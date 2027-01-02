@@ -4,7 +4,7 @@ Before a rollout, follow the [release checks](../../README.md#release-checks). U
 
 Open **Settings → Control Centre** as a Super Admin. Changes belong to the current environment. History shows the latest 80 feature changes in Nepal time. Favourites stay in the current browser and are separate for each staff member. The list of linked editors covers 17 areas. Follow the link to use the editor that owns an existing policy, its validation and approvals.
 
-Choose **All settings** to find the 62 links to editors, reports and work queues. Pick an update to narrow the list. You can search in English or Nepali. For example, try **additional shop** or **ढुवानी शुल्क** to open the delivery price editor. Daily work and reports are listed separately. The selected update stays in place when you switch between **Features** and **All settings**.
+Choose **All settings** to find the 62 links to editors, reports and work queues. Pick an update to narrow the list. Try **additional shop** or **delivery fee** to open the delivery price editor. Daily work and reports are listed separately. The selected update stays in place when you switch between **Features** and **All settings**.
 
 For new changes approved by two people, **History** shows who requested and who approved the change, both times in Nepal and both reasons. Search by either name or reason. Older records are unchanged. Use **Open full activity history** for earlier requests and decisions.
 
@@ -40,7 +40,7 @@ Review bank submissions in the existing review queue. No setting releases a paym
 - **Recent** shows the eight most recently changed features. **History** shows the reason, time and person for each change. Compare the earlier and later choices to see what changed, even if the feature stayed on.
 - **Check a shop** shows which shop-specific rules apply. It does not sign you in as the seller. Approvals, account permissions, holidays and stock still apply.
 - **Emergency** lets you review an immediate pause before saving. Check the scheduled change you will replace. Use History to review an earlier rule when the problem is fixed.
-- Search in English or Nepali. Open **Manage → See an example** to see how a setting affects people. All dates for scheduled changes use Nepal time.
+- Search by name or topic. Open **Manage → See an example** to see how a setting affects people. All dates for scheduled changes use Nepal time.
 
 | Update | Feature | Starts | What happens when off |
 | --- | --- | --- | --- |
@@ -187,12 +187,12 @@ Under **Shop invoice printing**, choose A4, A5 or a 100 × 150 mm thermal sheet 
 ## Everyday examples
 
 - **Review points** use two budgets. Check the loyalty programme and the limits for reviews. If the daily review limit is 50 points and one customer already received all 50, no more review points are available that day unless the limit changes. The daily limit resets at midnight in Nepal. The total limit and offer dates still apply.
-- **Category names** can be edited in **All settings → Products & catalogue → Categories and gift occasions**. Edit one category, add its Nepali name and choose **Save entry**. Use **Seller form** and **Search filters** to check both names. A shopper can also search for that name in a shop.
+- **Category names** can be edited in **All settings → Products & catalogue → Categories and gift occasions**. Edit the name and choose **Save entry**. Check the name in **Seller form** and **Search filters**. The site uses English labels, including gift occasions in a seller’s product preview. Existing translations stay saved for matching searches. Editing an English label keeps the previous translation.
 
 - **Cart limits** also apply when a buyer asks to change the quantity before packing. A lower limit does not reduce an existing order. Check the new quantity before confirming a replacement.
 - Turn off **Size chart photos** to hide the photo in the shop and in the customer preview used by sellers and reviewers. The saved photo and written sizes stay in place.
 
-- **Find a gift** lets you name the guide in both languages, show up to five budget buttons and choose when to suggest ready items. Type 0 days to stop automatic suggestions. Buyers can always set their own budget.
+- **Find a gift** lets you name the guide, show up to five budget buttons and choose when to suggest ready items. Type 0 days to stop automatic suggestions. Buyers can always set their own budget.
 - **Remove private drafts** starts with 30 days under Recently removed. Choose 1–365 days for future removals. Previously removed drafts keep their own period. After that, sellers can still restore the draft from Older drafts. Nothing is erased.
 - **Registered shop activation** includes [private business documents and the owner’s agreement](../managed-commerce/conversion.md). Check private storage before enabling this for a shop. A helper can give advice. Only the owner sends the papers and signs. A separate Super Admin checks every file in **Sellers → Registered shop requests**. Use **Registered seller requests · practice only** in a test workspace with sample details.
 - **All settings → Marketplace → Registered seller fees and waivers** starts free for both paths. You can set different amounts, waive the fee for selected shops and schedule a change. An application keeps its original quote. Practice fees are separate. Once Finance verifies a full credit, the approving Super Admin can activate now or schedule a start. The fee switch, approved account, independent check and original receipt must still match at that time. See [seller registration](../managed-commerce/conversion.md).
@@ -206,7 +206,7 @@ Under **Shop invoice printing**, choose A4, A5 or a 100 × 150 mm thermal sheet 
 - **Start with an existing listing** creates a private draft. Verify the product facts and add new photos, codes and stock. Earlier reviews and approvals stay with the original. If stock changes before a quick edit, check the new count first.
 - **Correct delivery details** is limited to one eligible cash parcel before packing or booking, with the same municipality and price. Use a verified phone. A saved address and issued receipt stay as they were. A packing request needs an answer within 24 hours.
 - **Send to different addresses** creates one order per destination. Each gets its own quote, confirmation and receipt. Continue in the same tab. Unfinished items stay in the cart. This does not combine shipments.
-- **Review reminders** can be hidden for 1 to 90 days or dismissed. The default is seven days. Earlier reminders keep their date. Edit the three pairs of tags and eight prompts in English and Nepali. A change to stars or words goes back for review. Points start off. When available, the buyer must opt in. One and five stars earn the same amount after approval and the return window. See [review rewards](../incentives/review-rewards.md).
+- **Review reminders** can be hidden for 1 to 90 days or dismissed. The default is seven days. Earlier reminders keep their date. Edit the three pairs of tags and eight prompts. A change to stars or words goes back for review. Points start off. When available, the buyer must opt in. One and five stars earn the same amount after approval and the return window. See [review rewards](../incentives/review-rewards.md).
 - **Show approved answers** needs buyer consent for the exact public answer and a separate staff check. Conversations and custom or bulk estimates stay private. A quote never takes a payment.
 - **Help me choose** compares available options by price or preparation time. Delivery and fees are checked separately. The budget stays on the comparison page.
 - **Seller packing checklist** supports up to 12 common checks and eight additional checks. Choose a category or all items. Mark a check optional if sellers can skip it. Only the steps for the selected items appear. Confirmed customer instructions remain required.

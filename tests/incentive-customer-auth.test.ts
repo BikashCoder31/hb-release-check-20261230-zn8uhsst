@@ -657,7 +657,7 @@ void test('an existing customer can still see a saved product and review eligibi
   }
 });
 
-void test('the product page uses both review headings saved in the Control Centre', async (t) => {
+void test('the product page shows only the English review heading saved in the Control Centre', async (t) => {
   const f = await fixture();
   t.after(() => f.sqlite.close());
   f.seed(['customer', 'super_admin']);
@@ -669,7 +669,8 @@ void test('the product page uses both review headings saved in the Control Centr
   });
   const before = f.state();
   const html = await f.renderPublicProduct();
-  assert.match(html, /How was your purchase\?<span lang="ne"[^>]*>खरिद कस्तो लाग्यो\?<\/span>/);
+  assert.match(html, /<h2\b[^>]*>How was your purchase\?<\/h2>/);
+  assert.doesNotMatch(html, /\p{Script=Devanagari}|lang="ne"|How were your items\?/u);
   assert.deepEqual(f.state(), before);
 });
 

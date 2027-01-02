@@ -1,7 +1,7 @@
 import { readControl, showControl } from '../control-centre/access';
 import { offerGuard } from '../products/offer-support';
 import type { OccasionRow } from '../db/repositories/products';
-import { emptySeason, readSeasonChange, type Season } from './season-settings';
+import { emptySeason, readSeasonChange, seasonGroupName, type Season } from './season-settings';
 
 type SeasonRow = Season & { id: string };
 const columns = 'occasion_id AS id, group_name AS groupName, group_sort_order AS groupOrder, season_starts_at AS starts, season_ends_at AS ends';
@@ -39,10 +39,12 @@ export async function arrangeOccasions(db: D1Database, entries: readonly Occasio
       const entry = byId.get(row.id);
       if (!entry) continue;
       if (Number(row.currentSeason) === 1) inSeason.push(entry);
-      if (!row.groupName) continue;
-      const group = grouped.get(row.groupName) ?? [];
+      // Old records store both names in one field. Group by the visible name only.
+      const name = seasonGroupName(row.groupName);
+      if (!name) continue;
+      const group = grouped.get(name) ?? [];
       group.push(entry);
-      grouped.set(row.groupName, group);
+      grouped.set(name, group);
       assigned.add(entry.id);
     }
     for (const [name, groupEntries] of grouped) groups.push({ name, entries: groupEntries });

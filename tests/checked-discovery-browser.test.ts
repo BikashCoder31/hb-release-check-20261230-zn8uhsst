@@ -276,16 +276,10 @@ void test(
           .click();
         await editIdeas
           .locator('details[open]')
-          .getByLabel('English name')
+          .getByLabel('Name', { exact: true })
           .fill('A good friend');
-        await editIdeas
-          .locator('details[open]')
-          .getByLabel('Nepali name')
-          .fill('मिल्ने साथी');
-        await editIdeas
-          .locator('details[open]')
-          .getByLabel('Nepali tip')
-          .fill('साथीसँग चिया पिउने कप छान्नुहोस्।');
+        assert.equal(await editIdeas.getByLabel('Nepali name').count(), 0);
+        await editIdeas.locator('details[open]').getByRole('textbox', { name: 'Tip', exact: true }).fill('Try a cup for tea.');
         await editIdeas
           .locator('details[open]')
           .getByLabel('Suggested search')
@@ -319,18 +313,18 @@ void test(
           .getByLabel('Who is it for?')
           .selectOption({ label: 'A good friend' });
         await page.getByLabel('When do you need it?').fill('2031-05-06');
-        await page.getByRole('button', { name: 'नेपाली' }).click();
-        await page.getByText('साथीसँग चिया पिउने कप छान्नुहोस्।').waitFor();
+        assert.equal(await page.getByRole('button', { name: 'नेपाली' }).count(), 0);
+        await page.getByText('Try a cup for tea.').waitFor();
         assert.equal(
-          await page.getByLabel('कसका लागि हो?').inputValue(),
+          await page.getByLabel('Who is it for?').inputValue(),
           'friend',
         );
-        await page.getByRole('button', { name: '“cup” खोज्नुहोस्' }).click();
+        await page.getByRole('button', { name: 'Search for “cup”' }).click();
         await fits();
-        await page.getByRole('button', { name: 'उपहार हेर्नुहोस्' }).click();
+        await page.getByRole('button', { name: 'Show gifts' }).click();
         await page.waitForURL(/q=cup/);
         assert.doesNotMatch(page.url(), /friend|2031|recipient|date/);
-        await page.getByRole('link', { name: 'Verified origin (1)' }).click();
+        await page.getByRole('button', { name: 'Verified origin (1)' }).click();
         await page.waitForURL(/verifiedOrigin=1/);
         await page.getByRole('button', { name: /More filters/ }).click();
         const sheet = page.getByRole('dialog');
@@ -369,8 +363,8 @@ void test(
         withCategory.sort();
         assert.deepEqual([...withCategory], [...initial]);
         await quickFilters.locator('summary').filter({ hasText: 'Fictional Cups' }).click();
-        const removeCategory = quickFilters.getByRole('link', { name: /Fictional Cups.*remove filter/ });
-        assert.equal(await removeCategory.getAttribute('rel'), 'nofollow');
+        const removeCategory = quickFilters.getByRole('button', { name: /Fictional Cups.*remove filter/ });
+        assert.equal(await removeCategory.getAttribute('type'), 'submit');
         await fits();
         await removeCategory.click();
         await page.waitForURL(url => !url.searchParams.has('category'));
@@ -396,11 +390,11 @@ void test(
           .click();
         await filters
           .getByRole('group', { name: 'Search', exact: true })
-          .getByLabel('English name')
+          .getByLabel('Filter name')
           .fill('Look in this shop');
         await filters
           .getByRole('group', { name: 'Sort', exact: true })
-          .getByLabel('English name')
+          .getByLabel('Filter name')
           .fill('Arrange results');
         await filters
           .locator('summary')
@@ -408,12 +402,9 @@ void test(
           .click();
         await filters
           .getByRole('group', { name: 'Category', exact: true })
-          .getByLabel('English name')
+          .getByLabel('Filter name')
           .fill('Kind of craft');
-        await filters
-          .getByRole('group', { name: 'Category', exact: true })
-          .getByLabel('Nepali name')
-          .fill('शिल्पको प्रकार');
+        assert.equal(await filters.getByLabel('Nepali name').count(), 0);
         await filters
           .getByRole('button', { name: 'Move Verified origin up' })
           .click();
@@ -426,16 +417,16 @@ void test(
           exact: true,
         });
         await group
-          .getByLabel('English name')
+          .getByLabel('Filter name')
           .fill('Place of origin checked by staff');
-        await group.getByLabel('Nepali name').fill('उत्पत्तिको ठाउँ जाँचिएको');
+        assert.equal(await group.getByLabel('Nepali name').count(), 0);
         await filters
           .locator('summary')
           .filter({ hasText: 'Ready to dispatch' })
           .click();
         await filters
           .getByRole('group', { name: 'Ready to dispatch', exact: true })
-          .getByLabel('English name')
+          .getByLabel('Filter name')
           .fill('R'.repeat(48));
         await fits();
         await save('Shop filters and counts');
@@ -447,7 +438,7 @@ void test(
         await page.getByLabel('Arrange results').waitFor();
         await quick.getByText('Kind of craft', { exact: true }).waitFor();
         assert.match(
-          await quick.locator(':scope > a').first().innerText(),
+          await quick.locator(':scope > form > button').first().innerText(),
           /^Place of origin checked by staff \(1\)/,
         );
         await fits();
@@ -460,11 +451,11 @@ void test(
           'verifiedOrigin',
         );
         assert.equal(
-          await sheet.getByLabel(/उत्पत्तिको ठाउँ जाँचिएको/).isChecked(),
+          await sheet.getByLabel(/Place of origin checked by staff/).isChecked(),
           true,
         );
         await sheet
-          .getByRole('group', { name: 'Kind of craft · शिल्पको प्रकार' })
+          .getByRole('group', { name: 'Kind of craft' })
           .waitFor();
         await sheet.getByLabel('Arrange results').waitFor();
         await sheet.getByLabel('Look in this shop').waitFor();

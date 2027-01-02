@@ -58,7 +58,6 @@ function CategoryCards({ entries }: { entries: readonly DiscoveryCategory[] }) {
             <div className="relative flex min-w-0 items-end justify-between gap-2 p-3 @min-[17rem]:p-3.5 md:gap-3 md:@min-[17rem]:p-[22px]">
               <div className="min-w-0 [overflow-wrap:anywhere]">
                 <h2 className="font-heading text-[clamp(1.0625rem,11cqw,1.375rem)] font-medium leading-[1.1] md:text-[clamp(1.375rem,11cqw,2.125rem)]">{entry.nameEn}</h2>
-                {entry.nameNe && <span className="mt-1 block text-sm" lang="ne">{entry.nameNe}</span>}
               </div>
               <span aria-hidden="true" className="hidden size-[34px] shrink-0 place-items-center rounded-full bg-white text-[#14213D] @min-[17rem]:grid md:size-11">
                 <ArrowRight className="size-4" />
@@ -137,7 +136,6 @@ function OccasionCards({ entries }: { entries: readonly OccasionRow[] }) {
             <span className="relative flex min-w-0 items-end justify-between gap-2">
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 <span className="block font-heading text-[clamp(1rem,12.5cqw,1.625rem)] font-medium leading-[1.1]">{entry.nameEn}</span>
-                {entry.nameNe && <span className="mt-1 block text-sm" lang="ne">{entry.nameNe}</span>}
               </span>
               <ArrowRight aria-hidden="true" className="hidden size-4 shrink-0 @min-[12rem]:block" />
             </span>
@@ -161,7 +159,6 @@ function InSeason({ occasion }: { occasion: OccasionRow }) {
         <span className="rounded-full bg-[#E8C27A] px-2.5 py-1 text-xs font-semibold text-[#14213D]">In season now</span>
         <h2 id="in-season-title" className="font-heading text-[clamp(2.125rem,3.4vw,2.875rem)] font-medium leading-[1.06]">
           Gifts for <em className="font-medium text-[#E8C27A]">{occasion.nameEn}</em>
-          {occasion.nameNe && <span lang="ne" className="mt-2 block text-xl">{occasion.nameNe}</span>}
         </h2>
         <p className="max-w-lg text-[#D2DAE9]">Find gifts for the people and moments you’re celebrating.</p>
         <Link href={shopTaxonomyHref('occasion', occasion.slug)}

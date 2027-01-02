@@ -38,12 +38,10 @@ const orderLink = (id: string) =>
 function Paper({ row }: { row: Printed }) {
   if (!row.label) return <PackingSheet slip={row.slip} />;
   const { code, qr, barcode } = row.label;
-  const ne = row.slip.printing?.language === 'ne';
+
   return (
     <article className="mx-auto max-w-[100mm] break-inside-avoid space-y-2 bg-white p-2 text-center text-black">
-      <h3 className="text-base font-bold">
-        Hastabazaar · {ne ? 'पसलको लेबल' : 'Shop label'}
-      </h3>
+      <h3 className="text-base font-bold">Hastabazaar · Shop label</h3>
       <svg
         aria-hidden="true"
         data-parcel-qr=""
@@ -79,11 +77,7 @@ function Paper({ row }: { row: Printed }) {
       >
         {grouped(code)}
       </p>
-      <p className="text-xs">
-        {ne
-          ? 'पसलका लागि मात्र। कुरियरको लेबल छुट्टै टाँस्नुहोस्।'
-          : 'Shop use only. Attach a separate courier label.'}
-      </p>
+      <p className="text-xs">Shop use only. Attach a separate courier label.</p>
     </article>
   );
 }

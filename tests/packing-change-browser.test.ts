@@ -297,6 +297,7 @@ void test(
           const paperText = await page.locator('body').innerText();
           assert.match(paperText, /Customer request · Use paper/);
           assert.match(paperText, /Craft A/);
+          assert.doesNotMatch(paperText, /\p{Script=Devanagari}/u);
           assert.doesNotMatch(
             paperText,
             /Craft B|Private dashboard|12,345|Print or save|Waiting for/,
@@ -315,7 +316,7 @@ void test(
           });
           await page.goto(origin + '/admin');
           await button('Manage Print packing slips').click();
-          await page.getByLabel('Print headings').selectOption('ne');
+          assert.equal(await page.getByLabel('Print headings').count(), 0);
           await page
             .getByRole('combobox', { name: 'Paper', exact: true })
             .selectOption('thermal');
@@ -338,15 +339,14 @@ void test(
             };
           });
           await button('View packing slip').click();
-          await page.getByRole('heading', { name: 'प्याकिङ सूची' }).waitFor();
+          await page.getByRole('heading', { name: 'Packing slip' }).waitFor();
           assert.equal(
             await page.getByLabel('Paper size').inputValue(),
             'thermal',
           );
           await page.getByLabel('What to print').selectOption('handover');
           await page
-            .getByText(/पार्सल बुझाएको विवरण/)
-            .first()
+            .getByRole('heading', { name: /Pickup record/ })
             .waitFor();
           await fit();
           await page.getByLabel('What to print').selectOption('gift');
@@ -356,7 +356,8 @@ void test(
           );
           await page.emulateMedia({ media: 'print' });
           const cardText = await page.locator('body').innerText();
-          assert.match(cardText, /तपाईंका लागि/);
+          assert.match(cardText, /A gift for you/);
+          assert.doesNotMatch(cardText, /\p{Script=Devanagari}/u);
           assert.doesNotMatch(cardText, /Craft|Private dashboard|12,345|SKU/);
           assert.ok(!cardText.includes(f.placed.orderNumber));
           const cards = await PDFDocument.load(

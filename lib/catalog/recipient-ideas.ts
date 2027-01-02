@@ -90,7 +90,10 @@ export function parseRecipientIdeas(value: unknown): RecipientIdea[] {
         'Check gift choice ' + row + '. Refresh and try again.',
       );
     ids.add(raw.id);
+    // A new English-only choice needs no translation. Keep a complete saved pair intact.
+    const untranslated = raw.nepali === '' && raw.tipNe === '';
     const field = (key: keyof typeof recipientLimits) => {
+      if (untranslated && (key === 'nepali' || key === 'tipNe')) return '';
       const text =
         typeof raw[key] === 'string' ? raw[key].normalize('NFC') : raw[key];
       if (
@@ -100,20 +103,16 @@ export function parseRecipientIdeas(value: unknown): RecipientIdea[] {
         (key !== 'search' && !/\p{L}/u.test(text))
       )
         throw new RangeError(
-          'Check the short names and tips in both languages for gift choice ' +
-            row +
-            '.',
+          'Check the short names and tips for gift choice ' + row + '.',
         );
       return text.trim();
     };
     const name = field('name'),
       nepali = field('nepali');
-    if (names.has(name.toLowerCase()) || nepaliNames.has(nepali))
-      throw new RangeError(
-        'Give each gift choice a different name in both languages.',
-      );
+    if (names.has(name.toLowerCase()) || (nepali && nepaliNames.has(nepali)))
+      throw new RangeError('Give each gift choice a different name.');
     names.add(name.toLowerCase());
-    nepaliNames.add(nepali);
+    if (nepali) nepaliNames.add(nepali);
     const search = field('search');
     if (search && !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} -]*$/u.test(search))
       throw new RangeError(

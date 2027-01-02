@@ -24,11 +24,6 @@ export function ReviewTags({
             className="min-w-0 wrap-anywhere rounded-lg border border-[#d5c1a5] bg-[#fdfaf5] px-2.5 py-1 text-[#344766]"
           >
             {words?.[tag.code]?.en ?? tag.label}
-            {words?.[tag.code]?.ne && (
-              <span className="block" lang="ne">
-                {words[tag.code]?.ne}
-              </span>
-            )}
           </li>
         ))}
     </ul>

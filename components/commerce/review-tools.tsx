@@ -46,7 +46,7 @@ export function ReviewReminder({orderId, orderNumber, actorId, previous, days = 
   const {send, busy, notice} = useReviewAction(orderId, actorId);
   const [confirmation, setConfirmation] = useState('');
   if (confirmation) return <output className="block rounded-lg border p-3 text-sm">{confirmation} You can still rate items from your order.</output>;
-  return <CustomerYourTurnCard icon={<Star className="size-5" />} title={<>{heading.en}<span className="block" lang="ne">{heading.ne}</span></>}
+  return <CustomerYourTurnCard icon={<Star className="size-5" />} title={heading.en}
     description={orderNumber + ' · Share a review with other shoppers and the makers.'}
     action={<div className="space-y-1">
       <Link href={'/account/reviews/' + encodeURIComponent(orderNumber)} className={submit}>Rate items</Link>

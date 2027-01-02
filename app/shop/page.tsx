@@ -49,7 +49,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
   const filtered = Object.keys(await searchParams).length > 0;
   return {
     alternates: { canonical: 'https://hastabazaar.com/shop' },
-    robots: { index: !filtered, follow: true },
+    robots: { index: !filtered, follow: !filtered },
     title: 'Shop products',
     description,
     ...storefrontPreview('/shop', 'Shop products · Hastabazaar', description),
@@ -74,6 +74,31 @@ function HiddenFilters({ entries }: { entries: readonly [string, string][] }) {
   return entries.map(([name, value], index) => <input key={`${name}-${index}`} type="hidden" name={name} value={value} />);
 }
 
+// Existing hosted links with four or more plain selections get redirected
+// to page 1. Submit the first page directly and never carry an older page.
+function QuickFields({ entries, adding }: { entries: [string, string][]; adding?: string }) {
+  const keys = entries.map(([key]) => key);
+  if (adding) keys.push(adding);
+  const firstPage = keys.length >= 4 && keys.every(key => key === 'category' || key === 'occasion');
+  return <>
+    {firstPage && <input type="hidden" name="page" value="1" />}
+    <HiddenFilters entries={entries} />
+  </>;
+}
+
+function QuickChange({ entries, className, children }: {
+  entries: [string, string][];
+  className: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <form data-form-id="catalog.filters" action="/shop" method="get" className="min-w-0">
+      <QuickFields entries={entries} />
+      <button type="submit" className={className}>{children}</button>
+    </form>
+  );
+}
+
 function TaxonomyFilter({ name, label, options, selected, params }: {
   name: 'category' | 'occasion' | 'size' | 'brand' | 'material';
   label: string;
@@ -82,6 +107,9 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
   params: ShopSearchParams;
 }) {
   if (!options.length) return null;
+  const addForm = 'quick-add-' + name;
+  const others = filterEntries(params, [name]);
+  const selections = selected.map((value): [string,string] => [name, value]);
   const active = options.filter(option => selected.includes(option.slug));
   const choiceClass = 'flex min-h-11 w-full cursor-pointer items-center wrap-anywhere rounded-lg px-2.5 text-left text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary';
   return (
@@ -89,37 +117,37 @@ function TaxonomyFilter({ name, label, options, selected, params }: {
       <summary className={`${chipClass} ${chipColour(active.length > 0)} max-w-full list-none wrap-anywhere [&::-webkit-details-marker]:hidden`}>
         {active[0]?.nameEn ?? label}{active.length > 1 ? ` +${active.length - 1}` : ''}
       </summary>
-      {/* Submit additions on demand. Links for every possible next choice
-          let crawlers recursively request combinations of the same filters. */}
-      <form data-form-id="catalog.filters" action="/shop" method="get">
-        <HiddenFilters entries={filterEntries(params, [name])} />
-        {selected.map(value => <input key={value} type="hidden" name={name} value={value} />)}
-        <ul className="z-30 mt-2 max-h-56 w-52 max-w-[calc(100vw-3rem)] overflow-auto rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-1.5 shadow-lg sm:absolute">
-          {options.map(option => (
-            <li key={option.slug}>
-              {selected.includes(option.slug) ? (
-                <Link href={shopHref(params, name, selected.filter(slug => slug !== option.slug))}
-                  prefetch={false} rel="nofollow" className={choiceClass}>
-                  {catalogueLabel(option)}<span className="ml-1 text-muted-foreground"> · Selected</span>
-                  <span className="sr-only">, remove filter</span>
-                </Link>
-              ) : (
-                <button type="submit" name={name} value={option.slug} className={choiceClass}>
-                  {catalogueLabel(option)}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+      {/* Add and remove choices only on submission. Crawlers and prefetchers
+          should not walk every subset of a selection. The URL stays shareable. */}
+      <form id={addForm} data-form-id="catalog.filters" action="/shop" method="get">
+        <QuickFields entries={[...others, ...selections]} adding={name} />
       </form>
+      <ul className="z-30 mt-2 max-h-56 w-52 max-w-[calc(100vw-3rem)] overflow-auto rounded-xl border border-[#e2d6c2] bg-[#fffdf9] p-1.5 shadow-lg sm:absolute">
+        {options.map(option => (
+          <li key={option.slug}>
+            {selected.includes(option.slug) ? (
+              <QuickChange className={choiceClass} entries={[...others, ...selections.filter(([, slug]) => slug !== option.slug)]}>
+                {catalogueLabel(option)}<span className="ml-1 text-muted-foreground"> · Selected</span>
+                <span className="sr-only">, remove filter</span>
+              </QuickChange>
+            ) : (
+              <button type="submit" form={addForm} name={name} value={option.slug} className={choiceClass}>
+                {catalogueLabel(option)}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
     </details>
   );
 }
 
 export default async function ShopPage({ searchParams }: { searchParams: Promise<ShopSearchParams> }) {
   const database = requireDatabase(env as unknown as { DB?: D1Database });
+  const submitted = await searchParams;
+  const manyFilters = values(submitted.category).length + values(submitted.occasion).length >= 4;
   return storefrontPage(database,'Shop',async speed=>{
-  const search = await resolveShopSearch(database, await searchParams, speed, true);
+  const search = await resolveShopSearch(database, submitted, speed, true);
   const { giftGuide, compare, ordersOpen, ideas } = search.display;
   const { categories, occasions, formState, formConfig, sizeFilters, brandFilters, discovery, filterDisplay, params,
     selectedMaterials, selectedSizes, selectedCategories, selectedOccasions, verifiedOrigin,
@@ -172,17 +200,17 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const searchLabel = filterLabel(labels, 'q', false, searchField.label);
   const quickFilters = {
     ready: (
-      ordersOpen && <Link prefetch={false} rel="nofollow" href={shopHref(params, 'ready', readyToDispatch ? [] : ['1'])}
+      ordersOpen && <QuickChange entries={filterEntries({ ...params, ready: readyToDispatch ? undefined : '1' })}
         className={`${chipClass} ${chipColour(readyToDispatch)}`}>
         {countLabel(labels.ready.en, counts?.ready)}{readyToDispatch ? <span className="sr-only"> · Selected, remove filter</span> : null}
-      </Link>
+      </QuickChange>
     ),
     verifiedOrigin: (
-      counts && <Link prefetch={false} rel="nofollow" href={shopHref(params, 'verifiedOrigin', verifiedOrigin ? [] : ['1'])}
+      counts && <QuickChange entries={filterEntries({ ...params, verifiedOrigin: verifiedOrigin ? undefined : '1' })}
         className={`${chipClass} ${chipColour(verifiedOrigin)}`}>
         {countLabel(labels.verifiedOrigin.en, counts.verifiedOrigin)}
         {verifiedOrigin && <span className="sr-only"> · Selected, remove filter</span>}
-      </Link>
+      </QuickChange>
     ),
     price: (
       <details className="relative min-w-0 max-w-full">
@@ -195,7 +223,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           <input id="quick-max-price" name="maxPrice" type="number" min="0" max="1000000000" step="0.01" inputMode="decimal"
             defaultValue={maximumPriceNpr} className="min-h-11 w-full rounded-lg border bg-white px-2" />
           <button type="submit" className="min-h-11 w-full rounded-lg bg-[#14213d] px-3 text-sm font-semibold text-white">Apply price</button>
-          {maximumPricePaisa !== undefined ? <Link href={shopHref(params, 'maxPrice')} className="inline-flex min-h-11 items-center text-sm text-primary underline">Clear price</Link> : null}
+          {maximumPricePaisa !== undefined ? <Link prefetch={false} rel="nofollow" href={shopHref(params, 'maxPrice')} className="inline-flex min-h-11 items-center text-sm text-primary underline">Clear price</Link> : null}
         </form>
       </details>
     ),
@@ -236,7 +264,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         {!ordersOpen && (
           <p className="text-sm font-semibold">
             New orders are paused. You can still browse and save items.
-            {readyToDispatch && <Link className="ml-2 inline-flex min-h-11 items-center underline" href={shopHref(params, 'ready')}>Clear the dispatch filter</Link>}
+            {readyToDispatch && <Link prefetch={false} rel="nofollow" className="ml-2 inline-flex min-h-11 items-center underline" href={shopHref(params, 'ready')}>Clear the dispatch filter</Link>}
           </p>
         )}
         {compare && <ComparisonSummary/>}
@@ -266,10 +294,10 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           <>
             <section className="max-w-[55rem] space-y-4 rounded-2xl border border-[#e2d6c2] bg-[#fffdf9] p-5 sm:p-8">
               <h1 className="wrap-break-word font-heading text-3xl font-semibold">{query ? `No results for “${query}”` : 'No products match these filters'}</h1>
-              {verifiedOrigin && <Link href={shopHref(params,'verifiedOrigin')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.verifiedOrigin.en}</Link>}
-              {selectedMaterials.length>0 && <Link href={shopHref(params,'material')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.material.en}</Link>}
-              {selectedBrands.length>0&&<Link href={shopHref(params,'brand')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.brand.en}</Link>}
-              {selectedSizes.length>0&&<Link href={shopHref(params,'size')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.size.en}</Link>}
+              {verifiedOrigin && <Link prefetch={false} rel="nofollow" href={shopHref(params,'verifiedOrigin')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.verifiedOrigin.en}</Link>}
+              {selectedMaterials.length>0 && <Link prefetch={false} rel="nofollow" href={shopHref(params,'material')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.material.en}</Link>}
+              {selectedBrands.length>0&&<Link prefetch={false} rel="nofollow" href={shopHref(params,'brand')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.brand.en}</Link>}
+              {selectedSizes.length>0&&<Link prefetch={false} rel="nofollow" href={shopHref(params,'size')} className="inline-flex min-h-11 max-w-full wrap-anywhere items-center font-semibold underline">Clear {labels.size.en}</Link>}
               <p className="text-[#46536f]">Try fewer words, or browse one of these:</p>
               <div className="flex flex-wrap gap-2">
                 {shorterQueries.map(candidate => <Link key={candidate} href={shopHref({}, 'q', [candidate])} className={`${chipClass} ${chipColour(false)} wrap-break-word`}>{candidate}</Link>)}
@@ -315,7 +343,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
       <SiteFooter />
     </div>
   );
-  });
+  }, manyFilters);
 }
 
 function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, showOrigin, showMaterials }: {
@@ -366,5 +394,5 @@ function ShopProductGrid({ products, sponsored = false, compare, ordersOpen, sho
 function PageLink({ page, disabled, params, children }: { page: number; disabled: boolean; params: ShopSearchParams; children: React.ReactNode }) {
   const style = 'inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-semibold';
   return disabled ? <span aria-disabled="true" className={`${style} text-muted-foreground opacity-50`}>{children}</span>
-    : <Link href={shopHref(params, 'page', [String(page)])} className={`${style} bg-[#fffdf9] hover:bg-muted`}>{children}</Link>;
+    : <Link prefetch={false} rel="nofollow" href={shopHref(params, 'page', [String(page)])} className={`${style} bg-[#fffdf9] hover:bg-muted`}>{children}</Link>;
 }

@@ -15,7 +15,7 @@ import { listActiveCategories, listActiveOccasions, listPublishedProducts } from
 import { readDiscoveryReport } from '../lib/catalog/discovery-report';
 import { controlPanel, saveControl } from '../lib/control-centre/management';
 
-void test('bilingual category and occasion edits reach Seller Studio, the gift guide, directories, filters and matching products at both widths', async t => {
+void test('English category and occasion edits reach Seller Studio, the gift guide, directories, filters and matching products at both widths', async t => {
   const bundle = await build({
     stdin: { loader: 'tsx', resolveDir: process.cwd(), contents: `
       import React from 'react';
@@ -61,6 +61,8 @@ void test('bilingual category and occasion edits reach Seller Studio, the gift g
   t.after(() => browser.close());
   for (const width of [320, 1280]) {
     const f = await giftSeasonFixture(t);
+    f.sqlite.prepare("UPDATE categories SET name_ne=? WHERE id='cups'").run('चियाका कप');
+    f.sqlite.prepare("UPDATE occasions SET name_ne=? WHERE id='fest'").run(f.body.nameNe);
     const page = await browser.newPage({ viewport: { width, height: 844 } });
     page.setDefaultTimeout(10000);
     const errors: string[] = [];
@@ -110,17 +112,18 @@ void test('bilingual category and occasion edits reach Seller Studio, the gift g
     await page.goto(f.origin + '/admin/catalog');
     await page.getByRole('button', { name: 'Edit Fictional Cups', exact: true }).click();
     const category = page.getByRole('dialog', { name: 'Edit Fictional Cups' });
-    await category.getByLabel('English name').fill('Tea cups');
-    await category.getByLabel('Nepali name').fill('चियाका कप');
+    await category.getByLabel('Category name').fill('Tea cups');
+    assert.equal(await category.getByLabel('Nepali name').count(), 0);
     await fits();
     const saved = page.waitForResponse(response => response.url().endsWith('/api/admin/catalog'));
     await category.getByRole('button', { name: 'Save entry' }).click();
     assert.equal((await saved).status(), 201);
     await page.getByRole('button', { name: 'Edit Tea cups', exact: true }).waitFor();
-    await page.getByText('चियाका कप', { exact: true }).waitFor();
+    assert.equal(await page.getByText('चियाका कप', { exact: true }).count(), 0);
+    assert.equal(f.sqlite.prepare("SELECT name_ne FROM categories WHERE id='cups'").get()?.name_ne, 'चियाका कप');
     for (const preview of ['Seller form', 'Search filters']) {
       await page.getByRole('button', { name: preview, exact: true }).click();
-      await page.getByRole('dialog').getByText('Tea cups · चियाका कप', { exact: true }).waitFor();
+      await page.getByRole('dialog').getByText('Tea cups', { exact: true }).waitFor();
       await fits();
       await page.keyboard.press('Escape');
     }
@@ -130,49 +133,52 @@ void test('bilingual category and occasion edits reach Seller Studio, the gift g
     await fits();
     await page.getByRole('button', { name: 'Edit Test Festival' }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Test Festival' });
-    await dialog.getByLabel('English name').fill(f.body.nameEn);
-    await dialog.getByLabel('Nepali name').fill(f.body.nameNe);
+    await dialog.getByLabel('Gift occasion name').fill(f.body.nameEn);
+    assert.equal(await dialog.getByLabel('Nepali name').count(), 0);
     await dialog.getByText('Group and gift season').click();
-    for (const [key, value] of Object.entries(f.body.season))
+    assert.equal(await dialog.locator('[name="season.nepali"]').count(), 0);
+    for (const [key, value] of Object.entries(f.body.season).filter(([field]) => field !== 'nepali'))
       await dialog.locator('[name="season.' + key + '"]').fill(value);
     assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
     await dialog.getByRole('button', { name: 'Save entry' }).click();
     const confirmation = page.getByRole('dialog', { name: 'Save gift season?' });
-    await confirmation.getByText(/Festivals · पर्व/).waitFor();
+    await confirmation.getByText(/Festivals/).waitFor();
     const completed = page.waitForResponse(response => response.url().endsWith('/api/admin/catalog'));
     await confirmation.getByRole('button', { name: 'Save gift season' }).click();
     const response = await completed;
     assert.equal(response.status(), 201);
     await page.getByRole('button', { name: 'Edit Seasonal Festival' }).waitFor();
+    assert.equal(f.sqlite.prepare("SELECT name_ne FROM occasions WHERE id='fest'").get()?.name_ne, f.body.nameNe);
     await page.getByText('Recent season changes').click();
     await page.getByText(/Show the festival near the holiday/).waitFor();
     for (const path of ['/seller', '/maker', '/admin/classification', '/filters']) {
       await page.goto(f.origin + path);
-      await page.getByRole('checkbox', { name: /Seasonal Festival · चाडपर्व/ }).waitFor();
+      await page.getByRole('checkbox', { name: /Seasonal Festival/ }).waitFor();
       if (path === '/filters') {
-        await page.getByRole('checkbox', { name: 'Tea cups · चियाका कप' }).waitFor();
+        await page.getByRole('checkbox', { name: 'Tea cups' }).waitFor();
       } else {
         await page.locator('option[value=cups]').waitFor({ state: 'attached' });
-        assert.equal(await page.locator('option[value=cups]').textContent(), 'Tea cups · चियाका कप');
+        assert.equal(await page.locator('option[value=cups]').textContent(), 'Tea cups');
       }
+      assert.doesNotMatch(await page.locator('body').innerText(), /[\u0900-\u097f]/u);
       assert.equal(await page.getByText(/Private holiday/).count(), 0);
       await fits();
     }
     await page.goto(f.origin + '/categories');
     const card = page.locator('a[href="/shop?category=fictional-cups"]');
     await card.getByText('Tea cups', { exact: true }).waitFor();
-    await card.getByText('चियाका कप', { exact: true }).waitFor();
+    assert.equal(await card.getByText('चियाका कप', { exact: true }).count(), 0);
     await fits();
     await page.goto(f.origin + '/occasions');
     await page.getByRole('heading', { name: /Gifts for Seasonal Festival/ }).waitFor();
-    await page.getByRole('heading', { name: 'Festivals · पर्व' }).waitFor();
+    await page.getByRole('heading', { name: 'Festivals' }).waitFor();
     await fits();
     await page.goto(f.origin + '/shop');
     await page.getByText('Find a gift', { exact: true }).click();
-    await page.locator('select[name=category]').selectOption({ label: 'Tea cups · चियाका कप' });
-    await page.getByRole('button', { name: /Seasonal Festival · चाडपर्व/ }).click();
+    await page.locator('select[name=category]').selectOption({ label: 'Tea cups' });
+    await page.getByRole('button', { name: /Seasonal Festival/ }).click();
     assert.equal(await page.locator('select[name=occasion]').inputValue(), f.body.slug);
-    assert.equal(await page.locator('optgroup[label="Festivals · पर्व"]').count(), 1);
+    assert.equal(await page.locator('optgroup[label="Festivals"]').count(), 1);
     await fits();
     await page.getByRole('button', { name: 'Show gifts' }).click();
     await page.waitForURL(/occasion=test-festival/);
